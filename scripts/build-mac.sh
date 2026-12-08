@@ -77,7 +77,7 @@ GIT="$(/usr/libexec/PlistBuddy -c 'Print :QuillGitCommit' "$PLIST" 2>/dev/null |
 echo ""
 echo "Built: $APP"
 echo "Version: $SHORT ($BUILD) · $GIT"
-if [[ "$SHORT" != "1.3" || "$BUILD" != "12" ]]; then
+if [[ "$SHORT" != "1.3" || "$BUILD" != "13" ]]; then
   echo "ERROR: expected marketing 1.3 / build 13, got $SHORT ($BUILD)" >&2
   exit 1
 fi
