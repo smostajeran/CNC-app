@@ -39,7 +39,7 @@ struct ComposeGlassView: View {
 
             PageComposerView(onPreflightRun: onContinue)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .quillGlass(tint: Theme.steel.opacity(0.08), shape: .rect(cornerRadius: 22))
+                .penliftGlass(tint: Theme.steel.opacity(0.08), shape: .rect(cornerRadius: 22))
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)
         }

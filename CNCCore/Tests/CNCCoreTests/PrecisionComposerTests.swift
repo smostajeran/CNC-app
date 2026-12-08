@@ -155,9 +155,9 @@ final class PrecisionComposerTests: XCTestCase {
             ),
         ]
         page.editor.guides = [GuideLine(orientation: .vertical, positionMm: 105)]
-        let project = QuillProject(page: page)
+        let project = PenliftProject(page: page)
         let data = try project.jsonData()
-        let loaded = try QuillProject.load(from: data)
+        let loaded = try PenliftProject.load(from: data)
         XCTAssertEqual(loaded.page.elements[0].xMm, 30, accuracy: 0.0001)
         XCTAssertEqual(loaded.page.elements[0].yMm, 50, accuracy: 0.0001)
         XCTAssertEqual(loaded.page.elements[0].rotationDegrees, 15, accuracy: 0.0001)
@@ -172,7 +172,7 @@ final class PrecisionComposerTests: XCTestCase {
     }
 
     func testUndoRedoHistory() {
-        var project = QuillProject()
+        var project = PenliftProject()
         project.page.name = "A"
         let history = DocumentHistory()
         history.checkpoint(project)

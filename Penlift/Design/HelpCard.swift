@@ -57,7 +57,7 @@ struct HelpCard: View {
             }
         }
         .padding(14)
-        .quillGlass(tint: tone.color.opacity(0.35), shape: .rect(cornerRadius: 16))
+        .penliftGlass(tint: tone.color.opacity(0.35), shape: .rect(cornerRadius: 16))
     }
 }
 

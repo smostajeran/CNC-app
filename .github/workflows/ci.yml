@@ -9,7 +9,8 @@ on:
 jobs:
   cnccore-tests:
     name: CNCCore tests
-    runs-on: ubuntu-latest
+    # setup-swift@v2 does not support the Ubuntu 26.04 image ubuntu-latest now resolves to.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Swift
@@ -20,7 +21,7 @@ jobs:
         run: swift test --package-path CNCCore
 
   macos-build:
-    name: macOS Quill build
+    name: macOS Penlift build
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -28,5 +29,5 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s /Applications/Xcode.app
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Build Quill
+      - name: Build Penlift
         run: ./scripts/build-mac.sh

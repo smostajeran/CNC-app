@@ -106,8 +106,8 @@ public struct MachineProfile: Equatable, Sendable, Codable {
 
     public static let ta4 = MachineProfile()
 
-    private static let defaultsKey = "quill.machineProfile"
-    private static let legacyDefaultsKey = "ta4host.machineProfile"
+    private static let defaultsKey = "penlift.machineProfile"
+    private static let legacyDefaultsKeys = ["quill.machineProfile", "ta4host.machineProfile"]
 
     /// Soft floor: hard pressure cannot dig more than 1 mm below `penDownZ`, nor below 0 relative to travel.
     public mutating func clampPressureRange() {
@@ -191,7 +191,8 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     }
 
     public static func loadFromDefaults(_ defaults: UserDefaults = .standard) -> MachineProfile? {
-        let data = defaults.data(forKey: defaultsKey) ?? defaults.data(forKey: legacyDefaultsKey)
+        let data = defaults.data(forKey: defaultsKey)
+            ?? legacyDefaultsKeys.lazy.compactMap { defaults.data(forKey: $0) }.first
         guard let data else { return nil }
         var profile = try? JSONDecoder().decode(MachineProfile.self, from: data)
         profile?.clampPressureRange()

@@ -331,7 +331,7 @@ public enum PageComposer {
 
     private static func renderGCode(from job: PlotJob, layers: [PageLayer], profile: MachineProfile) -> String {
         var lines: [String] = [
-            "; Quill page composition",
+            "; Penlift page composition",
             "G21",
             "G90",
             "G0 Z\(fmt(profile.penUpZ))",

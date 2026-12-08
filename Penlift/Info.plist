@@ -5,9 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Quill</string>
+	<string>Penlift</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -58,7 +60,7 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Quill Ink</string>
+			<string>Penlift Ink</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
@@ -73,10 +75,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.cncapp.Quill</string>
+			<string>ae.one52.penlift</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>quill</string>
+				<string>penlift</string>
 				<string>ta4host</string>
 			</array>
 		</dict>

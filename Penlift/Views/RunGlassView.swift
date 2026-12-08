@@ -148,7 +148,7 @@ struct RunGlassView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .quillGlass(shape: .rect(cornerRadius: 18))
+                .penliftGlass(shape: .rect(cornerRadius: 18))
             }
             .padding(.horizontal, 28)
             .padding(.bottom, 20)

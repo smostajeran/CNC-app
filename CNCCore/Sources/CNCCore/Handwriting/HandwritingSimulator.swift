@@ -54,7 +54,7 @@ public struct HandwritingConfig: Equatable, Sendable {
     public static let fountainNeat = HandwritingConfig(instrument: .fountain, variation: .neat, seed: 42)
 }
 
-/// Offline handwriting motion pipeline for Quill plot jobs.
+/// Offline handwriting motion pipeline for Penlift plot jobs.
 public enum HandwritingSimulator {
     public static func simulate(
         job: PlotJob,

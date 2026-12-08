@@ -102,7 +102,7 @@ public enum JobPreflight {
         }
 
         if parse.usedInches {
-            issues.append(.init(severity: .warning, message: "Job uses inches (G20). Quill assumes mm workspace."))
+            issues.append(.init(severity: .warning, message: "Job uses inches (G20). Penlift assumes mm workspace."))
         }
         if parse.usedRelative {
             issues.append(.init(
@@ -224,7 +224,7 @@ public enum JobPreflight {
         let maxX = min(bounds.maxX + margin, profile.travelX)
         let maxY = min(bounds.maxY + margin, profile.travelY)
         return """
-        ; Quill frame job (pen up)
+        ; Penlift frame job (pen up)
         G21
         G90
         G0 Z\(fmt(profile.penUpZ))

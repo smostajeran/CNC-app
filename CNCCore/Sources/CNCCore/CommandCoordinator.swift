@@ -243,7 +243,7 @@ public final class CommandCoordinator: @unchecked Sendable {
 
     /// After soft-reset / halt / unlock the controller has dropped any in-flight motion.
     /// Clear job/probe ownership so Unlock cannot stay stuck behind a dead busy flag.
-    /// Keep `.calibrating` — that is a Quill wizard session, not controller ownership.
+    /// Keep `.calibrating` — that is a Penlift wizard session, not controller ownership.
     private func clearControllerOwnedBusy() {
         lock.lock()
         let previous = busy

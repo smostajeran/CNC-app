@@ -4,7 +4,7 @@ import AppKit
 import CNCCore
 import UniformTypeIdentifiers
 
-enum QuillMode: String, CaseIterable {
+enum PenliftMode: String, CaseIterable {
     case setup, compose, run
 }
 
@@ -65,7 +65,7 @@ final class AppModel: ObservableObject {
     /// Latched once Homing/Run is observed after `$H` — Idle alone must not fake success.
     private var homeCycleObserved = false
 
-    @Published var mode: QuillMode = .setup
+    @Published var mode: PenliftMode = .setup
     @Published var showDiagnostics = false
     @Published var workZeroKnown = false
     @Published var svgPlacement: SVGPlacementMode = .originalSize
@@ -93,7 +93,7 @@ final class AppModel: ObservableObject {
     @Published var canvasZoom: Double = 1
     @Published var showTravelPaths = true
     @Published var plotOnlySelectedLayer = false
-    @Published var pendingAutosaveRecovery: QuillProject?
+    @Published var pendingAutosaveRecovery: PenliftProject?
     @Published var showAutosaveRecoveryAlert = false
 
     private let client = GRBLClient()
@@ -108,12 +108,14 @@ final class AppModel: ObservableObject {
     private var autosaveTimer: Timer?
     private var suppressHistory = false
 
-    private static let recentKey = "quill.recentJobs"
-    private static let portKey = "quill.lastPort"
-    private static let baudKey = "quill.lastBaud"
-    private static let recentProjectsKey = "quill.recentProjects"
-    private static let autosaveName = "QuillAutosave.quill"
-    private static let lastProjectPathKey = "quill.lastProjectPath"
+    private static let recentKey = "penlift.recentJobs"
+    private static let portKey = "penlift.lastPort"
+    private static let baudKey = "penlift.lastBaud"
+    private static let recentProjectsKey = "penlift.recentProjects"
+    private static let autosaveName = "PenliftAutosave.penlift"
+    /// `.quill` is the extension projects were saved with before the app was renamed.
+    private static let projectFileExtensions = ["penlift", "quill"]
+    private static let lastProjectPathKey = "penlift.lastProjectPath"
 
     var isConnected: Bool {
         if case .connected = connectionState { return true }
@@ -620,7 +622,7 @@ final class AppModel: ObservableObject {
         persistMachine()
         guard writeToController else {
             calibrationNote = String(
-                format: "Paper %.0f × %.0f mm set in Quill (Compose). Soft-limit travel left unchanged on the controller.",
+                format: "Paper %.0f × %.0f mm set in Penlift (Compose). Soft-limit travel left unchanged on the controller.",
                 widthMm, heightMm
             )
             return
@@ -637,7 +639,7 @@ final class AppModel: ObservableObject {
                 machine.travelX, machine.travelY
             ))
             calibrationNote = String(
-                format: "Paper %.0f × %.0f mm in Quill. Controller max travel %.0f × %.0f mm. Soft limits ($20) stay off until Homing succeeds in the wizard.",
+                format: "Paper %.0f × %.0f mm in Penlift. Controller max travel %.0f × %.0f mm. Soft limits ($20) stay off until Homing succeeds in the wizard.",
                 widthMm, heightMm, machine.travelX, machine.travelY
             )
         } catch {
@@ -938,7 +940,7 @@ final class AppModel: ObservableObject {
         persistMachine()
     }
 
-    /// Defaults matching Bachin “pen up gap ≤ 5 mm” guidance (Quill GRBL: up 5, down 0).
+    /// Defaults matching Bachin “pen up gap ≤ 5 mm” guidance (Penlift GRBL: up 5, down 0).
     func applyRecommendedPenHeights() {
         machine.penUpZ = 5
         machine.penDownZ = 0
@@ -1021,7 +1023,7 @@ final class AppModel: ObservableObject {
         case .y: current = machine.stepsPerMmY
         }
         guard let current else {
-            lastError = "Probe $$/$I first so Quill knows current steps/mm."
+            lastError = "Probe $$/$I first so Penlift knows current steps/mm."
             return
         }
         guard let corrected = MachineProfile.correctedStepsPerMm(
@@ -1158,8 +1160,8 @@ final class AppModel: ObservableObject {
 
     // MARK: - Page & Batch Composer
 
-    var currentProject: QuillProject {
-        QuillProject(page: page, batch: batch)
+    var currentProject: PenliftProject {
+        PenliftProject(page: page, batch: batch)
     }
 
     /// Hard plot blocker — never bypassed by “allow warnings”.
@@ -1260,7 +1262,7 @@ final class AppModel: ObservableObject {
         canRedo = documentHistory.canRedo
     }
 
-    private func applyProject(_ project: QuillProject, recordHistory: Bool) {
+    private func applyProject(_ project: PenliftProject, recordHistory: Bool) {
         suppressHistory = true
         var next = project
         next.page.migrateLegacyText()
@@ -1747,8 +1749,8 @@ final class AppModel: ObservableObject {
         let panelURL: URL? = {
             if let target { return target }
             let panel = NSSavePanel()
-            panel.allowedContentTypes = [UTType(filenameExtension: "quill") ?? .json]
-            panel.nameFieldStringValue = (page.name.isEmpty ? "Untitled" : page.name) + ".quill"
+            panel.allowedContentTypes = [UTType(filenameExtension: "penlift") ?? .json]
+            panel.nameFieldStringValue = (page.name.isEmpty ? "Untitled" : page.name) + ".penlift"
             return panel.runModal() == .OK ? panel.url : nil
         }()
         guard let dest = panelURL else { return }
@@ -1768,11 +1770,12 @@ final class AppModel: ObservableObject {
 
     func openProject() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "quill") ?? .json]
+        let projectTypes = Self.projectFileExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = projectTypes.isEmpty ? [.json] : projectTypes
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let project = try QuillProject.load(from: url)
+            let project = try PenliftProject.load(from: url)
             documentHistory.clear()
             applyProject(project, recordHistory: false)
             projectURL = url
@@ -1825,7 +1828,7 @@ final class AppModel: ObservableObject {
     private func autosaveURL() -> URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let folder = dir.appendingPathComponent("Quill", isDirectory: true)
+        let folder = dir.appendingPathComponent("Penlift", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder.appendingPathComponent(Self.autosaveName)
     }
@@ -1848,7 +1851,7 @@ final class AppModel: ObservableObject {
     private func recoverAutosaveIfNeeded() {
         let url = autosaveURL()
         guard FileManager.default.fileExists(atPath: url.path),
-              let autosaved = try? QuillProject.load(from: url),
+              let autosaved = try? PenliftProject.load(from: url),
               !autosaved.page.elements.isEmpty else { return }
 
         let autosaveDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))
@@ -1857,7 +1860,7 @@ final class AppModel: ObservableObject {
         if let path = UserDefaults.standard.string(forKey: Self.lastProjectPathKey) {
             let projectURL = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: projectURL.path),
-               let saved = try? QuillProject.load(from: projectURL) {
+               let saved = try? PenliftProject.load(from: projectURL) {
                 let savedDate = (try? projectURL.resourceValues(forKeys: [.contentModificationDateKey]))
                     .flatMap(\.contentModificationDate) ?? saved.modifiedAt
                 // Only offer recovery when autosave is newer than the last saved project.

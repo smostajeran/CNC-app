@@ -1,4 +1,4 @@
-# Human handwriting pressure & motion (Quill)
+# Human handwriting pressure & motion (Penlift)
 
 ## Assumptions
 

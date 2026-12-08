@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Stamp the current git short SHA into Quill/BuildInfo.swift before building.
+# Stamp the current git short SHA into Penlift/BuildInfo.swift before building.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FILE="$ROOT/Quill/BuildInfo.swift"
+FILE="$ROOT/Penlift/BuildInfo.swift"
 
 if ! command -v git >/dev/null 2>&1; then
   SHA="unknown"
@@ -19,4 +19,4 @@ fi
 tmp="$(mktemp)"
 sed -E "s/static let gitCommit = \"[^\"]*\"/static let gitCommit = \"${SHA}\"/" "$FILE" > "$tmp"
 mv "$tmp" "$FILE"
-echo "stamp-build-info: Quill $SHA → BuildInfo.gitCommit"
+echo "stamp-build-info: Penlift $SHA → BuildInfo.gitCommit"
