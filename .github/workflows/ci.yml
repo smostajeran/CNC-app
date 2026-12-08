@@ -9,7 +9,8 @@ on:
 jobs:
   cnccore-tests:
     name: CNCCore tests
-    runs-on: ubuntu-latest
+    # setup-swift@v2 does not support the Ubuntu 26.04 image ubuntu-latest now resolves to.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Swift
