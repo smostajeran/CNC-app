@@ -104,8 +104,9 @@ final class SVGToGCodeTests: XCTestCase {
     }
 
     func testMachineProfileDefaultsRoundTrip() {
-        let defaults = UserDefaults(suiteName: "ta4host.tests.\(UUID().uuidString)")!
-        defer { defaults.removePersistentDomain(forName: defaults.suiteName!) }
+        let suiteName = "ta4host.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
 
         var profile = MachineProfile.ta4
         profile.invertX = true
