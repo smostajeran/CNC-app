@@ -20,9 +20,9 @@ enum BuildInfo {
             ?? buildNumberFallback
     }
 
-    /// Prefer Info.plist `QuillGitCommit` (post-build stamp), else compile-time stamp.
+    /// Prefer Info.plist `PenliftGitCommit` (post-build stamp), else compile-time stamp.
     static var resolvedGitCommit: String {
-        if let plist = Bundle.main.object(forInfoDictionaryKey: "QuillGitCommit") as? String,
+        if let plist = Bundle.main.object(forInfoDictionaryKey: "PenliftGitCommit") as? String,
            !plist.isEmpty, plist != "unknown" {
             return plist
         }

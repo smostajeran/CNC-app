@@ -130,7 +130,7 @@ public enum GCodeParser {
                 blocking.append(raw)
                 continue
             }
-            // Alternate work coordinates: G54 is Quill’s assumed WCS; others block.
+            // Alternate work coordinates: G54 is Penlift’s assumed WCS; others block.
             if upper.hasPrefix("G54") { continue }
             if upper.hasPrefix("G55") || upper.hasPrefix("G56") || upper.hasPrefix("G57")
                 || upper.hasPrefix("G58") || upper.hasPrefix("G59") {

@@ -7,7 +7,7 @@ public enum Commissioning {
         let x = profile.travelX + overshootMm
         let y = profile.travelY + overshootMm
         return """
-        ; Quill oversize safety test — must be rejected before streaming
+        ; Penlift oversize safety test — must be rejected before streaming
         G21
         G90
         G0 Z\(fmt(profile.penUpZ))

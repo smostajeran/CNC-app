@@ -119,4 +119,18 @@ final class SVGToGCodeTests: XCTestCase {
         XCTAssertEqual(loaded?.penUpZ, 6.5)
         XCTAssertEqual(loaded?.drawFeed, 1200)
     }
+
+    func testMachineProfileLoadsFromKeysOfEarlierAppNames() throws {
+        for legacyKey in ["quill.machineProfile", "ta4host.machineProfile"] {
+            let suite = "penlift.tests.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            var profile = MachineProfile.ta4
+            profile.penUpZ = 6.5
+            defaults.set(try JSONEncoder().encode(profile), forKey: legacyKey)
+
+            XCTAssertEqual(MachineProfile.loadFromDefaults(defaults)?.penUpZ, 6.5, legacyKey)
+        }
+    }
 }

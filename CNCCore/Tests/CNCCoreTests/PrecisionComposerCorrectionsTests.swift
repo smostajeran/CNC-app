@@ -108,9 +108,9 @@ final class PrecisionComposerCorrectionsTests: XCTestCase {
         let heightBefore = page.elements[0].heightMm
         XCTAssertGreaterThan(heightBefore, 20)
 
-        let project = QuillProject(page: page)
+        let project = PenliftProject(page: page)
         let data = try project.jsonData()
-        let loaded = try QuillProject.load(from: data)
+        let loaded = try PenliftProject.load(from: data)
         XCTAssertEqual(loaded.page.elements[0].heightMm, heightBefore, accuracy: 0.05)
         if case .textBox(_, let s) = loaded.page.elements[0].kind {
             XCTAssertEqual(s.heightMode, .automatic)
@@ -159,7 +159,7 @@ final class PrecisionComposerCorrectionsTests: XCTestCase {
     }
 
     func testUndoTransactionBoundaries() {
-        var project = QuillProject()
+        var project = PenliftProject()
         project.page.name = "Start"
         let history = DocumentHistory()
 
@@ -248,7 +248,7 @@ final class PrecisionComposerCorrectionsTests: XCTestCase {
         XCTAssertNotEqual(batch.pages[1].status, .plotting)
     }
 
-    func testMultilineParagraphBreaksSurviveQuillRoundTrip() throws {
+    func testMultilineParagraphBreaksSurvivePenliftRoundTrip() throws {
         let paragraph = """
         Dear guest,
 
@@ -272,8 +272,8 @@ final class PrecisionComposerCorrectionsTests: XCTestCase {
             ),
         ]
         page.applyTextBoxSizing()
-        let data = try QuillProject(page: page).jsonData()
-        let loaded = try QuillProject.load(from: data)
+        let data = try PenliftProject(page: page).jsonData()
+        let loaded = try PenliftProject.load(from: data)
         let expectedLineCount = paragraph.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
         XCTAssertEqual(expectedLineCount, 7, "sample letter should keep blank paragraph breaks")
         if case .textBox(let text, _) = loaded.page.elements[0].kind {
@@ -282,7 +282,7 @@ final class PrecisionComposerCorrectionsTests: XCTestCase {
                 text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count,
                 expectedLineCount
             )
-            XCTAssertTrue(text.contains("\n\n"), "blank paragraph breaks must survive .quill round-trip")
+            XCTAssertTrue(text.contains("\n\n"), "blank paragraph breaks must survive .penlift round-trip")
         } else {
             XCTFail("expected textBox")
         }

@@ -19,7 +19,7 @@ public enum PenHeadType: String, Codable, Sendable, CaseIterable, Identifiable {
     public var detail: String {
         switch self {
         case .motor:
-            return "T-A4 pen writing machine with motor lift. Quill uses GRBL Z (higher = raised)."
+            return "T-A4 pen writing machine with motor lift. Penlift uses GRBL Z (higher = raised)."
         case .servo:
             return "Hobby servo pen head. Store separate up/down angles; keep clearance safe before writing."
         }

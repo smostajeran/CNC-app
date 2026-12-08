@@ -10,7 +10,7 @@ struct GlassPanel<Content: View>: View {
         content()
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .quillGlass(tint: tint, shape: .rect(cornerRadius: 22))
+            .penliftGlass(tint: tint, shape: .rect(cornerRadius: 22))
     }
 }
 
@@ -23,7 +23,7 @@ struct GlassChip<Content: View>: View {
         content()
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .quillGlass(tint: tint, shape: .capsule)
+            .penliftGlass(tint: tint, shape: .capsule)
     }
 }
 
@@ -68,7 +68,7 @@ struct EmergencyStopButton: View {
     }
 }
 
-enum QuillGlassShape {
+enum PenliftGlassShape {
     case capsule
     case rect(cornerRadius: CGFloat)
 }
@@ -76,7 +76,7 @@ enum QuillGlassShape {
 extension View {
     /// Frosted glass treatment matching the hobbyist Liquid Glass system.
     @ViewBuilder
-    func quillGlass(tint: Color? = nil, shape: QuillGlassShape, interactive: Bool = false) -> some View {
+    func penliftGlass(tint: Color? = nil, shape: PenliftGlassShape, interactive: Bool = false) -> some View {
         switch shape {
         case .capsule:
             background {

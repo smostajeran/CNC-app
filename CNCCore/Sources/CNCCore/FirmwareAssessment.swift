@@ -69,9 +69,9 @@ public struct FirmwareAssessment: Equatable, Sendable {
 
         if isGrbl && is11 {
             if !has11String, settingsSuggest11 {
-                notes.append("Version string missing from $I/banner — settings look like GRBL 1.1 (OK for Quill).")
+                notes.append("Version string missing from $I/banner — settings look like GRBL 1.1 (OK for Penlift).")
             } else {
-                notes.append("Looks like GRBL 1.1 — suitable for Quill streaming and $J= jog.")
+                notes.append("Looks like GRBL 1.1 — suitable for Penlift streaming and $J= jog.")
             }
             let label = has11String ? version : (settingsSuggest11 ? "1.1 (from settings)" : version)
             return FirmwareAssessment(
@@ -111,7 +111,7 @@ public struct FirmwareAssessment: Equatable, Sendable {
         guard let xTravel = settings["$130"], let yTravel = settings["$131"] else { return [] }
         let x = Int(xTravel.rounded())
         let y = Int(yTravel.rounded())
-        // Common Quill / Bachin TA-4 beds
+        // Common Penlift / Bachin TA-4 beds
         if abs(xTravel - 390) < 2, abs(yTravel - 200) < 2 {
             return ["Travel $130/$131 = \(x)×\(y) mm — full TA-4 bed."]
         }

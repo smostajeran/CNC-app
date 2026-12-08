@@ -9,7 +9,7 @@ public enum GCodeExporter {
         dwellPauses: Bool = true
     ) -> String {
         var lines: [String] = [
-            "; Quill handwriting motion",
+            "; Penlift handwriting motion",
             "; instrument=\(pen.instrument.rawValue) base=\(String(format: "%.2f", pen.basePressure))",
             "G21",
             "G90",

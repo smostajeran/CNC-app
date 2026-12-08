@@ -1,6 +1,6 @@
-name: Quill
+name: Penlift
 options:
-  bundleIdPrefix: com.cncapp
+  bundleIdPrefix: ae.one52
   deploymentTarget:
     macOS: "13.0"
   createIntermediateGroups: true
@@ -14,11 +14,11 @@ packages:
   CNCCore:
     path: CNCCore
 targets:
-  Quill:
+  Penlift:
     type: application
     platform: macOS
     sources:
-      - path: Quill
+      - path: Penlift
         excludes:
           - "*.entitlements"
           - Info.plist
@@ -27,16 +27,16 @@ targets:
         product: CNCCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.cncapp.Quill
-        PRODUCT_NAME: Quill
+        PRODUCT_BUNDLE_IDENTIFIER: ae.one52.penlift
+        PRODUCT_NAME: Penlift
         MARKETING_VERSION: "1.3"
         CURRENT_PROJECT_VERSION: "13"
         # Point at the tracked plist. An `info:` block here makes XcodeGen
         # rewrite the file and drop its version, document types and URL schemes.
-        INFOPLIST_FILE: Quill/Info.plist
+        INFOPLIST_FILE: Penlift/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_ENTITLEMENTS: Quill/Quill.entitlements
+        CODE_SIGN_ENTITLEMENTS: Penlift/Penlift.entitlements
         # Local Debug builds use ad-hoc signing; hardened runtime breaks that.
         ENABLE_HARDENED_RUNTIME: NO
         CODE_SIGN_IDENTITY: "-"
@@ -54,11 +54,11 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -euo pipefail
-          git -C "${SRCROOT}" checkout -- Quill/BuildInfo.swift 2>/dev/null || true
+          git -C "${SRCROOT}" checkout -- Penlift/BuildInfo.swift 2>/dev/null || true
           APP="${TARGET_BUILD_DIR}/${FULL_PRODUCT_NAME}"
           PLIST="${APP}/Contents/Info.plist"
           SHA="$(git -C "${SRCROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
           if [[ -f "$PLIST" ]]; then
-            /usr/libexec/PlistBuddy -c "Set :QuillGitCommit ${SHA}" "$PLIST" 2>/dev/null \
-              || /usr/libexec/PlistBuddy -c "Add :QuillGitCommit string ${SHA}" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :PenliftGitCommit ${SHA}" "$PLIST" 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Add :PenliftGitCommit string ${SHA}" "$PLIST"
           fi

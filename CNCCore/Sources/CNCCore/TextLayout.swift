@@ -71,7 +71,7 @@ public struct TextBoxStyle: Equatable, Sendable, Codable {
     public init(
         fontSizeMm: Double = 8,
         fontKind: FontKind = .singleLinePlotter,
-        fontName: String = "Quill Stick",
+        fontName: String = "Penlift Stick",
         alignment: TextAlignment = .left,
         lineSpacingMm: Double = 2,
         paragraphSpacingMm: Double = 4,

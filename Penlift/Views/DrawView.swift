@@ -86,7 +86,7 @@ struct DrawView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .quillGlass(shape: .rect(cornerRadius: 16))
+                        .penliftGlass(shape: .rect(cornerRadius: 16))
 
                         if let onContinue {
                             HStack {

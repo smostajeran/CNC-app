@@ -1,8 +1,8 @@
-# Quill (CNC-app)
+# Penlift (CNC-app)
 
 Native **macOS** host for the Bachin **T-A4** pen plotter — a modern replacement for the outdated Panda / Bachin Draw software.
 
-**Quill is the only app.** An earlier working name `TA4Host` appeared on some branches; that folder/target is retired. Use `Quill/` / `Quill.app` / scheme `Quill`.
+**Penlift is the only app.** It was called `Quill` up to 1.3, and before that `TA4Host`; those folders/targets are retired. Use `Penlift/` / `Penlift.app` / scheme `Penlift`.
 
 ## Docs
 
@@ -15,8 +15,8 @@ Native **macOS** host for the Bachin **T-A4** pen plotter — a modern replaceme
 | Path | Role |
 |------|------|
 | `CNCCore/` | Swift package — GRBL, serial, streaming, SVG→G-code, text, normalizer |
-| `Quill/` | SwiftUI macOS app (**main product**) |
-| `project.yml` | XcodeGen spec → `Quill.xcodeproj` |
+| `Penlift/` | SwiftUI macOS app (**main product**) |
+| `project.yml` | XcodeGen spec → `Penlift.xcodeproj` |
 | `scripts/probe-grbl.py` | CLI probe for `$I` / `$$` |
 | `scripts/send-gcode.py` | Headless G-code streamer |
 
@@ -26,7 +26,7 @@ Native **macOS** host for the Bachin **T-A4** pen plotter — a modern replaceme
 cd /path/to/CNC-app
 brew install xcodegen   # if needed
 ./scripts/generate-xcode.sh
-open Quill.xcodeproj
+open Penlift.xcodeproj
 ```
 
 CLI checks / build:
@@ -37,15 +37,15 @@ swift test --package-path CNCCore
 ./scripts/build-mac.sh
 # Or manually:
 xcodegen generate --spec project.yml
-xcodebuild -scheme Quill -configuration Debug build
+xcodebuild -scheme Penlift -configuration Debug build
 ```
 
-## Inkscape → Quill workflow
+## Inkscape → Penlift workflow
 
 1. In the app: **Inkscape Template…** (or menu) → save `TA4-workspace.svg` (390×200 mm).
 2. Open the template in Inkscape. Set document units to **mm**. Draw on `Pen1` / `Pen2` layers.
 3. **Path → Object to Path** before saving.
-4. Open the SVG in Quill (or drag onto the job pane). Enable **Watch job file** to reload on Save.
+4. Open the SVG in Penlift (or drag onto the job pane). Enable **Watch job file** to reload on Save.
 5. Different stroke colors / layers insert an `M0` pen-change pause — swap pens, then **Resume**.
 
 Foreign G-code from Candle / plotter Inkscape extensions that uses `M3`/`M5`/`SM03` is rewritten to motor-Z moves on load.
@@ -64,7 +64,7 @@ SVG paths with varying `stroke-width` also map to pressure when imported. Save i
 
 ## Modes (Liquid Glass hobbyist UI)
 
-Guided navigation with the Quill brand header and frosted glass panels:
+Guided navigation with the Penlift brand header and frosted glass panels:
 
 **Setup → Move → Calibrate → Draw → Compose → Run → Advanced**
 
@@ -93,7 +93,7 @@ Manual console/jog/probe stay locked while a job owns the serial port.
 1. Put a blank white sheet under the pen; set zero at the start corner; **Probe** first.
 2. For X (then Y): mark point 1 → move a known distance (only moves that fit remaining travel) → mark point 2.
 3. Measure between the marks with a ruler and enter the real length.
-4. Quill writes `$100`/`$101`, reads them back, and rolls back if verification fails.
+4. Penlift writes `$100`/`$101`, reads them back, and rolls back if verification fails.
 
 Longer spans (50–100 mm) give a more accurate scale; the goal is still 1:1 (10 mm commanded → 10 mm on paper).
 

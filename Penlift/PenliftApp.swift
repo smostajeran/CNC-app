@@ -1,11 +1,11 @@
 import SwiftUI
 
 @main
-struct QuillApp: App {
+struct PenliftApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup("Quill") {
+        WindowGroup("Penlift") {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 1100, minHeight: 720)
@@ -17,6 +17,6 @@ struct QuillApp: App {
                 Button("Export Inkscape Template…") { model.exportInkscapeTemplate() }
             }
         }
-        .handlesExternalEvents(matching: ["quill", "ta4host"])
+        .handlesExternalEvents(matching: ["penlift", "ta4host"])
     }
 }

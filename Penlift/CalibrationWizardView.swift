@@ -234,7 +234,7 @@ struct CalibrationWizardView: View {
                         Spacer()
                     }
                     .padding(12)
-                    .quillGlass(
+                    .penliftGlass(
                         tint: model.machine.penHeadType == type ? Theme.steel.opacity(0.2) : nil,
                         shape: .rect(cornerRadius: 14)
                     )
@@ -335,7 +335,7 @@ struct CalibrationWizardView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .quillGlass(tint: ok ? Theme.ok.opacity(0.18) : nil, shape: .capsule)
+        .penliftGlass(tint: ok ? Theme.ok.opacity(0.18) : nil, shape: .capsule)
     }
 
     private var endStopsStep: some View {
@@ -558,7 +558,7 @@ struct CalibrationWizardView: View {
             stepTitle(
                 "Calibrate the pen",
                 model.machine.penHeadType == .motor
-                    ? "Motor head: raise ≈5 mm above paper, lower in small steps until it writes, then add only minimal extra pressure (Bachin often ~2–5 in their UI; Quill GRBL Z-up uses higher = raised)."
+                    ? "Motor head: raise ≈5 mm above paper, lower in small steps until it writes, then add only minimal extra pressure (Bachin often ~2–5 in their UI; Penlift GRBL Z-up uses higher = raised)."
                     : "Servo head: start from a neutral angle, raise until safe clearance, then lower gradually until the pen writes. Store separate up/down angles."
             )
             motionGateBanner
@@ -782,7 +782,7 @@ struct CalibrationWizardView: View {
                 .foregroundStyle(passed ? Theme.ok : Theme.inkMuted)
         }
         .padding(10)
-        .quillGlass(tint: passed ? Theme.ok.opacity(0.15) : nil, shape: .rect(cornerRadius: 12))
+        .penliftGlass(tint: passed ? Theme.ok.opacity(0.15) : nil, shape: .rect(cornerRadius: 12))
     }
 
     private var endStopsIncomplete: Bool {

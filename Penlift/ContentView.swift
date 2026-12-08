@@ -223,7 +223,7 @@ struct ContentView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(step == item ? Theme.ink : Theme.inkMuted)
-                        .quillGlass(
+                        .penliftGlass(
                             tint: step == item ? Theme.steelBright.opacity(0.45) : nil,
                             shape: .capsule
                         )

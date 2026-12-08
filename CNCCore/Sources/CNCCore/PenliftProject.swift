@@ -1,7 +1,7 @@
 import Foundation
 
-/// Versioned `.quill` project document (JSON).
-public struct QuillProject: Equatable, Sendable, Codable {
+/// Versioned `.penlift` project document (JSON).
+public struct PenliftProject: Equatable, Sendable, Codable {
     public static let currentVersion = 2
 
     public var version: Int
@@ -11,7 +11,7 @@ public struct QuillProject: Equatable, Sendable, Codable {
     public var modifiedAt: Date
 
     public init(
-        version: Int = QuillProject.currentVersion,
+        version: Int = PenliftProject.currentVersion,
         page: PageDocument = PageDocument(),
         batch: BatchDocument = BatchDocument(),
         createdAt: Date = Date(),
@@ -38,10 +38,10 @@ public struct QuillProject: Equatable, Sendable, Codable {
         return try encoder.encode(self)
     }
 
-    public static func load(from data: Data) throws -> QuillProject {
+    public static func load(from data: Data) throws -> PenliftProject {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        var project = try decoder.decode(QuillProject.self, from: data)
+        var project = try decoder.decode(PenliftProject.self, from: data)
         project.page.migrateLegacyText()
         project.page.applyTextBoxSizing()
         if project.version < currentVersion {
@@ -50,7 +50,7 @@ public struct QuillProject: Equatable, Sendable, Codable {
         return project
     }
 
-    public static func load(from url: URL) throws -> QuillProject {
+    public static func load(from url: URL) throws -> PenliftProject {
         try load(from: Data(contentsOf: url))
     }
 
@@ -59,10 +59,10 @@ public struct QuillProject: Equatable, Sendable, Codable {
     }
 }
 
-/// Undo/redo stack over `QuillProject` snapshots with explicit edit transactions.
+/// Undo/redo stack over `PenliftProject` snapshots with explicit edit transactions.
 public final class DocumentHistory: @unchecked Sendable {
-    private var undoStack: [QuillProject] = []
-    private var redoStack: [QuillProject] = []
+    private var undoStack: [PenliftProject] = []
+    private var redoStack: [PenliftProject] = []
     private let limit: Int
     /// When true, further `beginTransaction` calls do not push another checkpoint.
     private var transactionOpen = false
@@ -78,7 +78,7 @@ public final class DocumentHistory: @unchecked Sendable {
 
     /// Begin a coalesced edit. Checkpoints the current project once until `endTransaction()`.
     @discardableResult
-    public func beginTransaction(_ project: QuillProject) -> Bool {
+    public func beginTransaction(_ project: PenliftProject) -> Bool {
         guard !transactionOpen else { return false }
         checkpoint(project)
         transactionOpen = true
@@ -89,7 +89,7 @@ public final class DocumentHistory: @unchecked Sendable {
         transactionOpen = false
     }
 
-    public func checkpoint(_ project: QuillProject) {
+    public func checkpoint(_ project: PenliftProject) {
         undoStack.append(project)
         if undoStack.count > limit {
             undoStack.removeFirst(undoStack.count - limit)
@@ -97,14 +97,14 @@ public final class DocumentHistory: @unchecked Sendable {
         redoStack.removeAll()
     }
 
-    public func undo(current: QuillProject) -> QuillProject? {
+    public func undo(current: PenliftProject) -> PenliftProject? {
         endTransaction()
         guard let previous = undoStack.popLast() else { return nil }
         redoStack.append(current)
         return previous
     }
 
-    public func redo(current: QuillProject) -> QuillProject? {
+    public func redo(current: PenliftProject) -> PenliftProject? {
         endTransaction()
         guard let next = redoStack.popLast() else { return nil }
         undoStack.append(current)

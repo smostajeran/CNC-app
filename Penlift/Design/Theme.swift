@@ -14,7 +14,7 @@ enum Theme {
     static let caution = Color(red: 0.72, green: 0.55, blue: 0.22)
     static let ok = Color(red: 0.32, green: 0.52, blue: 0.40)
 
-    static let brandName = "Quill"
+    static let brandName = "Penlift"
     static let brandSubtitle = "Pen plotter for home makers"
 
     static var brandFont: Font {

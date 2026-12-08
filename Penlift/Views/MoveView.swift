@@ -146,7 +146,7 @@ struct MoveView: View {
                                     .foregroundStyle(Theme.inkMuted)
                                 DisclosureGroup("Pen heights (mm)") {
                                     VStack(alignment: .leading, spacing: 8) {
-                                        Text("Bachin motor-pen guide (T-A4): up gap ≤ 5 mm above paper; down lightly on the page. Quill uses GRBL Z — higher lifts the pen (typical up 5, down 0). Range 0–8.")
+                                        Text("Bachin motor-pen guide (T-A4): up gap ≤ 5 mm above paper; down lightly on the page. Penlift uses GRBL Z — higher lifts the pen (typical up 5, down 0). Range 0–8.")
                                             .font(Theme.captionFont)
                                             .foregroundStyle(Theme.inkMuted)
                                             .fixedSize(horizontal: false, vertical: true)
@@ -225,7 +225,7 @@ struct MoveView: View {
         }
         .buttonStyle(.bordered)
         .help(help)
-        .quillGlass(tint: Theme.steelBright.opacity(0.2), shape: .rect(cornerRadius: 14), interactive: true)
+        .penliftGlass(tint: Theme.steelBright.opacity(0.2), shape: .rect(cornerRadius: 14), interactive: true)
     }
 
     private var machinePositionLabel: String {
