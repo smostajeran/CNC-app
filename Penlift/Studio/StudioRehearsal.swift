@@ -207,7 +207,9 @@ enum StudioRehearsal {
 
         let data = NSMutableData()
         guard let image = context.makeImage(),
-              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+              let destination = CGImageDestinationCreateWithData(
+                  data as CFMutableData, UTType.png.identifier as CFString, 1, nil
+              )
         else { return ["A test picture can be written as a PNG."] }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { return ["A test picture can be written as a PNG."] }
