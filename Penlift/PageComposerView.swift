@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 import UniformTypeIdentifiers
 import CNCCore
 
@@ -15,7 +17,7 @@ struct PageComposerView: View {
     @State private var canvasZoom: Double = 1
 
     var body: some View {
-        HSplitView {
+        ComposerPanes {
             pagePanel
                 .frame(minWidth: 280, idealWidth: 300, maxWidth: 340)
                 .accessibilityIdentifier("compose.page-panel")
@@ -366,7 +368,7 @@ struct PageComposerView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(Color.platformWindowBackground)
 
             GeometryReader { geo in
                 let bedW = model.machine.travelX
@@ -376,7 +378,7 @@ struct PageComposerView: View {
                 let oy = (geo.size.height - bedH * scale) / 2
 
                 ZStack(alignment: .topLeading) {
-                    Color(nsColor: .controlBackgroundColor)
+                    Color.platformControlBackground
 
                     // Machine bed
                     Rectangle()
@@ -525,7 +527,7 @@ struct PageComposerView: View {
             .frame(width: frameW, height: frameH)
             .position(x: x + frameW / 2, y: y + frameH / 2)
             .onTapGesture {
-                model.selectElement(el.id, additive: NSEvent.modifierFlags.contains(.shift))
+                model.selectElement(el.id, additive: Platform.extendsSelection)
             }
     }
 
@@ -606,7 +608,7 @@ struct PageComposerView: View {
                 model.dragSelected(
                     toPaperX: paperX,
                     y: paperY,
-                    disableSnap: NSEvent.modifierFlags.contains(.option)
+                    disableSnap: Platform.suppressesSnapping
                 )
             }
             .onEnded { _ in
@@ -656,7 +658,7 @@ struct PageComposerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.platformWindowBackground)
     }
 
     // MARK: - Right: Pen & Layer Studio
@@ -813,7 +815,7 @@ struct PageComposerView: View {
             return false
         }()
         return Button {
-            model.selectElement(el.id, additive: NSEvent.modifierFlags.contains(.shift))
+            model.selectElement(el.id, additive: Platform.extendsSelection)
         } label: {
             HStack(spacing: 6) {
                 Circle()
@@ -918,13 +920,12 @@ struct PageComposerView: View {
     }
 
     private func openSVG() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.svg]
-        if panel.runModal() == .OK, let url = panel.url {
+        FileDialogs.open(types: [.svg]) { url in
             model.addSVGToPage(url: url)
         }
     }
 
+    #if os(macOS)
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -982,6 +983,24 @@ struct PageComposerView: View {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
         }
+    }
+    #else
+    // Arrow-key nudging and the editing shortcuts need a key monitor, which only the Mac has.
+    private func installKeyMonitor() {}
+    private func removeKeyMonitor() {}
+    #endif
+}
+
+/// The composer's three panes: resizable on the Mac, fixed side by side elsewhere.
+private struct ComposerPanes<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        #if os(macOS)
+        HSplitView(content: content)
+        #else
+        HStack(spacing: 0, content: content)
+        #endif
     }
 }
 

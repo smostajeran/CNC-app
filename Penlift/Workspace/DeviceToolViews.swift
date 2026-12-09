@@ -5,6 +5,7 @@ import SwiftUI
 /// sidebar and the toolbar, so Emergency Stop and the connection status stay in view.
 struct DeviceToolHost: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     let tool: DeviceTool
 
     private enum MovePane: String, CaseIterable, Identifiable {
@@ -19,49 +20,86 @@ struct DeviceToolHost: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 26)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
+                .padding(.horizontal, compact ? 14 : 26)
+                .padding(.top, compact ? 12 : 18)
+                .padding(.bottom, compact ? 10 : 12)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    @ViewBuilder
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                WS.eyebrow(eyebrow, color: WS.accent)
-                Text(title)
-                    .font(WS.font(19, .semibold))
-                    .foregroundColor(WS.ink)
-                    .lineLimit(1)
-            }
-            if tool == .moveCalibrate {
-                Picker("Tool", selection: $movePane) {
-                    ForEach(MovePane.allCases) { pane in
-                        Text(pane.rawValue).tag(pane)
+        if compact {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
+                    titleBlock
+                    Spacer(minLength: 8)
+                    closeButton
+                }
+                if tool == .moveCalibrate {
+                    panePicker
+                } else if tool == .inkCanvas {
+                    HStack(spacing: 9) {
+                        Spacer(minLength: 0)
+                        inkButtons
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 200)
-                .padding(.leading, 8)
             }
-            Spacer(minLength: 8)
-            if tool == .inkCanvas {
-                Button("Clear") { model.clearInk() }
-                    .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
-                    .disabled(model.inkDocument.strokes.isEmpty)
-                Button("Use sketch") { model.useInkSketch() }
-                    .buttonStyle(WorkspaceButtonStyle(kind: .primary, height: 30, horizontalPadding: 12, fontSize: 12))
-                    .disabled(model.inkDocument.strokes.isEmpty)
-                    .help("Use this sketch as the artwork to plot")
+        } else {
+            HStack(alignment: .center, spacing: 12) {
+                titleBlock
+                if tool == .moveCalibrate {
+                    panePicker
+                        .frame(width: 200)
+                        .padding(.leading, 8)
+                }
+                Spacer(minLength: 8)
+                if tool == .inkCanvas {
+                    inkButtons
+                }
+                closeButton
             }
-            Button(closeTitle) { model.deviceTool = nil }
-                .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
-                .keyboardShortcut(.cancelAction)
         }
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            WS.eyebrow(eyebrow, color: WS.accent)
+            Text(title)
+                .font(WS.font(19, .semibold))
+                .foregroundColor(WS.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+
+    private var panePicker: some View {
+        Picker("Tool", selection: $movePane) {
+            ForEach(MovePane.allCases) { pane in
+                Text(pane.rawValue).tag(pane)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    @ViewBuilder
+    private var inkButtons: some View {
+        Button("Clear") { model.clearInk() }
+            .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
+            .disabled(model.inkDocument.strokes.isEmpty)
+        Button("Use sketch") { model.useInkSketch() }
+            .buttonStyle(WorkspaceButtonStyle(kind: .primary, height: 30, horizontalPadding: 12, fontSize: 12))
+            .disabled(model.inkDocument.strokes.isEmpty)
+            .help("Use this sketch as the artwork to plot")
+    }
+
+    private var closeButton: some View {
+        Button(closeTitle) { model.deviceTool = nil }
+            .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
+            .keyboardShortcut(.cancelAction)
     }
 
     private var eyebrow: String {
@@ -109,8 +147,8 @@ struct DeviceToolHost: View {
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WS.mist, lineWidth: 1))
-                .padding(.horizontal, 26)
-                .padding(.bottom, 22)
+                .padding(.horizontal, compact ? 12 : 26)
+                .padding(.bottom, compact ? 12 : 22)
         }
     }
 }

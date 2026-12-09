@@ -41,7 +41,7 @@ public struct FirmwareAssessment: Equatable, Sendable {
                 verdict: .unknown,
                 versionLabel: "unknown",
                 summary: "No GRBL banner or $I yet — connect and Check machine.",
-                notes: ["Plug USB + 12V, then Check machine."]
+                notes: ["Check the link to the plotter and its 12 V supply first."]
             )
         }
 

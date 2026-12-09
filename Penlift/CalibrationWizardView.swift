@@ -5,6 +5,9 @@ import CNCCore
 struct CalibrationWizardView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     @State private var step: Step = .power
     @State private var power12V = false
@@ -56,19 +59,23 @@ struct CalibrationWizardView: View {
             header
             Divider()
             HStack(alignment: .top, spacing: 0) {
-                progressRail
-                    .frame(width: 200)
-                Divider()
+                // A phone has no room for the list of steps; the header names the current one.
+                if !narrow {
+                    progressRail
+                        .frame(width: 200)
+                    Divider()
+                }
                 ScrollView {
                     stepBody
-                        .padding(24)
+                        .padding(narrow ? 16 : 24)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             Divider()
             footer
         }
-        .frame(minWidth: 820, minHeight: 560)
+        .macMinimumSize(width: 820, height: 560)
+        .touchControlDefaults()
         .onAppear {
             travelX = min(model.machine.travelX, MachineProfile.conservativeTravelX)
             travelY = min(model.machine.travelY, MachineProfile.conservativeTravelY)
@@ -88,24 +95,60 @@ struct CalibrationWizardView: View {
 
     // MARK: - Chrome
 
+    /// An iPhone, or an iPad sharing its screen: no room for the list of steps.
+    private var narrow: Bool {
+        #if os(macOS)
+        return false
+        #else
+        return sizeClass == .compact
+        #endif
+    }
+
+    @ViewBuilder
     private var header: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Calibration wizard")
-                    .font(.title2.weight(.semibold))
-                Text("Controlled commissioning — motion steps stay blocked until 12 V power is confirmed.")
-                    .font(.callout)
-                    .foregroundStyle(Theme.inkMuted)
+        if narrow {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Calibration wizard")
+                        .font(.title3.weight(.semibold))
+                    Spacer()
+                    closeButton
+                }
+                Text("Step \(step.rawValue + 1) of \(Step.allCases.count) · \(step.title)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                if !model.motorsPowerConfirmed {
+                    Text("Motors power not confirmed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.danger)
+                }
+                EmergencyStopButton()
+                    .frame(maxWidth: .infinity)
             }
-            Spacer()
-            EmergencyStopButton(compact: true)
-            Button("Close") {
-                model.setCalibrationWizardOpen(false)
-                dismiss()
+            .padding(16)
+        } else {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Calibration wizard")
+                        .font(.title2.weight(.semibold))
+                    Text("Controlled commissioning — motion steps stay blocked until 12 V power is confirmed.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.inkMuted)
+                }
+                Spacer()
+                EmergencyStopButton(compact: true)
+                closeButton
             }
-            .keyboardShortcut(.cancelAction)
+            .padding(16)
         }
-        .padding(16)
+    }
+
+    private var closeButton: some View {
+        Button("Close") {
+            model.setCalibrationWizardOpen(false)
+            dismiss()
+        }
+        .keyboardShortcut(.cancelAction)
     }
 
     private var progressRail: some View {
@@ -185,7 +228,7 @@ struct CalibrationWizardView: View {
         VStack(alignment: .leading, spacing: 14) {
             stepTitle(
                 "Power and connection",
-                "USB alone can show Connected while motors are dead. Missed steps make every measurement unreliable — block motion calibration until 12 V is confirmed."
+                "\(model.linkSubject) alone can show Connected while motors are dead. Missed steps make every measurement unreliable — block motion calibration until 12 V is confirmed."
             )
             if !model.isConnected {
                 HelpCard(
@@ -197,7 +240,9 @@ struct CalibrationWizardView: View {
             Toggle("Regulated 12 V DC adapter is plugged in and powered", isOn: $power12V)
             Toggle("Controller POWER LED is on (blue board switch)", isOn: $powerLED)
             Toggle(
-                "I confirm motors have power — not USB-only",
+                model.linkMedium == .usb
+                    ? "I confirm motors have power — not USB-only"
+                    : "I confirm motors have power — not just a network link",
                 isOn: Binding(
                     get: { model.motorsPowerConfirmed },
                     set: { model.confirmMotorsPowered($0) }
@@ -273,7 +318,7 @@ struct CalibrationWizardView: View {
             Group {
                 Text("X axis")
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                HStack(spacing: 10) {
+                WrappingRow(spacing: 10) {
                     Button("Pen up") { model.penUp() }
                         .disabled(!model.canCalibrateMotion)
                     Button("Jog X +5 mm") {
@@ -296,7 +341,7 @@ struct CalibrationWizardView: View {
             Group {
                 Text("Y axis")
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                HStack(spacing: 10) {
+                WrappingRow(spacing: 10) {
                     Button("Jog Y +5 mm") {
                         model.jogStep = 5
                         model.jog(dx: 0, dy: 5)
@@ -345,7 +390,7 @@ struct CalibrationWizardView: View {
                 "With motors stationary, press each switch by hand. The app must see it go active, then clear when released. Do not home until both pass."
             )
             motionGateBanner
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 Button("Refresh status") { model.requestStatus() }
                 Button("Reset switch checks") {
                     xSwitchSawOff = !model.status.pins.x
@@ -399,7 +444,7 @@ struct CalibrationWizardView: View {
                 .font(Theme.captionFont)
                 .foregroundStyle(Theme.inkMuted)
 
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 Button("Enable homing ($22=1)") { model.enableHomingSetting() }
                     .disabled(!model.canCalibrateMotion)
                 Button("Flip X home dir ($23)") {
@@ -414,7 +459,7 @@ struct CalibrationWizardView: View {
                 .disabled(!model.canCalibrateMotion)
             }
 
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 Button("Pen up") { model.penUp() }
                     .disabled(!model.canCalibrateMotion)
                 Button("Home X/Y") {
@@ -470,7 +515,7 @@ struct CalibrationWizardView: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 220)
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 Button("Pen up") { model.penUp() }
                     .disabled(!model.canCalibrateMotion)
                 Button("Jog +step") {
@@ -490,7 +535,7 @@ struct CalibrationWizardView: View {
                 }
                 .disabled(!model.canCalibrateMotion)
             }
-            HStack {
+            WrappingRow {
                 Text("Safe X mm")
                 TextField("", value: $travelX, format: .number)
                     .frame(width: 72)
@@ -563,7 +608,7 @@ struct CalibrationWizardView: View {
             )
             motionGateBanner
             if model.machine.penHeadType == .motor {
-                HStack {
+                WrappingRow {
                     Text("Pen up Z")
                     TextField("", value: $model.machine.penUpZ, format: .number)
                         .frame(width: 56)
@@ -576,7 +621,7 @@ struct CalibrationWizardView: View {
                         model.applyRecommendedPenHeights()
                     }
                 }
-                HStack(spacing: 10) {
+                WrappingRow(spacing: 10) {
                     Button("Pen up") { model.penUp() }
                     Button("Pen down") { model.penDown() }
                     Button("Nudge down 0.2") {
@@ -588,7 +633,7 @@ struct CalibrationWizardView: View {
                 }
                 .disabled(!model.canCalibrateMotion)
             } else {
-                HStack {
+                WrappingRow {
                     Text("Up angle")
                     TextField("", value: $model.machine.penUpAngle, format: .number)
                         .frame(width: 56)
@@ -617,7 +662,7 @@ struct CalibrationWizardView: View {
                 message: "Use 50 mm test moves (not full-bed). If the head approaches a hard stop, E-Stop. Soft limits should still be off unless Home is proven.",
                 tone: .caution
             )
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 Button("Pen up") { model.penUp() }
                 Button("Move X 50 mm") {
                     model.jogStep = 50
@@ -629,7 +674,7 @@ struct CalibrationWizardView: View {
                 }
             }
             .disabled(!model.canCalibrateMotion)
-            HStack {
+            WrappingRow {
                 Text("Measured X mm")
                 TextField("", text: $measuredX)
                     .frame(width: 64)
@@ -640,7 +685,7 @@ struct CalibrationWizardView: View {
                     }
                 }
             }
-            HStack {
+            WrappingRow {
                 Text("Measured Y mm")
                 TextField("", text: $measuredY)
                     .frame(width: 64)
@@ -670,7 +715,7 @@ struct CalibrationWizardView: View {
                 "Keep the pen raised. Trace the boundary rectangle, then verify a deliberately oversized job is rejected before any motion commands are sent."
             )
             motionGateBanner
-            HStack(spacing: 10) {
+            WrappingRow(spacing: 10) {
                 Button("Prepare boundary + oversize check") {
                     let result = model.runCommissioningSafetyTests()
                     boundaryReady = true
@@ -746,7 +791,7 @@ struct CalibrationWizardView: View {
                     message: model.isConnected
                         ? (model.isAlarm
                            ? "Unlock before any calibration motion."
-                           : "Return to Power check and confirm 12 V + POWER LED. USB-only connection is not enough.")
+                           : "Return to Power check and confirm 12 V + POWER LED. \(model.linkSubject) alone is not enough.")
                         : "Connect in Setup first.",
                     tone: .danger,
                     actionTitle: model.isAlarm ? "Unlock" : nil,

@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import AppKit
 import CNCCore
 import UniformTypeIdentifiers
 
@@ -8,6 +7,12 @@ import UniformTypeIdentifiers
 final class AppModel: ObservableObject {
     @Published var ports: [SerialPortInfo] = []
     @Published var selectedPort: String?
+    /// How this device reaches the controller: a USB serial port, or a serial bridge on the network.
+    @Published var linkMedium: LinkMedium = .usb
+    /// The device named in the workspace copy.
+    @Published var hostDevice: HostDevice = .mac
+    /// Address of the plotter's network serial bridge, as typed. Used when `linkMedium` is `.network`.
+    @Published var bridgeAddress: String = ""
     @Published var baudRate: Int = 115_200
     @Published var connectionState: GRBLConnectionState = .disconnected
     @Published var status = GRBLStatus()
@@ -122,11 +127,13 @@ final class AppModel: ObservableObject {
     var plotSignature = ""
     var frameSignatureInFlight: String?
     var linkWatchdog = LinkWatchdog()
+    /// The app is in the background, where a quiet link means nothing.
+    var linkWatchPaused = false
     /// When the link watchdog started tolerating an expected silence (homing, unlock, probe).
     var quietAllowedSince: TimeInterval?
     var lastMachineReady = false
 
-    let client = GRBLClient()
+    let client = GRBLClient(transport: LinkTransport())
     let coordinator: CommandCoordinator
     let runner = JobRunner()
     private var previewTask: Task<Void, Never>?
@@ -141,6 +148,7 @@ final class AppModel: ObservableObject {
     private static let recentKey = "penlift.recentJobs"
     private static let portKey = "penlift.lastPort"
     private static let baudKey = "penlift.lastBaud"
+    private static let bridgeKey = "penlift.bridgeAddress"
     private static let recentProjectsKey = "penlift.recentProjects"
     private static let autosaveName = "PenliftAutosave.penlift"
     /// `.quill` is the extension projects were saved with before the app was renamed.
@@ -179,6 +187,8 @@ final class AppModel: ObservableObject {
 
     init() {
         coordinator = CommandCoordinator(client: client)
+        linkMedium = Platform.linkMedium
+        hostDevice = Platform.host
 
         if let saved = MachineProfile.loadFromDefaults() {
             machine = saved
@@ -187,6 +197,7 @@ final class AppModel: ObservableObject {
         selectedPort = UserDefaults.standard.string(forKey: Self.portKey)
         let baud = UserDefaults.standard.integer(forKey: Self.baudKey)
         if baud > 0 { baudRate = baud }
+        bridgeAddress = UserDefaults.standard.string(forKey: Self.bridgeKey) ?? ""
         selectedLayerID = page.defaultLayerID
         recoverAutosaveIfNeeded()
         startAutosave()
@@ -314,7 +325,32 @@ final class AppModel: ObservableObject {
         machine.saveToDefaults()
     }
 
+    /// The bridge address as an endpoint, when what was typed is one.
+    var bridgeEndpoint: PlotterEndpoint? {
+        PlotterEndpoint(bridgeAddress)
+    }
+
+    /// What `connect()` would open, as the workspace names it.
+    var linkTargetLabel: String? {
+        switch linkMedium {
+        case .usb:
+            guard let path = selectedPort else { return nil }
+            return ports.first { $0.path == path }?.name
+        case .network:
+            return bridgeEndpoint?.label
+        }
+    }
+
+    /// "USB" or "A network link", for sentences about what a connection does not prove.
+    var linkSubject: String {
+        linkMedium == .usb ? "USB" : "A network link"
+    }
+
     func refreshPorts() {
+        guard linkMedium == .usb else {
+            ports = []
+            return
+        }
         ports = SerialPortEnumerator.listPorts()
         if let selectedPort, ports.contains(where: { $0.path == selectedPort }) {
             return
@@ -323,14 +359,30 @@ final class AppModel: ObservableObject {
     }
 
     func connect() {
-        refreshPorts()
-        if ports.isEmpty {
-            lastError = Self.emptyPortHelp
-            return
-        }
-        guard let selectedPort else {
-            lastError = "Select a serial port"
-            return
+        let path: String
+        switch linkMedium {
+        case .usb:
+            refreshPorts()
+            if ports.isEmpty {
+                lastError = Self.emptyPortHelp
+                return
+            }
+            guard let selectedPort else {
+                lastError = "Select a serial port"
+                return
+            }
+            path = selectedPort
+            UserDefaults.standard.set(selectedPort, forKey: Self.portKey)
+        case .network:
+            guard let endpoint = bridgeEndpoint else {
+                lastError = bridgeAddress.trimmingCharacters(in: .whitespaces).isEmpty
+                    ? "Enter the address of the plotter's network bridge, for example 192.168.4.1:23."
+                    : NetworkLinkError.invalidAddress(bridgeAddress).localizedDescription
+                return
+            }
+            path = endpoint.path
+            bridgeAddress = endpoint.label
+            UserDefaults.standard.set(endpoint.label, forKey: Self.bridgeKey)
         }
         lastError = nil
         motionWarning = nil
@@ -338,9 +390,7 @@ final class AppModel: ObservableObject {
         connectionState = .connecting
         controllerResponded = false
         controllerQuiet = false
-        UserDefaults.standard.set(selectedPort, forKey: Self.portKey)
         UserDefaults.standard.set(baudRate, forKey: Self.baudKey)
-        let path = selectedPort
         let baud = baudRate
         let client = self.client
         Task.detached(priority: .userInitiated) {
@@ -797,7 +847,7 @@ final class AppModel: ObservableObject {
             return
         }
         guard motorsPowerConfirmed else {
-            lastError = "Confirm 12 V power and the POWER LED before homing. USB can show Connected while motors are unpowered — missed steps make calibration useless."
+            lastError = "Confirm 12 V power and the POWER LED before homing. \(linkSubject) can show Connected while motors are unpowered — missed steps make calibration useless."
             return
         }
         guard allowsManualCommands else {
@@ -1166,18 +1216,16 @@ final class AppModel: ObservableObject {
     }
 
     func exportInkscapeTemplate() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "TA4-workspace.svg"
-        panel.allowedContentTypes = [.svg]
-        if panel.runModal() == .OK, let url = panel.url {
-            let svg = InkscapeTemplate.workspaceSVG(profile: machine)
-            do {
-                try svg.write(to: url, atomically: true, encoding: .utf8)
-                console.append("--- Exported Inkscape template: \(url.lastPathComponent) ---")
-            } catch {
-                lastError = error.localizedDescription
+        let svg = InkscapeTemplate.workspaceSVG(profile: machine)
+        FileDialogs.save(
+            name: "TA4-workspace.svg",
+            types: [.svg],
+            contents: { Data(svg.utf8) },
+            failed: { lastError = $0.localizedDescription },
+            saved: { [weak self] url in
+                self?.console.append("--- Exported Inkscape template: \(url.lastPathComponent) ---")
             }
-        }
+        )
     }
 
     func generateTextJob() {
@@ -1777,60 +1825,76 @@ final class AppModel: ObservableObject {
     }
 
     func saveProject(to url: URL? = nil) {
-        let target = url ?? projectURL
-        let panelURL: URL? = {
-            if let target { return target }
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [UTType(filenameExtension: "penlift") ?? .json]
-            panel.nameFieldStringValue = (page.name.isEmpty ? "Untitled" : page.name) + ".penlift"
-            return panel.runModal() == .OK ? panel.url : nil
-        }()
-        guard let dest = panelURL else { return }
-        do {
-            var project = currentProject
-            project.touch()
-            try project.save(to: dest)
+        var project = currentProject
+        project.touch()
+        if let dest = url ?? projectURL {
+            do {
+                try project.save(to: dest)
+                projectSaved(to: dest)
+            } catch {
+                lastError = error.localizedDescription
+            }
+            return
+        }
+        FileDialogs.save(
+            name: (page.name.isEmpty ? "Untitled" : page.name) + ".penlift",
+            types: [UTType(filenameExtension: "penlift") ?? .json],
+            contents: { try project.jsonData() },
+            failed: { lastError = $0.localizedDescription },
+            saved: { [weak self] dest in self?.projectSaved(to: dest) }
+        )
+    }
+
+    private func projectSaved(to dest: URL) {
+        if Self.keepsDocumentLocations {
             projectURL = dest
             UserDefaults.standard.set(dest.path, forKey: Self.lastProjectPathKey)
             rememberRecentProject(dest)
-            try? FileManager.default.removeItem(at: autosaveURL())
-            console.append("--- Saved project \(dest.lastPathComponent) ---")
-        } catch {
-            lastError = error.localizedDescription
         }
+        try? FileManager.default.removeItem(at: autosaveURL())
+        console.append("--- Saved project \(dest.lastPathComponent) ---")
+    }
+
+    /// On the Mac a saved project can be written again in place. On iPhone and iPad the
+    /// Files picker hands back a copy, so every save asks where to put it.
+    private static var keepsDocumentLocations: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return false
+        #endif
     }
 
     func openProject() {
-        let panel = NSOpenPanel()
         let projectTypes = Self.projectFileExtensions.compactMap { UTType(filenameExtension: $0) }
-        panel.allowedContentTypes = projectTypes.isEmpty ? [.json] : projectTypes
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let project = try PenliftProject.load(from: url)
-            documentHistory.clear()
-            applyProject(project, recordHistory: false)
-            projectURL = url
-            UserDefaults.standard.set(url.path, forKey: Self.lastProjectPathKey)
-            rememberRecentProject(url)
-            console.append("--- Opened \(url.lastPathComponent) ---")
-        } catch {
-            lastError = error.localizedDescription
+        FileDialogs.open(types: projectTypes.isEmpty ? [.json] : projectTypes) { [weak self] url in
+            guard let self else { return }
+            do {
+                let project = try PenliftProject.load(from: url)
+                self.documentHistory.clear()
+                self.applyProject(project, recordHistory: false)
+                if Self.keepsDocumentLocations {
+                    self.projectURL = url
+                    UserDefaults.standard.set(url.path, forKey: Self.lastProjectPathKey)
+                    self.rememberRecentProject(url)
+                }
+                self.console.append("--- Opened \(url.lastPathComponent) ---")
+            } catch {
+                self.lastError = error.localizedDescription
+            }
         }
     }
 
     func exportComposedSVG() {
         guard let job = composedPage?.job else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.svg]
-        panel.nameFieldStringValue = "\(page.name).svg"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         let svg = svgPreview(from: job)
-        do {
-            try svg.write(to: url, atomically: true, encoding: .utf8)
-        } catch {
-            lastError = error.localizedDescription
-        }
+        FileDialogs.save(
+            name: "\(page.name).svg",
+            types: [.svg],
+            contents: { Data(svg.utf8) },
+            failed: { lastError = $0.localizedDescription },
+            saved: { _ in }
+        )
     }
 
     private func svgPreview(from job: PlotJob) -> String {
@@ -2015,12 +2079,14 @@ final class AppModel: ObservableObject {
     }
 
     func importCSVForBatch() {
-        let panel = NSOpenPanel()
         var types: [UTType] = [.plainText]
         if let csv = UTType(filenameExtension: "csv") { types.insert(csv, at: 0) }
-        panel.allowedContentTypes = types
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        FileDialogs.open(types: types) { [weak self] url in
+            self?.importCSVForBatch(from: url)
+        }
+    }
+
+    private func importCSVForBatch(from url: URL) {
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
             let parsed = VariableData.parseCSV(text)
@@ -2130,35 +2196,31 @@ final class AppModel: ObservableObject {
     }
 
     func saveInkDocument() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "handwriting.ta4ink"
-        if let ut = UTType(filenameExtension: "ta4ink") {
-            panel.allowedContentTypes = [ut, .json]
-        } else {
-            panel.allowedContentTypes = [.json]
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try inkDocument.jsonData().write(to: url)
-                console.append("--- Saved ink: \(url.lastPathComponent) ---")
-            } catch {
-                lastError = error.localizedDescription
+        var types: [UTType] = [.json]
+        if let ink = UTType(filenameExtension: "ta4ink") { types.insert(ink, at: 0) }
+        let document = inkDocument
+        FileDialogs.save(
+            name: "handwriting.ta4ink",
+            types: types,
+            contents: { try document.jsonData() },
+            failed: { lastError = $0.localizedDescription },
+            saved: { [weak self] url in
+                self?.console.append("--- Saved ink: \(url.lastPathComponent) ---")
             }
-        }
+        )
     }
 
     func exportInkSVG() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "handwriting.svg"
-        panel.allowedContentTypes = [.svg]
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try inkDocument.exportSVG().write(to: url, atomically: true, encoding: .utf8)
-                console.append("--- Exported ink SVG: \(url.lastPathComponent) ---")
-            } catch {
-                lastError = error.localizedDescription
+        let svg = inkDocument.exportSVG()
+        FileDialogs.save(
+            name: "handwriting.svg",
+            types: [.svg],
+            contents: { Data(svg.utf8) },
+            failed: { lastError = $0.localizedDescription },
+            saved: { [weak self] url in
+                self?.console.append("--- Exported ink SVG: \(url.lastPathComponent) ---")
             }
-        }
+        )
     }
 
     func loadInkDocument(url: URL) {

@@ -11,7 +11,7 @@ struct ConnectionChip: View {
                 .fill(dot)
                 .frame(width: 8, height: 8)
             Text(badge.text)
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .font(.system(size: WS.textSize(10), weight: .semibold, design: .rounded))
                 .foregroundColor(WS.ink)
                 .lineLimit(1)
                 .fixedSize()
@@ -55,6 +55,8 @@ struct ConnectionChip: View {
 /// Emergency Stop: feed hold and controller reset at once. Always in the toolbar.
 struct WorkspaceEmergencyStop: View {
     let enabled: Bool
+    /// Narrow screens: no minimum width, so the status chip and the tools menu fit beside it.
+    var compact = false
     let action: () -> Void
 
     var body: some View {
@@ -66,9 +68,11 @@ struct WorkspaceEmergencyStop: View {
                     .font(WS.font(11, .bold))
             }
             .foregroundColor(enabled ? .white : Color(hex: 0x6B6E73))
-            .padding(.horizontal, 16)
-            .frame(minWidth: 172)
-            .frame(height: 32)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, compact ? 14 : 16)
+            .frame(minWidth: compact ? nil : 172)
+            .frame(height: WS.controlHeight(32))
             .background(Capsule().fill(enabled ? WS.danger : Color.black.opacity(0.06)))
             .contentShape(Capsule())
         }
@@ -151,8 +155,10 @@ struct WorkspaceSidebar: View {
                     Text(row.stage.title)
                         .font(WS.font(13, .semibold))
                         .foregroundColor(.white)
-                    Text(row.stage.subtitle)
+                    Text(row.subtitle)
                         .font(WS.font(10, .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .foregroundColor(selected ? WS.sidebarSelectedSublabel : WS.sidebarSublabel)
                 }
                 Spacer(minLength: 0)
@@ -164,8 +170,8 @@ struct WorkspaceSidebar: View {
         }
         .buttonStyle(.plain)
         .disabled(!row.enabled)
-        .help(row.enabled ? row.stage.subtitle : "Available when the current job has ended")
-        .accessibilityLabel("\(row.stage.title), \(row.stage.subtitle)")
+        .help(row.enabled ? row.subtitle : "Available when the current job has ended")
+        .accessibilityLabel("\(row.stage.title), \(row.subtitle)")
         .accessibilityValue(state)
     }
 
@@ -176,7 +182,7 @@ struct WorkspaceSidebar: View {
             Text(title)
                 .font(WS.font(12, activeTool == tool ? .semibold : .medium))
                 .foregroundColor(activeTool == tool ? .white : WS.sidebarTool)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: WS.touch ? 36 : nil, alignment: .leading)
                 .contentShape(Rectangle())
                 .opacity(chrome.deviceToolsEnabled ? 1 : 0.45)
         }
@@ -186,22 +192,81 @@ struct WorkspaceSidebar: View {
     }
 }
 
+/// The four stages in a row, for screens too narrow or too short for the sidebar.
+struct WorkspaceStageStrip: View {
+    let chrome: WorkspaceChrome
+    let activeTool: DeviceTool?
+    let select: (WorkspaceStage) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(chrome.rows) { row in
+                stageButton(row)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+        .background(WS.sidebar)
+    }
+
+    private func stageButton(_ row: SidebarRow) -> some View {
+        let selected = row.selected && activeTool == nil
+        let state: String = row.marker == "✓" ? "Done" : (selected ? "Current stage" : "")
+        return Button {
+            select(row.stage)
+        } label: {
+            HStack(spacing: 6) {
+                Text(row.marker)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(selected ? WS.sidebarSelectedMarker : WS.sidebarMarker)
+                    )
+                Text(row.stage.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? WS.sidebarSelected : Color.clear))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .opacity(row.enabled ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .disabled(!row.enabled)
+        .accessibilityLabel("\(row.stage.title), \(row.subtitle)")
+        .accessibilityValue(state)
+    }
+}
+
 struct WorkspaceHeading: View {
+    @Environment(\.workspaceCompact) private var compact
+    @Environment(\.workspaceShort) private var short
     let screen: WorkspaceScreen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            WS.eyebrow(screen.eyebrow, color: WS.accent)
+            if !short {
+                WS.eyebrow(screen.eyebrow, color: WS.accent)
+            }
             Text(screen.title)
-                .font(WS.font(32, .bold))
+                .font(WS.font(short ? 20 : (compact ? 24 : 32), .bold))
                 .foregroundColor(WS.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Text(screen.subtitle)
-                .font(WS.font(14))
-                .foregroundColor(WS.steel)
-                .lineLimit(2)
+                .lineLimit(compact && !short ? 2 : 1)
+                .minimumScaleFactor(compact ? 0.8 : 0.6)
                 .fixedSize(horizontal: false, vertical: true)
+            if !short {
+                Text(screen.subtitle)
+                    .font(WS.font(14))
+                    .foregroundColor(WS.steel)
+                    .lineLimit(compact ? 4 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -211,42 +276,86 @@ struct WorkspaceHeading: View {
 
 /// The bottom bar: what state the job is in, and the actions that apply to it.
 struct WorkspaceActionBar: View {
+    @Environment(\.workspaceCompact) private var compact
     let bar: ActionBar
     let perform: (WorkspaceAction) -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(bar.title)
-                    .font(WS.font(12, .semibold))
-                    .foregroundColor(WS.ink)
-                    .lineLimit(1)
-                Text(bar.detail)
-                    .font(WS.font(11))
-                    .foregroundColor(WS.steel)
-                    .lineLimit(2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(0)
-            .accessibilityElement(children: .combine)
-
-            HStack(spacing: 9) {
-                ForEach(bar.buttons) { button in
-                    Button(button.title) {
-                        perform(button.action)
+        Group {
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    // A phone on its side has the width for one row and little height to spare.
+                    HStack(spacing: 16) {
+                        status(detailLines: 2)
+                            .frame(minWidth: 240, idealWidth: 240)
+                        HStack(spacing: 9) { buttons(expand: false) }
                     }
-                    .buttonStyle(WorkspaceButtonStyle(kind: button.role.buttonKind))
-                    .disabled(!button.enabled)
-                    .fixedSize()
+                    // Upright: the state first, then the actions at full width within reach of a thumb.
+                    VStack(alignment: .leading, spacing: 10) {
+                        status(detailLines: 3)
+                        if !bar.buttons.isEmpty {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 9) { buttons(expand: true) }
+                                VStack(spacing: 8) { buttons(expand: true) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: 16) {
+                    status(detailLines: 2)
+                        .layoutPriority(0)
+                    HStack(spacing: 9) { buttons(expand: false) }
+                        .layoutPriority(1)
                 }
             }
-            .layoutPriority(1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(minHeight: 58)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(WS.mist, lineWidth: 1))
+    }
+
+    private func status(detailLines: Int) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(bar.title)
+                .font(WS.font(12, .semibold))
+                .foregroundColor(WS.ink)
+                .lineLimit(1)
+            Text(bar.detail)
+                .font(WS.font(11))
+                .foregroundColor(WS.steel)
+                .lineLimit(detailLines)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func buttons(expand: Bool) -> some View {
+        ForEach(bar.buttons) { button in
+            if expand {
+                Button {
+                    perform(button.action)
+                } label: {
+                    // The natural width decides whether the row fits; then each button fills its share.
+                    Text(button.title)
+                        .fixedSize()
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(WorkspaceButtonStyle(kind: button.role.buttonKind, horizontalPadding: 12))
+                .disabled(!button.enabled)
+            } else {
+                Button(button.title) {
+                    perform(button.action)
+                }
+                .buttonStyle(WorkspaceButtonStyle(kind: button.role.buttonKind))
+                .disabled(!button.enabled)
+                .fixedSize()
+            }
+        }
     }
 }
 

@@ -18,9 +18,11 @@ public enum WorkspaceStage: Int, CaseIterable, Equatable, Sendable, Identifiable
         }
     }
 
-    public var subtitle: String {
+    public var subtitle: String { subtitle(over: .usb) }
+
+    public func subtitle(over medium: LinkMedium) -> String {
         switch self {
-        case .connect: return "USB & motor power"
+        case .connect: return medium == .usb ? "USB & motor power" : "Network & motor power"
         case .prepare: return "Artwork & paper"
         case .check: return "Preflight & frame"
         case .plot: return "Monitor job"
@@ -42,7 +44,34 @@ public enum Tone: String, Equatable, Sendable {
     case neutral, info, ok, warning, danger
 }
 
-/// The USB link as the workspace needs to describe it. Says nothing about motor power.
+/// How the plotter's controller is reached.
+public enum LinkMedium: String, Equatable, Sendable {
+    /// A USB serial cable plugged into this device.
+    case usb
+    /// A serial bridge on the local network. Phones and tablets have no serial port of their own.
+    case network
+}
+
+/// The device Penlift runs on, as the copy names it.
+public struct HostDevice: Equatable, Sendable {
+    /// Mid-sentence form: "the Mac", "this iPhone".
+    public var name: String
+
+    public init(name: String) {
+        self.name = name
+    }
+
+    public static let mac = HostDevice(name: "the Mac")
+    public static let iPhone = HostDevice(name: "this iPhone")
+    public static let iPad = HostDevice(name: "this iPad")
+
+    /// Form for the start of a sentence: "The Mac", "This iPhone".
+    public var sentenceStart: String {
+        name.prefix(1).uppercased() + name.dropFirst()
+    }
+}
+
+/// The link to the controller as the workspace needs to describe it. Says nothing about motor power.
 public enum LinkState: Equatable, Sendable {
     case offline
     case connecting
@@ -120,11 +149,13 @@ public struct SheetSummary: Equatable, Sendable {
 /// and job state; nothing here is sample data.
 public struct WorkspaceInputs: Equatable, Sendable {
     public var link: LinkState = .offline
-    /// Name of a detected serial port that is not connected yet.
+    public var medium: LinkMedium = .usb
+    public var host: HostDevice = .mac
+    /// Name of a detected serial port, or the saved address of a network bridge, that is not connected yet.
     public var portLabel: String?
     /// A status report has arrived on this connection.
     public var controllerResponded = false
-    /// The user confirmed the separate 12 V supply. A USB connection never sets this.
+    /// The user confirmed the separate 12 V supply. No link, USB or network, ever sets this.
     public var motorPowerConfirmed = false
     public var alarm = false
     public var unlocking = false
@@ -353,6 +384,7 @@ public struct WorkspaceScreen: Equatable, Sendable {
 
 public struct SidebarRow: Equatable, Sendable, Identifiable {
     public var stage: WorkspaceStage
+    public var subtitle: String
     public var marker: String
     public var selected: Bool
     public var enabled: Bool

@@ -31,6 +31,9 @@ enum BuildInfo {
 
     /// e.g. `1.3 (4) · 2abb47b`
     static var displayLabel: String {
-        "\(shortVersion) (\(buildNumber)) · \(resolvedGitCommit)"
+        let commit = resolvedGitCommit
+        // Only the Mac build stamps its commit.
+        guard commit != "unknown" else { return "\(shortVersion) (\(buildNumber))" }
+        return "\(shortVersion) (\(buildNumber)) · \(commit)"
     }
 }

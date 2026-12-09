@@ -5,6 +5,7 @@ let package = Package(
     name: "CNCCore",
     platforms: [
         .macOS(.v13),
+        .iOS(.v16),
     ],
     products: [
         .library(name: "CNCCore", targets: ["CNCCore"]),

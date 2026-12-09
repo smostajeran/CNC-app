@@ -1,6 +1,7 @@
 import CNCCore
 import SwiftUI
 
+#if os(macOS)
 /// The plot workspace: sidebar, the current stage or tool, and the overlays above them.
 /// Connection status and Emergency Stop live in the window toolbar on every screen.
 struct WorkspaceRootView: View {
@@ -28,6 +29,18 @@ struct WorkspaceRootView: View {
             }
             .onAppear { model.refreshPorts() }
             .onOpenURL { model.openArtwork(url: $0) }
+            .workspaceDialogs(model)
+    }
+}
+#endif
+
+/// Alerts, confirmations and the calibration wizard, shared by the Mac window and the
+/// iPhone and iPad root.
+private struct WorkspaceDialogs: ViewModifier {
+    @ObservedObject var model: AppModel
+
+    func body(content: Content) -> some View {
+        content
             .alert("Something went wrong", isPresented: Binding(
                 get: { model.lastError != nil },
                 set: { if !$0 { model.lastError = nil } }
@@ -61,42 +74,61 @@ struct WorkspaceRootView: View {
             .sheet(isPresented: $model.showCalibrationWizard) {
                 CalibrationWizardView()
                     .environmentObject(model)
-                    .frame(minWidth: 860, minHeight: 580)
+                    .macMinimumSize(width: 860, height: 580)
             }
     }
 }
 
-/// Sidebar plus content. Separate from the root so it can be drawn without a window.
+extension View {
+    func workspaceDialogs(_ model: AppModel) -> some View {
+        modifier(WorkspaceDialogs(model: model))
+    }
+}
+
+/// Sidebar plus content, or on a compact screen a stage strip above the content.
+/// Separate from the root so it can be drawn without a window.
 struct WorkspaceBody: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     let chrome: WorkspaceChrome
     let tool: DeviceTool?
     let screen: WorkspaceScreen
     let stopDialog: StopConfirmation?
 
     var body: some View {
-        HStack(spacing: 0) {
-            // Compose needs the full width for its three panes.
-            if tool != .compose {
-                WorkspaceSidebar(
-                    chrome: chrome,
-                    activeTool: tool,
-                    select: { model.select(stage: $0) },
-                    openTool: { model.openTool($0) }
-                )
-            }
-            ZStack {
-                WS.window
-                if let tool {
-                    DeviceToolHost(tool: tool)
-                } else {
-                    WorkspaceStageView(screen: screen)
+        Group {
+            if compact {
+                VStack(spacing: 0) {
+                    WorkspaceStageStrip(
+                        chrome: chrome,
+                        activeTool: tool,
+                        select: { model.select(stage: $0) }
+                    )
+                    content
+                        .overlay(alignment: .top) {
+                            notice
+                                .padding(.top, 10)
+                                .padding(.horizontal, 12)
+                        }
                 }
-            }
-            .overlay(alignment: .topTrailing) {
-                notice
-                    .padding(.top, 16)
-                    .padding(.trailing, 26)
+            } else {
+                HStack(spacing: 0) {
+                    // Compose needs the full width for its three panes.
+                    if tool != .compose {
+                        WorkspaceSidebar(
+                            chrome: chrome,
+                            activeTool: tool,
+                            select: { model.select(stage: $0) },
+                            openTool: { model.openTool($0) }
+                        )
+                    }
+                    content
+                        .overlay(alignment: .topTrailing) {
+                            notice
+                                .padding(.top, 16)
+                                .padding(.trailing, 26)
+                        }
+                }
             }
         }
         .background(WS.window)
@@ -107,6 +139,17 @@ struct WorkspaceBody: View {
                     keep: { model.showStopConfirmation = false },
                     stop: { model.stopRun() }
                 )
+            }
+        }
+    }
+
+    private var content: some View {
+        ZStack {
+            WS.window
+            if let tool {
+                DeviceToolHost(tool: tool)
+            } else {
+                WorkspaceStageView(screen: screen)
             }
         }
     }

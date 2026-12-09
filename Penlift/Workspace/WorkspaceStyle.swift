@@ -21,14 +21,46 @@ enum WS {
     static let sidebarTool = Color(hex: 0xE5E5EC)
     static let sidebarDivider = Color(hex: 0x45454F)
 
-    static let sidebarWidth: CGFloat = 204
-    static let inspectorWidth: CGFloat = 278
-    static let toolbarHeight: CGFloat = 52
+    /// Touch targets and reading distance differ on iPhone and iPad: controls are at
+    /// least 44 pt tall and small text is two points larger.
+    static var touch: Bool {
+        #if os(macOS)
+        return false
+        #else
+        return true
+        #endif
+    }
+
+    static let sidebarWidth: CGFloat = touch ? 236 : 204
+    static let inspectorWidth: CGFloat = touch ? 318 : 278
+    static let toolbarHeight: CGFloat = touch ? 56 : 52
     /// Below this content width the inspector moves under the preview.
     static let stackedBreakpoint: CGFloat = 640
+    /// Below this width, or this height, the sidebar gives way to a stage strip
+    /// and each stage becomes one scrolling column.
+    static let compactWidth: CGFloat = 700
+    static let compactHeight: CGFloat = 480
+
+    static func isCompact(_ size: CGSize) -> Bool {
+        size.width < compactWidth || size.height < compactHeight
+    }
+
+    /// A phone on its side: too little height to spend any on a heading's supporting lines.
+    static func isShort(_ size: CGSize) -> Bool {
+        size.height < compactHeight
+    }
+
+    static func textSize(_ size: CGFloat) -> CGFloat {
+        touch && size < 16 ? size + 2 : size
+    }
+
+    /// Height of a control designed at `height` points for a pointer.
+    static func controlHeight(_ height: CGFloat) -> CGFloat {
+        touch ? max(height + 8, 44) : height
+    }
 
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight)
+        .system(size: textSize(size), weight: weight)
     }
 
     static func eyebrow(_ text: String, color: Color = WS.steel) -> some View {
@@ -36,6 +68,28 @@ enum WS {
             .font(font(10, .bold))
             .tracking(1)
             .foregroundColor(color)
+    }
+}
+
+private struct WorkspaceCompactKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct WorkspaceShortKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The workspace is laid out for a narrow or short screen: no sidebar, one column.
+    var workspaceCompact: Bool {
+        get { self[WorkspaceCompactKey.self] }
+        set { self[WorkspaceCompactKey.self] = newValue }
+    }
+
+    /// The workspace has very little height: headings keep only their title.
+    var workspaceShort: Bool {
+        get { self[WorkspaceShortKey.self] }
+        set { self[WorkspaceShortKey.self] = newValue }
     }
 }
 
@@ -161,8 +215,9 @@ struct WorkspaceButtonStyle: ButtonStyle {
                 .lineLimit(1)
                 .foregroundColor(foreground)
                 .padding(.horizontal, style.horizontalPadding)
+                .minimumScaleFactor(0.8)
                 .frame(minWidth: style.minWidth, maxWidth: style.expands ? .infinity : nil)
-                .frame(height: style.height)
+                .frame(height: WS.controlHeight(style.height))
                 .background(RoundedRectangle(cornerRadius: style.cornerRadius).fill(fill))
                 .overlay(
                     RoundedRectangle(cornerRadius: style.cornerRadius)
@@ -252,6 +307,7 @@ struct NumberField: View {
             TextField("", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .font(WS.font(12))
+                .numberEntry()
                 .focused($focused)
                 .disabled(!enabled || value == nil)
                 .onSubmit(apply)

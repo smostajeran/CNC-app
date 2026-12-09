@@ -3,6 +3,7 @@ import CNCCore
 
 struct CalibrateView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     var onContinue: () -> Void
 
     @State private var writeTravel = false
@@ -36,7 +37,7 @@ struct CalibrateView: View {
                 } else if !model.motorsPowerConfirmed {
                     HelpCard(
                         title: "Confirm motor power",
-                        message: "USB can show Connected without powering the motors. Confirm 12 V before any motion in the wizard.",
+                        message: "\(model.linkSubject) can show Connected without powering the motors. Confirm 12 V before any motion in the wizard.",
                         tone: .caution,
                         actionTitle: "Motors powered",
                         onAction: { model.confirmMotorsPowered(true) }
@@ -56,7 +57,7 @@ struct CalibrateView: View {
                             .font(Theme.captionFont.weight(.semibold))
                             .foregroundStyle(Theme.ink)
 
-                        HStack(spacing: 10) {
+                        WrappingRow(spacing: 10) {
                             paperButton(PageFormat.a4OnTA4Bed)
                             paperButton(PageFormat.a5Landscape)
                             paperButton(PageFormat.fullBed)
@@ -116,10 +117,11 @@ struct CalibrateView: View {
                         .tint(Theme.steel)
                 }
             }
-            .padding(28)
+            .padding(compact ? 14 : 28)
             .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .touchControlDefaults()
     }
 
     private func paperButton(_ format: PageFormat) -> some View {

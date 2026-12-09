@@ -1,5 +1,7 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 /// Multiline paragraph editor sized for letters and long copy.
 /// Return inserts a newline; Command–Return invokes `onCommandReturn` when provided
@@ -53,7 +55,7 @@ struct ParagraphTextEditor: View {
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .frame(minHeight: minHeight, idealHeight: idealHeight, maxHeight: maxHeight)
-                    .background(Color(nsColor: .textBackgroundColor))
+                    .background(Color.platformTextBackground)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
                             .strokeBorder(Color.secondary.opacity(0.28), lineWidth: 1)
@@ -114,12 +116,12 @@ struct ParagraphTextEditor: View {
                 .font(.body)
                 .scrollContentBackground(.hidden)
                 .padding(8)
-                .background(Color(nsColor: .textBackgroundColor))
+                .background(Color.platformTextBackground)
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(Color.secondary.opacity(0.28), lineWidth: 1)
                 )
-                .frame(minWidth: 520, minHeight: 360)
+                .macMinimumSize(width: 520, height: 360)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack {
@@ -144,7 +146,7 @@ struct ParagraphTextEditor: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 640, minHeight: 480)
+        .macMinimumSize(width: 640, height: 480)
     }
 
     private var expandLineCount: Int {
@@ -153,6 +155,7 @@ struct ParagraphTextEditor: View {
     }
 }
 
+#if os(macOS)
 /// Invisible helper that fires when ⌘↩ is pressed while this editor is focused.
 /// Sole Command–Return mechanism for adding a paragraph — do not pair with a Button shortcut.
 private struct CommandReturnCatcher: NSViewRepresentable {
@@ -204,3 +207,14 @@ private struct CommandReturnCatcher: NSViewRepresentable {
         }
     }
 }
+#else
+/// There is no key monitor on iPhone and iPad; the paragraph is added with its button.
+private struct CommandReturnCatcher: View {
+    var enabled: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Color.clear
+    }
+}
+#endif

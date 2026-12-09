@@ -3,6 +3,7 @@ import CNCCore
 
 struct AdvancedView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     @State private var consoleInput = ""
 
     var body: some View {
@@ -31,13 +32,16 @@ struct AdvancedView: View {
                                 .disabled(!model.isConnected || !model.allowsManualCommands)
                                 .help("Ask the controller for its firmware version and settings")
                             Spacer()
-                            Text("Baud rate")
-                                .font(Theme.captionFont)
-                                .foregroundStyle(.secondary)
-                            TextField("", value: $model.baudRate, format: .number.grouping(.never))
-                                .frame(width: 90)
-                                .disabled(model.isConnected)
-                                .help("Serial speed used the next time you connect. Leave at 115200 unless the controller was reconfigured.")
+                            // The serial speed belongs to the bridge on a network link.
+                            if model.linkMedium == .usb {
+                                Text("Baud rate")
+                                    .font(Theme.captionFont)
+                                    .foregroundStyle(.secondary)
+                                TextField("", value: $model.baudRate, format: .number.grouping(.never))
+                                    .frame(width: 90)
+                                    .disabled(model.isConnected)
+                                    .help("Serial speed used the next time you connect. Leave at 115200 unless the controller was reconfigured.")
+                            }
                         }
                     }
                 }
@@ -49,7 +53,7 @@ struct AdvancedView: View {
                         Text("Unlock clears a locked (Alarm) state. Soft reset restarts the controller brain. Factory reset restores factory numbers — only if you know you need it.")
                             .font(Theme.captionFont)
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
+                        WrappingRow(spacing: 10) {
                             EmergencyStopButton(compact: true)
                             Button("Unlock") { model.unlock() }
                             Button("Soft reset") { model.softReset() }
@@ -105,6 +109,7 @@ struct AdvancedView: View {
                         HStack {
                             TextField("Send a command (G-code, $$, $I…)", text: $consoleInput)
                                 .textFieldStyle(.roundedBorder)
+                                .commandEntry()
                                 .onSubmit { sendConsole() }
                             Button("Send") { sendConsole() }
                                 .disabled(!model.isConnected || consoleInput.isEmpty)
@@ -112,10 +117,11 @@ struct AdvancedView: View {
                     }
                 }
             }
-            .padding(28)
+            .padding(compact ? 14 : 28)
             .frame(maxWidth: 780, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .touchControlDefaults()
     }
 
     private func sendConsole() {

@@ -53,8 +53,9 @@ public final class GRBLClient: @unchecked Sendable {
             throw error
         }
 
-        // Nano auto-reset settle
-        Thread.sleep(forTimeInterval: 2.0)
+        // Opening a USB serial port resets the Nano; wait out its bootloader. A network
+        // bridge keeps its own serial port open, so nothing resets.
+        Thread.sleep(forTimeInterval: PlotterEndpoint.isEndpoint(path) ? 0.3 : 2.0)
         try softReset()
         Thread.sleep(forTimeInterval: 0.4)
         _ = try drain(timeout: 0.5)
@@ -120,7 +121,7 @@ public final class GRBLClient: @unchecked Sendable {
         _ = try drain(timeout: 0.35)
         guard try sendUnlockAndConfirm() else {
             throw GRBLClientError.unlockFailed(
-                "Controller did not leave Alarm after $X. Check USB/power, then try Unlock again."
+                "Controller did not leave Alarm after $X. Check the connection and power, then try Unlock again."
             )
         }
     }

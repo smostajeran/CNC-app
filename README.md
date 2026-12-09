@@ -1,6 +1,6 @@
 # Penlift (CNC-app)
 
-Native **macOS** host for the Bachin **T-A4** pen plotter — a modern replacement for the outdated Panda / Bachin Draw software.
+Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plotter — a modern replacement for the outdated Panda / Bachin Draw software.
 
 **Penlift is the only app.** It was called `Quill` up to 1.3, and before that `TA4Host`; those folders/targets are retired. Use `Penlift/` / `Penlift.app` / scheme `Penlift`.
 
@@ -15,7 +15,8 @@ Native **macOS** host for the Bachin **T-A4** pen plotter — a modern replaceme
 | Path | Role |
 |------|------|
 | `CNCCore/` | Swift package — GRBL, serial, streaming, SVG→G-code, text, normalizer |
-| `Penlift/` | SwiftUI macOS app (**main product**) |
+| `Penlift/` | SwiftUI app sources, shared by the Mac and the iPhone/iPad targets (**main product**) |
+| `PenliftMobile/` | iPhone and iPad only: app entry, top bar, lifecycle, icon, `Info.plist` |
 | `project.yml` | XcodeGen spec → `Penlift.xcodeproj` |
 | `scripts/probe-grbl.py` | CLI probe for `$I` / `$$` |
 | `scripts/send-gcode.py` | Headless G-code streamer |
@@ -39,6 +40,27 @@ swift test --package-path CNCCore
 xcodegen generate --spec project.yml
 xcodebuild -scheme Penlift -configuration Debug build
 ```
+
+## iPhone and iPad
+
+The `PenliftMobile` target builds the same workspace for iPhone and iPad (iOS 16 or later). It shares the Mac app's sources; Mac-only code is inside `#if os(macOS)`.
+
+```bash
+./scripts/build-ios.sh                # iOS Simulator build
+./scripts/render-ios-snapshots.sh     # draw every screen at iPhone and iPad sizes → build/ios-snapshots
+./scripts/build-ios.sh device         # compile for a device, unsigned
+```
+
+To run it on a device, open `Penlift.xcodeproj`, choose the `PenliftMobile` scheme and set a signing team.
+
+**Connecting the plotter.** iPhone and iPad apps cannot open a USB serial cable, so there Penlift talks GRBL over TCP to a serial-to-Wi-Fi bridge wired to the controller (for example an ESP8266/ESP32 running a transparent serial bridge). Enter the bridge's address in Connect as `host` or `host:port`; port 23 is used when none is given. Without a bridge the app still opens and places artwork, but cannot check or move the plotter.
+
+- The network link has been tested against a loopback GRBL stand-in only (`NetworkTransportTests`), **not against a plotter**. Validate jogging, homing, Hold, Stop and Emergency Stop on hardware before relying on it.
+- A network link, like USB, does not confirm motor power.
+- iOS suspends an app that leaves the screen. Penlift holds a running plot and stops a frame pass when that happens, and keeps the screen awake while a job runs. Resume the plot from the app.
+- Wi-Fi can drop. The controller keeps executing what it has buffered, and Emergency Stop needs the link. Keep the plotter's own power switch within reach.
+
+**Layout.** Below 700 pt wide or 480 pt tall (iPhone, iPad in Split View) the sidebar becomes a stage strip, each stage is one scrolling column, and the action bar is pinned at the bottom. Wider screens use the Mac layout with larger touch targets. Compose needs a wide screen and is not offered in the compact layout. Projects are saved and opened through Files as copies.
 
 ## Inkscape → Penlift workflow
 
