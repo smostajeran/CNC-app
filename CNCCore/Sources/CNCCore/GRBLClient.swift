@@ -121,7 +121,7 @@ public final class GRBLClient: @unchecked Sendable {
         _ = try drain(timeout: 0.35)
         guard try sendUnlockAndConfirm() else {
             throw GRBLClientError.unlockFailed(
-                "Controller did not leave Alarm after $X. Check USB/power, then try Unlock again."
+                "Controller did not leave Alarm after $X. Check the connection and power, then try Unlock again."
             )
         }
     }
