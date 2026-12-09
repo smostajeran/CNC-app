@@ -1,3 +1,5 @@
+#if os(macOS)
+import AppKit
 import SwiftUI
 
 @main
@@ -41,3 +43,4 @@ final class PenliftAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 }
+#endif

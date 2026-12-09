@@ -1,4 +1,3 @@
-import AppKit
 import CNCCore
 import Foundation
 import UniformTypeIdentifiers
@@ -102,8 +101,10 @@ extension AppModel {
     var workspaceInputs: WorkspaceInputs {
         var inputs = WorkspaceInputs()
         inputs.link = linkState
-        if !isConnected, let path = selectedPort {
-            inputs.portLabel = ports.first { $0.path == path }?.name
+        inputs.medium = linkMedium
+        inputs.host = hostDevice
+        if !isConnected {
+            inputs.portLabel = linkTargetLabel
         }
         inputs.controllerResponded = isConnected && controllerResponded
         inputs.motorPowerConfirmed = motorsPowerConfirmed
@@ -290,25 +291,25 @@ extension AppModel {
 
     func chooseArtworkFile() {
         guard Workspace.lockedStage(workspaceInputs) == nil else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = Self.artworkContentTypes
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose an SVG or G-code file to plot."
-        if panel.runModal() == .OK, let url = panel.url {
-            openArtwork(url: url)
+        FileDialogs.open(
+            types: Self.artworkContentTypes,
+            message: "Choose an SVG or G-code file to plot."
+        ) { [weak self] url in
+            self?.openArtwork(url: url)
         }
     }
 
     func openArtwork(url: URL) {
         guard url.isFileURL, Workspace.lockedStage(workspaceInputs) == nil else { return }
+        // A file opened in place from Files is readable only inside this access.
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let ext = url.pathExtension.lowercased()
         if ext == "ta4ink" || (ext == "json" && url.lastPathComponent.contains("ink")) {
             loadInkDocument(url: url)
             openTool(.inkCanvas)
             return
         }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else {
             lastError = "Penlift could not read \(url.lastPathComponent) as text."
             return
@@ -321,8 +322,7 @@ extension AppModel {
 
     func pasteArtwork() {
         guard Workspace.lockedStage(workspaceInputs) == nil else { return }
-        let pasteboard = NSPasteboard.general
-        guard let raw = pasteboard.string(forType: .string) ?? pasteboard.string(forType: .html) else {
+        guard let raw = Platform.clipboardText else {
             lastError = "The clipboard has no SVG or G-code text to paste."
             return
         }
@@ -631,7 +631,7 @@ extension AppModel {
         guard !(run?.isActive ?? false) else { return }
         disconnect()
         refreshPorts()
-        if !ports.isEmpty { connect() }
+        if linkTargetLabel != nil { connect() }
         deviceTool = nil
         stage = .connect
     }
@@ -764,8 +764,39 @@ extension AppModel {
         frameSignatureInFlight = nil
     }
 
+    // MARK: - Leaving and returning to the screen (iPhone and iPad)
+
+    /// The app is about to be suspended. A suspended app cannot stream, watch the link
+    /// or send a stop, so nothing is left moving unattended: a plot is held, to be
+    /// resumed deliberately, and a frame pass is ended.
+    func appMovedToBackground() {
+        if let current = run, current.isActive {
+            if current.kind == .frame {
+                stopRun()
+                noticeTitle = "Frame pass stopped"
+                motionWarning = "Penlift stopped the frame pass when it left the screen. Frame the plot area again."
+            } else if current.phase == .running {
+                pauseJob()
+                noticeTitle = "Plot held"
+                motionWarning = "Penlift held the plot when it left the screen. Check the plotter, then resume."
+            }
+        }
+        // Silence while suspended says nothing about the link.
+        linkWatchPaused = true
+        linkWatchdog.disarm()
+    }
+
+    func appReturnedToForeground() {
+        linkWatchPaused = false
+        quietAllowedSince = nil
+        guard isConnected else { return }
+        linkWatchdog.arm(now: Self.now())
+        requestStatus()
+    }
+
     /// Runs twice a second while the port is open.
     func workspaceTick() {
+        guard !linkWatchPaused else { return }
         let now = Self.now()
         if var current = run, current.isActive {
             current.tick(now: now)
