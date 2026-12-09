@@ -31,7 +31,22 @@ struct DeviceToolHost: View {
 
     @ViewBuilder
     private var header: some View {
-        if compact {
+        if compact, tool == .design {
+            // One row, so the paper keeps the height: the title gives way first.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 9) {
+                    titleBlock
+                    Spacer(minLength: 8)
+                    StudioHeaderButtons()
+                    closeButton
+                }
+                HStack(alignment: .center, spacing: 9) {
+                    closeButton
+                    Spacer(minLength: 8)
+                    StudioHeaderButtons()
+                }
+            }
+        } else if compact {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .center, spacing: 12) {
                     titleBlock
@@ -44,11 +59,6 @@ struct DeviceToolHost: View {
                     HStack(spacing: 9) {
                         Spacer(minLength: 0)
                         inkButtons
-                    }
-                } else if tool == .design {
-                    HStack(spacing: 9) {
-                        Spacer(minLength: 0)
-                        StudioHeaderButtons()
                     }
                 }
             }
@@ -127,7 +137,8 @@ struct DeviceToolHost: View {
     }
 
     private var closeTitle: String {
-        "Back to \(model.stage.title)"
+        // The studio's one-row header on a phone has no room for the stage's name.
+        compact && tool == .design ? "Close" : "Back to \(model.stage.title)"
     }
 
     @ViewBuilder

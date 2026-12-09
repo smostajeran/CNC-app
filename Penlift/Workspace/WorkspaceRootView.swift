@@ -99,11 +99,14 @@ struct WorkspaceBody: View {
         Group {
             if compact {
                 VStack(spacing: 0) {
-                    WorkspaceStageStrip(
-                        chrome: chrome,
-                        activeTool: tool,
-                        select: { model.select(stage: $0) }
-                    )
+                    // On a small screen the studio's paper needs the room the stage strip takes.
+                    if tool != .design {
+                        WorkspaceStageStrip(
+                            chrome: chrome,
+                            activeTool: tool,
+                            select: { model.select(stage: $0) }
+                        )
+                    }
                     content
                         .overlay(alignment: .top) {
                             notice
