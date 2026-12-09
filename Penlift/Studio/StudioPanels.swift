@@ -215,16 +215,12 @@ private struct StudioTextPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                PanelHeading(title: "Add text")
-                ForEach(DesignStudio.TextPreset.allCases, id: \.rawValue) { preset in
-                    Button(preset.title) { model.studioAddText(preset) }
-                        .buttonStyle(WorkspaceButtonStyle(height: 34, fontSize: 13, expands: true))
-                }
-            }
+            // Selected text comes first: on a phone the panel shows only its top.
             if let selected = selectedText {
                 editor(text: selected.text, style: selected.style)
+                adders
             } else {
+                adders
                 Text("Tap text on the paper to change its words, lettering and size.")
                     .font(WS.font(12))
                     .foregroundColor(WS.steel)
@@ -234,6 +230,16 @@ private struct StudioTextPanel: View {
                 .font(WS.font(10))
                 .foregroundColor(WS.steel)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var adders: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PanelHeading(title: selectedText == nil ? "Add text" : "Add more text")
+            ForEach(DesignStudio.TextPreset.allCases, id: \.rawValue) { preset in
+                Button(preset.title) { model.studioAddText(preset) }
+                    .buttonStyle(WorkspaceButtonStyle(height: 34, fontSize: 13, expands: true))
+            }
         }
     }
 
