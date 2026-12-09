@@ -7,18 +7,19 @@ import UIKit
 struct MobileRootView: View {
     @EnvironmentObject private var model: AppModel
     @State private var compact = UIDevice.current.userInterfaceIdiom == .phone
+    @State private var short = false
 
     var body: some View {
         let busy = model.run?.isActive ?? false
 
-        MobileWorkspace(model: model, compact: compact)
+        MobileWorkspace(model: model, compact: compact, short: short)
             // Measured without the keyboard: an iPad must not swap its sidebar for the
             // stage strip, and lose the field being typed in, when the keyboard opens.
             .background {
                 GeometryReader { proxy in
                     Color.clear
-                        .onAppear { compact = WS.isCompact(proxy.size) }
-                        .onChange(of: proxy.size) { compact = WS.isCompact($0) }
+                        .onAppear { measured(proxy.size) }
+                        .onChange(of: proxy.size) { measured($0) }
                 }
                 .ignoresSafeArea(.keyboard)
             }
@@ -33,6 +34,11 @@ struct MobileRootView: View {
             .onOpenURL { model.openArtwork(url: $0) }
             .workspaceDialogs(model)
     }
+
+    private func measured(_ size: CGSize) {
+        compact = WS.isCompact(size)
+        short = WS.isShort(size)
+    }
 }
 
 /// Top bar and workspace for a given layout. Separate from the root so it can be
@@ -40,6 +46,7 @@ struct MobileRootView: View {
 struct MobileWorkspace: View {
     @ObservedObject var model: AppModel
     let compact: Bool
+    var short = false
 
     var body: some View {
         let inputs = model.workspaceInputs
@@ -61,6 +68,7 @@ struct MobileWorkspace: View {
             )
         }
         .environment(\.workspaceCompact, compact)
+        .environment(\.workspaceShort, short)
         .environmentObject(model)
     }
 }

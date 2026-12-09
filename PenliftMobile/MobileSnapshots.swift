@@ -25,6 +25,13 @@ enum MobileSnapshots {
             insets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0),
             host: .iPhone
         ),
+        // Tall enough to show a whole stage, which on a phone scrolls.
+        Screen(
+            name: "iphone-whole-stage-393x1700",
+            size: CGSize(width: 393, height: 1700),
+            insets: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0),
+            host: .iPhone
+        ),
         Screen(
             name: "iphone-landscape-852x393",
             size: CGSize(width: 852, height: 393),
@@ -70,12 +77,12 @@ enum MobileSnapshots {
             let model = fixture.build()
             for screen in screens {
                 model.hostDevice = screen.host
-                let compact = WS.isCompact(CGSize(
+                let safe = CGSize(
                     width: screen.size.width - screen.insets.leading - screen.insets.trailing,
                     height: screen.size.height - screen.insets.top - screen.insets.bottom
-                ))
+                )
                 let view = SnapshotScreen(insets: screen.insets) {
-                    MobileWorkspace(model: model, compact: compact)
+                    MobileWorkspace(model: model, compact: WS.isCompact(safe), short: WS.isShort(safe))
                 }
                 ok = await write(view, "\(fixture.name)-\(screen.name)", screen.size, scene, directory) && ok
             }
@@ -83,7 +90,7 @@ enum MobileSnapshots {
 
         // The calibration wizard opens in a sheet; draw its two layouts directly.
         let wizardModel = WorkspaceFixtures.tools[0].build()
-        for (screen, sizeClass) in [(screens[0], UserInterfaceSizeClass.compact), (screens[2], .regular)] {
+        for (screen, sizeClass) in [(screens[0], UserInterfaceSizeClass.compact), (screens[3], .regular)] {
             let view = SnapshotScreen(insets: screen.insets) {
                 CalibrationWizardView()
                     .environmentObject(wizardModel)
