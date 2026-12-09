@@ -31,3 +31,15 @@ jobs:
         run: brew install xcodegen
       - name: Build Penlift
         run: ./scripts/build-mac.sh
+      - name: Render workspace snapshots
+        run: |
+          APP="build/DerivedData/Build/Products/Debug/Penlift.app"
+          "$APP/Contents/MacOS/Penlift" --render-snapshots "$PWD/build/snapshots"
+          ls -l build/snapshots
+      - name: Upload workspace snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-snapshots
+          path: build/snapshots
+          if-no-files-found: warn
