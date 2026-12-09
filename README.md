@@ -54,7 +54,7 @@ Foreign G-code from Candle / plotter Inkscape extensions that uses `M3`/`M5`/`SM
 
 The TA-4 has no force sensor — pressure is approximated by **motor Z depth** after paper contact.
 
-1. Sidebar **Ink → Show ink canvas**.
+1. **Prepare → Open ink canvas** (with no artwork loaded), sketch, then **Use sketch**.
 2. Draw with a stylus (recommended: Wacom / Sidecar Apple Pencil). Pressure modulates line weight in the canvas and `Z` in G-code.
 3. Without a stylus, trackpad/mouse uses a **speed proxy** (faster strokes → lighter pressure).
 4. Calibrate **Light Z** / **Hard Z** in Settings; use **Test pressure sweep** on the machine.
@@ -62,33 +62,40 @@ The TA-4 has no force sensor — pressure is approximated by **motor Z depth** a
 
 SVG paths with varying `stroke-width` also map to pressure when imported. Save ink as `.ta4ink` or export SVG for Inkscape.
 
-## Modes (Liquid Glass hobbyist UI)
+## Plot workspace
 
-Guided navigation with the Penlift brand header and frosted glass panels:
+One window, four stages in the sidebar, and the same toolbar on every screen: connection status and **Emergency Stop** (⌘.).
 
-**Setup → Move → Calibrate → Draw → Compose → Run → Advanced**
+| Stage | What it does |
+|---|---|
+| **Connect** | USB, 12 V motor power and the controller are confirmed separately. A USB connection alone never counts as motor power. |
+| **Prepare** | Open or drop an SVG / G-code file, paste, sketch, or build a page. Place the artwork on the sheet, set the paper origin on the bed, review pen layers. |
+| **Check** | Preflight. **Frame plot area** is refused until the artwork fits the sheet and the plotter is ready; **Start plot** unlocks only after a pen-raised frame pass has finished for this exact job. |
+| **Plot** | Progress from acknowledged lines. **Hold** pauses, **Stop job…** holds and asks before ending the plot, **Emergency Stop** halts and resets the controller at once. |
 
-- **Setup:** USB connect, Check machine (firmware assessment)
-- **Move:** jog pad, pen up/down
-- **Calibrate:** paper size, start corner, ruler check (+ axis scale wizard)
-- **Draw:** open SVG/G-code/ink, preview, Start/Hold/Resume
-- **Compose:** true-size Page & Batch Composer (pens, ETA, CSV queue)
-- **Run:** preflight, Frame, Start / Hold / Resume / Stop
-- **Advanced:** unlock, soft/factory reset, axis invert, diagnostics console
+Rules the workspace enforces:
+
+- *Stopped* is shown only after the controller acknowledges the stop. Until then the screen says *Stopping*, and *Stop not confirmed* if no acknowledgement arrives.
+- If the plotter stops answering mid-plot, the screen keeps the last reported progress, disables Resume, and sends nothing further.
+- Artwork position is measured from the paper origin. Where the paper origin sits on the bed is a separate setting, made by jogging the raised pen to the sheet corner.
+
+**Device tools** in the sidebar: **Move & calibrate** (jog pad, Home X/Y, pen heights, paper size, commissioning wizard) and **Advanced** (controller check, unlock, soft/factory reset, axis invert, console). Compose and the ink canvas open from Prepare.
 
 Manual console/jog/probe stay locked while a job owns the serial port.
 
+`Penlift --render-snapshots <directory>` draws the workspace screens from fixture state to PNG files and exits, without opening a port. CI uploads them as the `workspace-snapshots` artifact.
+
 ### Page composer quick start
 
-1. **Compose** → choose A4 / A5 / envelope / invitation / custom page size; place paper origin on the bed.
+1. **Prepare → Open Compose** → choose A4 / A5 / envelope / invitation / custom page size; place paper origin on the bed.
 2. Add single-line text, SVG (true size), or handwriting; assign layers to pens (pressure, feed, passes).
 3. Review draw/travel distance and ETA; enable **Optimize paths** to cut pen-up travel.
-4. **Frame Page** (pen up) then **Preflight & Run**.
+4. **Run preflight** opens the Check stage: **Frame plot area** (pen up), then **Start plot**.
 5. For mail-merge: put `{name}` in text, **Import CSV…**, preview/skip pages, **Queue next page** (pauses for paper change).
 
 ## Axis scale wizard (10 mm = 10 mm)
 
-**Setup → Axis scale wizard…**
+**Move & calibrate → Calibrate → Start calibration wizard…**
 
 1. Put a blank white sheet under the pen; set zero at the start corner; **Probe** first.
 2. For X (then Y): mark point 1 → move a known distance (only moves that fit remaining travel) → mark point 2.
