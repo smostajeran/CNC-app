@@ -42,6 +42,8 @@ public struct GCodeParseResult: Equatable, Sendable {
     public var blocking: [String]
     public var estimatedSeconds: Double
     public var plotJob: PlotJob
+    /// For each command in `plotJob`, the index of the streamed line that produced it.
+    public var commandLineIndices: [Int]
 
     public init(
         segments: [GCodeSegment],
@@ -54,7 +56,8 @@ public struct GCodeParseResult: Equatable, Sendable {
         unsupported: [String],
         blocking: [String] = [],
         estimatedSeconds: Double,
-        plotJob: PlotJob
+        plotJob: PlotJob,
+        commandLineIndices: [Int] = []
     ) {
         self.segments = segments
         self.bounds = bounds
@@ -67,6 +70,17 @@ public struct GCodeParseResult: Equatable, Sendable {
         self.blocking = blocking
         self.estimatedSeconds = estimatedSeconds
         self.plotJob = plotJob
+        self.commandLineIndices = commandLineIndices
+    }
+
+    /// Share of the plot commands produced by the first `ackedLines` streamed lines.
+    ///
+    /// Progress counts acknowledged lines, but many of those are pen lifts and setup
+    /// that draw nothing, so the preview splits the path on this instead.
+    public func plottedFraction(ackedLines: Int) -> Double {
+        guard !commandLineIndices.isEmpty else { return 0 }
+        let done = commandLineIndices.prefix { $0 < ackedLines }.count
+        return Double(done) / Double(commandLineIndices.count)
     }
 }
 
@@ -97,6 +111,7 @@ public enum GCodeParser {
         var motion: Int? = nil // 0 rapid, 1 feed
         var segments: [GCodeSegment] = []
         var plotCommands: [PlotCommand] = []
+        var commandLines: [Int] = []
         var unsupported: [String] = []
         var blocking: [String] = []
         var penChanges = 0
@@ -115,6 +130,7 @@ public enum GCodeParser {
                 penChanges += 1
                 segments.append(GCodeSegment(kind: .penChange, x: x, y: y, z: z, lineIndex: idx, raw: raw))
                 plotCommands.append(.penChange(raw))
+                commandLines.append(idx)
                 continue
             }
 
@@ -192,6 +208,7 @@ public enum GCodeParser {
             if word(upper, "X") != nil || word(upper, "Y") != nil {
                 let p = PlotPoint(x: x, y: y)
                 plotCommands.append(penDown && motion == 1 ? .line(p) : .move(p))
+                commandLines.append(idx)
             }
         }
 
@@ -207,7 +224,8 @@ public enum GCodeParser {
             unsupported: Array(Set(unsupported)).sorted(),
             blocking: Array(Set(blocking)).sorted(),
             estimatedSeconds: estSeconds,
-            plotJob: job
+            plotJob: job,
+            commandLineIndices: commandLines
         )
     }
 
