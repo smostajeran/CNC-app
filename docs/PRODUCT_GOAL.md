@@ -93,6 +93,7 @@ For people who cannot make an SVG: create the artwork in the app, on the Mac, iP
 |------|--------|
 | Templates for cards, invitations, envelopes, labels and signs | Shipped |
 | Text in single-stroke letterings (Hershey fonts) | Shipped — English letters, digits and punctuation only |
+| One-pass handwriting, script and print letterings (EMS fonts, SIL OFL) | Shipped — English and accented Western European letters |
 | Library of line-art graphics, frames and dividers | Shipped |
 | Freehand drawing on the sheet | Shipped |
 | Picture → pen lines (outline or single line) | Shipped — line art only, no photo shading |

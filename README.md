@@ -70,7 +70,7 @@ For making something to plot without a drawing program or an SVG file. **Prepare
 | Panel | What it adds |
 |---|---|
 | **Templates** | Thank-you card, birthday card, invitation, save the date, envelope, place card, gift tag, sign, note, certificate and menu. Each sets the paper size and lays out text and graphics to edit. |
-| **Text** | A heading, a line of text or handwriting, in nine single-stroke letterings. Change the words, the lettering, the letter height and the alignment. |
+| **Text** | A heading, a line of text or handwriting, in 32 single-line letterings in four groups: 10 handwriting, 9 script, 4 print and 9 classic. Change the words, the lettering, the letter height and the alignment. |
 | **Graphics** | Shapes, nature, celebration, frames and dividers, all drawn as pen lines. |
 | **Draw** | Freehand lines with a finger, Apple Pencil, mouse or trackpad. |
 | **Picture** | Traces a picture into pen lines, as an outline or a single line. |
@@ -80,12 +80,15 @@ On the paper: tap to select, drag to move (it snaps to the centre of the sheet),
 
 Limits:
 
-- The letterings cover English letters, digits and common punctuation. Accented letters and other scripts, including Arabic, have no shapes yet; the Text panel names the characters the pen would skip.
+- The handwriting, script and print letterings cover English and accented Western European letters. The classic letterings cover English letters, digits and common punctuation only. Other scripts, including Arabic, have no shapes yet; the Text panel names the characters the pen would skip.
+- The handwriting and script letterings are made of short straight pieces. At large letter heights the curves show their corners.
 - Picture tracing suits dark line art on a light background: logos, signatures, scanned drawings. It does not shade photographs. Pictures are read from Photos or a file; there is no camera capture.
 - Text is kept inside its box: the box widens, then the letters shrink, so the design never blocks a plot with overflowing text.
 - The studio's screens are drawn in CI from fixture state. Its plots have **not been run on a plotter**; frame and check a design as you would any new artwork.
 
-The letterings other than Penlift Stick are Hershey fonts. The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the U. S. National Bureau of Standards. The format of the Font data in this distribution was originally created by James Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica, MA 01821 (mit-eddie!ci-dandelion!hurt). The same acknowledgement is shown in the Text panel.
+The handwriting, script and print letterings are the EMS single-line fonts from [gitlab.com/oskay/svg-fonts](https://gitlab.com/oskay/svg-fonts), created by Sheldon B. Michaels with SVG font conversion by Windell H. Oskay, and used under the SIL Open Font License 1.1. The font files are shipped unchanged in `CNCCore/Sources/CNCCore/Fonts/HandFonts`, with the licence in `OFL.txt`; each file names the open font it is a derivative of and that font's designer, and the Text panel lists them.
+
+The classic letterings other than Penlift Stick are Hershey fonts. The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the U. S. National Bureau of Standards. The format of the Font data in this distribution was originally created by James Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica, MA 01821 (mit-eddie!ci-dandelion!hurt). The same acknowledgement is shown in the Text panel.
 
 ## Inkscape → Penlift workflow
 
