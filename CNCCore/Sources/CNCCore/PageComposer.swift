@@ -105,6 +105,12 @@ public enum PageComposer {
                     if !layout.missingGlyphs.isEmpty {
                         warnings.append("“\(el.name)”: missing glyphs \(layout.missingGlyphs.map(String.init).joined())")
                     }
+                    if StrokeFontLibrary.font(named: style.fontName) == nil {
+                        warnings.append(
+                            "“\(el.name)”: the font “\(style.fontName)” is not in this version of Penlift, "
+                                + "so it is drawn in \(StrokeFontLibrary.penliftStick.displayName)."
+                        )
+                    }
                 }
                 let local = try plotJob(for: el, profile: profile)
                 let placed = transform(local, element: el, page: page)
@@ -224,6 +230,8 @@ public enum PageComposer {
             return GCodeParser.parse(text, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed).plotJob
         case .shape(let kind):
             return shapeJob(kind, width: element.widthMm, height: element.heightMm)
+        case .paths(let artwork):
+            return artwork.plotJob(widthMm: element.widthMm, heightMm: element.heightMm)
         }
     }
 

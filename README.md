@@ -14,11 +14,12 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 
 | Path | Role |
 |------|------|
-| `CNCCore/` | Swift package — GRBL, serial, streaming, SVG→G-code, text, normalizer |
+| `CNCCore/` | Swift package — GRBL, serial, streaming, SVG→G-code, text, design templates and graphics, picture tracing, normalizer |
 | `Penlift/` | SwiftUI app sources, shared by the Mac and the iPhone/iPad targets (**main product**) |
 | `PenliftMobile/` | iPhone and iPad only: app entry, top bar, lifecycle, icon, `Info.plist` |
 | `project.yml` | XcodeGen spec → `Penlift.xcodeproj` |
 | `scripts/probe-grbl.py` | CLI probe for `$I` / `$$` |
+| `scripts/generate-hershey-fonts.py` | Rebuilds `CNCCore/Sources/CNCCore/Fonts/HersheyFontData.swift` from the Hershey font files |
 | `scripts/send-gcode.py` | Headless G-code streamer |
 
 ## Build & run
@@ -62,6 +63,33 @@ To run it on a device, open `Penlift.xcodeproj`, choose the `PenliftMobile` sche
 
 **Layout.** Below 700 pt wide or 480 pt tall (iPhone, iPad in Split View) the sidebar becomes a stage strip, each stage is one scrolling column, and the action bar is pinned at the bottom. Wider screens use the Mac layout with larger touch targets. Compose needs a wide screen and is not offered in the compact layout. Projects are saved and opened through Files as copies.
 
+## Design studio
+
+For making something to plot without a drawing program or an SVG file. **Prepare → Create a design** on the Mac, iPad and iPhone; **Edit design** reopens it later, and also works on an SVG you opened.
+
+| Panel | What it adds |
+|---|---|
+| **Templates** | Thank-you card, birthday card, invitation, save the date, envelope, place card, gift tag, sign, note, certificate and menu. Each sets the paper size and lays out text and graphics to edit. |
+| **Text** | A heading, a line of text or handwriting, in 32 single-line letterings in four groups: 10 handwriting, 9 script, 4 print and 9 classic. Change the words, the lettering, the letter height and the alignment. |
+| **Graphics** | Shapes, nature, celebration, frames and dividers, all drawn as pen lines. |
+| **Draw** | Freehand lines with a finger, Apple Pencil, mouse or trackpad. |
+| **Picture** | Traces a picture into pen lines, as an outline or a single line. |
+| **Paper** | The paper sizes that fit the plotter's bed. |
+
+On the paper: tap to select, drag to move (it snaps to the centre of the sheet), drag a corner to resize, drag the round handle to turn, and drag the side handle of text or a frame to change its width. Undo and Redo cover every step. With nothing selected, **Clear all** empties the paper. The studio is part of Prepare: the design is already the artwork, and **Use design** returns to Prepare, where it is placed, checked, framed and plotted like any other artwork. The studio itself sends nothing to the plotter.
+
+Limits:
+
+- The handwriting, script and print letterings cover English and accented Western European letters. The classic letterings cover English letters, digits and common punctuation only. Other scripts, including Arabic, have no shapes yet; the Text panel names the characters the pen would skip.
+- The handwriting and script letterings are made of short straight pieces. At large letter heights the curves show their corners.
+- Picture tracing suits dark line art on a light background: logos, signatures, scanned drawings. It does not shade photographs. Pictures are read from Photos or a file; there is no camera capture.
+- Text is kept inside its box: the box widens, then the letters shrink, so the design never blocks a plot with overflowing text.
+- The studio's screens are drawn in CI from fixture state. Its plots have **not been run on a plotter**; frame and check a design as you would any new artwork.
+
+The handwriting, script and print letterings are the EMS single-line fonts from [gitlab.com/oskay/svg-fonts](https://gitlab.com/oskay/svg-fonts), created by Sheldon B. Michaels with SVG font conversion by Windell H. Oskay, and used under the SIL Open Font License 1.1. The font files are shipped unchanged in `CNCCore/Sources/CNCCore/Fonts/HandFonts`, with the licence in `OFL.txt`; each file names the open font it is a derivative of and that font's designer, and the Text panel lists them.
+
+The classic letterings other than Penlift Stick are Hershey fonts. The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the U. S. National Bureau of Standards. The format of the Font data in this distribution was originally created by James Hurt, Cognition, Inc., 900 Technology Park Drive, Billerica, MA 01821 (mit-eddie!ci-dandelion!hurt). The same acknowledgement is shown in the Text panel.
+
 ## Inkscape → Penlift workflow
 
 1. In the app: **Inkscape Template…** (or menu) → save `TA4-workspace.svg` (390×200 mm).
@@ -76,7 +104,7 @@ Foreign G-code from Candle / plotter Inkscape extensions that uses `M3`/`M5`/`SM
 
 The TA-4 has no force sensor — pressure is approximated by **motor Z depth** after paper contact.
 
-1. **Prepare → Open ink canvas** (with no artwork loaded), sketch, then **Use sketch**.
+1. **Prepare → Open ink canvas** (with no artwork loaded). The canvas shows the bed in grey and the sheet of paper in white; sketch on the sheet, then **Use sketch** to make the drawing the artwork. **Edit sketch** in Prepare reopens it.
 2. Draw with a stylus (recommended: Wacom / Sidecar Apple Pencil). Pressure modulates line weight in the canvas and `Z` in G-code.
 3. Without a stylus, trackpad/mouse uses a **speed proxy** (faster strokes → lighter pressure).
 4. Calibrate **Light Z** / **Hard Z** in Settings; use **Test pressure sweep** on the machine.
@@ -91,9 +119,11 @@ One window, four stages in the sidebar, and the same toolbar on every screen: co
 | Stage | What it does |
 |---|---|
 | **Connect** | USB, 12 V motor power and the controller are confirmed separately. A USB connection alone never counts as motor power. |
-| **Prepare** | Open or drop an SVG / G-code file, paste, sketch, or build a page. Place the artwork on the sheet, set the paper origin on the bed, review pen layers. |
+| **Prepare** | Create a design in the design studio, open or drop an SVG / G-code file, paste, sketch, or build a page. Place the artwork on the sheet, set the paper origin on the bed, review pen layers. |
 | **Check** | Preflight. **Frame plot area** is refused until the artwork fits the sheet and the plotter is ready; **Start plot** unlocks only after a pen-raised frame pass has finished for this exact job. |
 | **Plot** | Progress from acknowledged lines. **Hold** pauses, **Stop job…** holds and asks before ending the plot, **Emergency Stop** halts and resets the controller at once. |
+
+With artwork loaded, the Prepare bar offers **Remove** (take the artwork off the page and choose again; a notice offers **Undo**), **Replace…** (open another file) and **Run preflight**. Removing artwork keeps the paper size, pen settings and paper origin, and is refused while a job is running.
 
 Rules the workspace enforces:
 
@@ -101,7 +131,7 @@ Rules the workspace enforces:
 - If the plotter stops answering mid-plot, the screen keeps the last reported progress, disables Resume, and sends nothing further.
 - Artwork position is measured from the paper origin. Where the paper origin sits on the bed is a separate setting, made by jogging the raised pen to the sheet corner.
 
-**Device tools** in the sidebar: **Move & calibrate** (jog pad, Home X/Y, pen heights, paper size, commissioning wizard) and **Advanced** (controller check, unlock, soft/factory reset, axis invert, console). Compose and the ink canvas open from Prepare.
+**Device tools** in the sidebar: **Move & calibrate** (jog pad, Home X/Y, pen heights, paper size, commissioning wizard) and **Advanced** (controller check, unlock, soft/factory reset, axis invert, console). The design studio, Compose and the ink canvas open from Prepare.
 
 Manual console/jog/probe stay locked while a job owns the serial port.
 

@@ -14,7 +14,11 @@ let package = Package(
     targets: [
         .target(
             name: "CNCCore",
-            path: "Sources/CNCCore"
+            path: "Sources/CNCCore",
+            resources: [
+                // The one-pass handwriting fonts, with their licence.
+                .copy("Fonts/HandFonts"),
+            ]
         ),
         .executableTarget(
             name: "TA4Demo",

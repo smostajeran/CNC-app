@@ -1,0 +1,432 @@
+import CNCCore
+import SwiftUI
+
+/// Where the sheet of paper sits in the canvas view.
+struct StudioSheetLayout {
+    let sheet: CGRect
+    /// Points per millimetre.
+    let scale: CGFloat
+
+    init(size: CGSize, format: PageFormat, inset: CGFloat) {
+        let availableWidth = max(size.width - 2 * inset, 10)
+        let availableHeight = max(size.height - 2 * inset, 10)
+        let widthMm = CGFloat(max(format.widthMm, 1))
+        let heightMm = CGFloat(max(format.heightMm, 1))
+        scale = min(availableWidth / widthMm, availableHeight / heightMm)
+        let width = widthMm * scale
+        let height = heightMm * scale
+        sheet = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+    }
+
+    /// Paper millimetres, Y up from the sheet's lower-left corner, to view points.
+    func point(_ paper: PlotPoint) -> CGPoint {
+        CGPoint(x: sheet.minX + CGFloat(paper.x) * scale, y: sheet.maxY - CGFloat(paper.y) * scale)
+    }
+
+    func paper(_ point: CGPoint) -> PlotPoint {
+        PlotPoint(x: Double((point.x - sheet.minX) / scale), y: Double((sheet.maxY - point.y) / scale))
+    }
+
+    /// Maps an element's own coordinates to view points.
+    func transform(for element: PageElement) -> CGAffineTransform {
+        let origin = point(ElementGeometry.paperPoint(element, localX: 0, localY: 0))
+        let alongX = point(ElementGeometry.paperPoint(element, localX: 1, localY: 0))
+        let alongY = point(ElementGeometry.paperPoint(element, localX: 0, localY: 1))
+        return CGAffineTransform(
+            a: alongX.x - origin.x,
+            b: alongX.y - origin.y,
+            c: alongY.x - origin.x,
+            d: alongY.y - origin.y,
+            tx: origin.x,
+            ty: origin.y
+        )
+    }
+}
+
+/// The strokes of each element in its own coordinates, kept until the element's
+/// content or size changes. Moving, turning and scaling reuse them.
+final class StudioShapeCache {
+    struct Outline {
+        let path: Path
+        let box: PlotBounds?
+    }
+
+    private struct Entry {
+        let kind: PageElement.Kind
+        let width: Double
+        let height: Double
+        let outline: Outline
+    }
+
+    private var entries: [UUID: Entry] = [:]
+
+    func outline(for element: PageElement, profile: MachineProfile) -> Outline {
+        if let entry = entries[element.id],
+           entry.width == element.widthMm,
+           entry.height == element.heightMm,
+           entry.kind == element.kind {
+            return entry.outline
+        }
+        let job = try? PageComposer.plotJob(for: element, profile: profile)
+        let outline = Outline(
+            path: StudioArt.path(job?.polylines ?? []),
+            box: ElementGeometry.localBox(of: element, profile: profile)
+        )
+        entries[element.id] = Entry(
+            kind: element.kind,
+            width: element.widthMm,
+            height: element.heightMm,
+            outline: outline
+        )
+        return outline
+    }
+
+    func forget(allBut ids: Set<UUID>) {
+        guard entries.count > ids.count else { return }
+        entries = entries.filter { ids.contains($0.key) }
+    }
+}
+
+/// Turns drags on the studio's paper into edits: select, move, resize, turn, change
+/// width, or draw. It holds no view, so the same code can be driven without a screen.
+@MainActor
+final class StudioInteraction: ObservableObject {
+    enum Mode {
+        case none, move, resize, rotate, width, draw
+    }
+
+    struct Handles {
+        /// Lower-left, lower-right, upper-right, upper-left, as the element sees them.
+        let corners: [CGPoint]
+        let rotate: CGPoint
+        let rotateStem: CGPoint
+        let width: CGPoint?
+    }
+
+    private struct Drag {
+        var mode: Mode
+        var start: PageElement?
+        var box: PlotBounds?
+        var startPaper: PlotPoint
+        var moved = false
+    }
+
+    /// The line being drawn, in view points.
+    @Published private(set) var liveStroke: [CGPoint] = []
+    /// Centre lines of the sheet the dragged element has snapped to, in paper millimetres.
+    @Published private(set) var guideX: Double?
+    @Published private(set) var guideY: Double?
+
+    let cache = StudioShapeCache()
+    private var drag: Drag?
+
+    /// How close, in points, a press must be to a handle to take hold of it.
+    var grabRadius: CGFloat = WS.touch ? 24 : 12
+
+    func handles(for element: PageElement, layout: StudioSheetLayout, profile: MachineProfile) -> Handles? {
+        guard let box = cache.outline(for: element, profile: profile).box else { return nil }
+        let corners = ElementGeometry.corners(of: element, box: box).map(layout.point)
+        guard corners.count == 4 else { return nil }
+        let topMiddle = CGPoint(x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2)
+        let upX = corners[3].x - corners[0].x
+        let upY = corners[3].y - corners[0].y
+        let length = max(hypot(upX, upY), 0.001)
+        let reach: CGFloat = WS.touch ? 30 : 22
+        let rotate = CGPoint(x: topMiddle.x + upX / length * reach, y: topMiddle.y + upY / length * reach)
+        let width = DesignStudio.hasFreeWidth(element)
+            ? CGPoint(x: (corners[1].x + corners[2].x) / 2, y: (corners[1].y + corners[2].y) / 2)
+            : nil
+        return Handles(corners: corners, rotate: rotate, rotateStem: topMiddle, width: width)
+    }
+
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        hypot(a.x - b.x, a.y - b.y)
+    }
+
+    private func begin(at location: CGPoint, layout: StudioSheetLayout, model: AppModel) -> Drag {
+        let paper = layout.paper(location)
+        if model.studioDrawingActive {
+            liveStroke = [location]
+            return Drag(mode: .draw, start: nil, box: nil, startPaper: paper)
+        }
+
+        // The handles of the selected element come first: they may sit over other elements.
+        if let selected = model.studioSelection, !selected.locked,
+           let box = cache.outline(for: selected, profile: model.machine).box,
+           let grips = handles(for: selected, layout: layout, profile: model.machine) {
+            if distance(location, grips.rotate) <= grabRadius {
+                return Drag(mode: .rotate, start: selected, box: box, startPaper: paper)
+            }
+            if let width = grips.width, distance(location, width) <= grabRadius {
+                return Drag(mode: .width, start: selected, box: box, startPaper: paper)
+            }
+            if grips.corners.contains(where: { distance(location, $0) <= grabRadius }) {
+                return Drag(mode: .resize, start: selected, box: box, startPaper: paper)
+            }
+        }
+
+        let candidates = model.studioElements.filter { !$0.locked }
+        var boxes: [UUID: PlotBounds] = [:]
+        for element in candidates {
+            boxes[element.id] = cache.outline(for: element, profile: model.machine).box
+        }
+        let slop = Double((WS.touch ? 10 : 4) / layout.scale)
+        guard let id = DesignStudio.pick(
+            elements: candidates, boxes: boxes, paperX: paper.x, paperY: paper.y, slopMm: slop,
+            format: model.page.format, profile: model.machine
+        ), let hit = candidates.first(where: { $0.id == id }) else {
+            return Drag(mode: .none, start: nil, box: nil, startPaper: paper)
+        }
+        model.studioSelect(id)
+        return Drag(mode: .move, start: hit, box: boxes[id], startPaper: paper)
+    }
+
+    /// The pointer went down at `start` and is now at `location`.
+    func changed(start: CGPoint, location: CGPoint, layout: StudioSheetLayout, model: AppModel) {
+        var current = drag ?? begin(at: start, layout: layout, model: model)
+        if !current.moved {
+            guard distance(start, location) > 3 else {
+                drag = current
+                return
+            }
+            current.moved = true
+            if current.mode != .draw, current.mode != .none {
+                model.studioBeginDrag()
+            }
+        }
+        drag = current
+        apply(current, start: start, location: location, layout: layout, model: model)
+    }
+
+    private func apply(
+        _ current: Drag,
+        start origin: CGPoint,
+        location: CGPoint,
+        layout: StudioSheetLayout,
+        model: AppModel
+    ) {
+        let paper = layout.paper(location)
+        switch current.mode {
+        case .none:
+            break
+        case .draw:
+            if let last = liveStroke.last, distance(last, location) >= 1.5 {
+                liveStroke.append(location)
+            }
+        case .move:
+            guard let start = current.start, let box = current.box else { return }
+            let result = DesignStudio.moved(
+                start,
+                box: box,
+                dx: Double((location.x - origin.x) / layout.scale),
+                dy: Double(-(location.y - origin.y) / layout.scale),
+                format: model.page.format,
+                snapMm: Platform.suppressesSnapping ? 0 : Double(6 / layout.scale)
+            )
+            guideX = result.guideX
+            guideY = result.guideY
+            model.studioDrag(result.element)
+        case .resize:
+            guard let start = current.start, let box = current.box else { return }
+            let centre = ElementGeometry.center(of: start, box: box)
+            let before = hypot(current.startPaper.x - centre.x, current.startPaper.y - centre.y)
+            let after = hypot(paper.x - centre.x, paper.y - centre.y)
+            guard before > 0.5 else { return }
+            model.studioDrag(DesignStudio.resized(start, box: box, by: max(after / before, 0.05)))
+        case .rotate:
+            guard let start = current.start, let box = current.box else { return }
+            let centre = ElementGeometry.center(of: start, box: box)
+            let before = atan2(current.startPaper.y - centre.y, current.startPaper.x - centre.x)
+            let after = atan2(paper.y - centre.y, paper.x - centre.x)
+            let degrees = ElementGeometry.normalizedDegrees(
+                start.rotationDegrees + (after - before) * 180 / .pi,
+                snapWithin: Platform.suppressesSnapping ? 0 : 4
+            )
+            model.studioDrag(ElementGeometry.rotated(start, box: box, to: degrees))
+        case .width:
+            guard let start = current.start else { return }
+            let local = ElementGeometry.localPoint(start, paperX: paper.x, paperY: paper.y)
+            model.studioDrag(ElementGeometry.resized(start, widthMm: max(local.x, 8), fixedX: 0, fixedY: 0.5))
+        }
+    }
+
+    /// The pointer came up. A press that never moved is a tap.
+    func ended(start: CGPoint, layout: StudioSheetLayout, model: AppModel) {
+        let current = drag ?? begin(at: start, layout: layout, model: model)
+        drag = nil
+        guideX = nil
+        guideY = nil
+        switch current.mode {
+        case .draw:
+            let points = liveStroke.map(layout.paper)
+            liveStroke = []
+            if current.moved { model.studioAddStroke(points) }
+        case .none:
+            if !current.moved { model.studioSelect(nil) }
+        case .move, .resize, .rotate, .width:
+            if current.moved { model.studioEndDrag() }
+        }
+    }
+}
+
+/// The sheet of paper with the design on it. Tap to select, drag to move, drag a
+/// corner to resize, drag the round handle to turn. While drawing, a drag draws a line.
+struct StudioCanvas: View {
+    @EnvironmentObject private var model: AppModel
+    @StateObject private var interaction = StudioInteraction()
+
+    private static let background = Color(hex: 0xE9ECF3)
+    static var inset: CGFloat { WS.touch ? 14 : 22 }
+
+    private var drawing: Bool { model.studioDrawingActive }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = StudioSheetLayout(size: proxy.size, format: model.page.format, inset: Self.inset)
+            let elements = model.studioElements
+            let selection = model.studioSelection
+            Canvas { context, _ in
+                draw(&context, layout: layout, elements: elements, selection: selection)
+            }
+            .background(Self.background)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged {
+                        interaction.changed(
+                            start: $0.startLocation, location: $0.location, layout: layout, model: model
+                        )
+                    }
+                    .onEnded {
+                        interaction.ended(start: $0.startLocation, layout: layout, model: model)
+                    }
+            )
+            .overlay(alignment: .top) { notice }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Design on \(model.page.format.name) paper")
+            .accessibilityValue(elements.isEmpty ? "Empty" : "\(elements.count) items")
+        }
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        if drawing {
+            banner("Drag on the paper to draw", tone: .info)
+        } else if case .outsideSheet = model.artworkFit {
+            banner("Part of the design is off the paper", tone: .warning)
+        }
+    }
+
+    private func banner(_ text: String, tone: Tone) -> some View {
+        Text(text)
+            .font(WS.font(11, .semibold))
+            .foregroundColor(tone.foreground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 6).fill(tone.background))
+            .padding(.top, 6)
+            .allowsHitTesting(false)
+    }
+
+    // MARK: - Drawing
+
+    private func draw(
+        _ context: inout GraphicsContext,
+        layout: StudioSheetLayout,
+        elements: [PageElement],
+        selection: PageElement?
+    ) {
+        let paper = Path(roundedRect: layout.sheet, cornerRadius: 2)
+        context.fill(
+            Path(roundedRect: layout.sheet.offsetBy(dx: 0, dy: 2), cornerRadius: 2),
+            with: .color(Color.black.opacity(0.08))
+        )
+        context.fill(paper, with: .color(.white))
+        context.stroke(paper, with: .color(Color(hex: 0xC9CEDB)), lineWidth: 1)
+
+        let cache = interaction.cache
+        cache.forget(allBut: Set(model.page.elements.map(\.id)))
+        let colours = Dictionary(
+            uniqueKeysWithValues: model.page.layers.map { ($0.id, Color(penHex: $0.pen.colorHex)) }
+        )
+        let stroke = StrokeStyle(lineWidth: max(1, min(1.6, layout.scale * 0.35)), lineCap: .round, lineJoin: .round)
+        for element in elements {
+            let outline = cache.outline(for: element, profile: model.machine)
+            context.stroke(
+                outline.path.applying(layout.transform(for: element)),
+                with: .color(colours[element.layerID] ?? WS.ink),
+                style: stroke
+            )
+        }
+
+        let liveStroke = interaction.liveStroke
+        if elements.isEmpty, liveStroke.isEmpty {
+            context.draw(
+                Text(drawing ? "Draw here" : "Pick a template, or add text and graphics")
+                    .font(WS.font(13, .medium))
+                    .foregroundColor(WS.steel),
+                at: CGPoint(x: layout.sheet.midX, y: layout.sheet.midY)
+            )
+        }
+
+        drawGuides(&context, layout: layout)
+
+        if !drawing, let selection,
+           let grips = interaction.handles(for: selection, layout: layout, profile: model.machine) {
+            drawSelection(&context, handles: grips)
+        }
+
+        if liveStroke.count > 1 {
+            var line = Path()
+            line.addLines(liveStroke)
+            context.stroke(
+                line,
+                with: .color(WS.accent),
+                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+            )
+        }
+    }
+
+    private func drawGuides(_ context: inout GraphicsContext, layout: StudioSheetLayout) {
+        var guides = Path()
+        if let guideX = interaction.guideX {
+            let x = layout.point(PlotPoint(x: guideX, y: 0)).x
+            guides.move(to: CGPoint(x: x, y: layout.sheet.minY))
+            guides.addLine(to: CGPoint(x: x, y: layout.sheet.maxY))
+        }
+        if let guideY = interaction.guideY {
+            let y = layout.point(PlotPoint(x: 0, y: guideY)).y
+            guides.move(to: CGPoint(x: layout.sheet.minX, y: y))
+            guides.addLine(to: CGPoint(x: layout.sheet.maxX, y: y))
+        }
+        context.stroke(guides, with: .color(Color(hex: 0xC2478F)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+    }
+
+    private func drawSelection(_ context: inout GraphicsContext, handles: StudioInteraction.Handles) {
+        var frame = Path()
+        frame.addLines(handles.corners)
+        frame.closeSubpath()
+        context.stroke(frame, with: .color(WS.accent), lineWidth: 1)
+
+        var stem = Path()
+        stem.move(to: handles.rotateStem)
+        stem.addLine(to: handles.rotate)
+        context.stroke(stem, with: .color(WS.accent), lineWidth: 1)
+
+        for corner in handles.corners {
+            let square = Path(CGRect(x: corner.x - 4.5, y: corner.y - 4.5, width: 9, height: 9))
+            context.fill(square, with: .color(.white))
+            context.stroke(square, with: .color(WS.accent), lineWidth: 1.5)
+        }
+        let knob = Path(ellipseIn: CGRect(x: handles.rotate.x - 6, y: handles.rotate.y - 6, width: 12, height: 12))
+        context.fill(knob, with: .color(WS.accent))
+        if let width = handles.width {
+            let bar = Path(
+                roundedRect: CGRect(x: width.x - 4, y: width.y - 9, width: 8, height: 18),
+                cornerRadius: 4
+            )
+            context.fill(bar, with: .color(.white))
+            context.stroke(bar, with: .color(WS.accent), lineWidth: 1.5)
+        }
+    }
+}

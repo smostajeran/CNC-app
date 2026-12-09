@@ -183,23 +183,21 @@ private struct ImportCardContent: View {
     @Environment(\.workspaceCompact) private var compact
     @State private var targeted = false
 
-    private var prompt: String {
-        WS.touch ? "Open an SVG or G-code file" : "Drop an SVG or G-code file"
-    }
-
     private var hint: String {
-        WS.touch ? "Choose one from Files, or drop it here." : "Or choose a file from your Mac."
+        WS.touch
+            ? "Start from a template, write, draw or trace a picture. Or open an SVG or G-code file from Files."
+            : "Start from a template, write, draw or trace a picture. Or drop an SVG or G-code file here."
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(spacing: 12) {
-                Image(systemName: "doc.badge.plus")
+                Image(systemName: "pencil.and.outline")
                     .font(.system(size: 24, weight: .regular))
                     .foregroundColor(WS.accent)
                     .frame(width: 58, height: 58)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
-                Text(prompt)
+                Text("Make something to plot")
                     .font(WS.font(19, .semibold))
                     .foregroundColor(WS.ink)
                     .multilineTextAlignment(.center)
@@ -207,8 +205,14 @@ private struct ImportCardContent: View {
                     .font(WS.font(13))
                     .foregroundColor(WS.steel)
                     .multilineTextAlignment(.center)
-                Button("Choose file…") { model.perform(.chooseFile) }
-                    .buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 380)
+                WrappingRow(spacing: 9) {
+                    Button("Create a design") { model.openStudio() }
+                        .buttonStyle(WorkspaceButtonStyle(kind: .primary))
+                    Button("Choose file…") { model.perform(.chooseFile) }
+                        .buttonStyle(WorkspaceButtonStyle())
+                }
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
@@ -386,7 +390,7 @@ private struct CreateArtworkInspector: View {
         ) { model.pasteArtwork() }
         option(
             "Sketch by hand",
-            "Draw directly on the ink canvas.",
+            "Draw freehand, then use the drawing as the artwork.",
             "Open ink canvas"
         ) { model.openTool(.inkCanvas) }
         // The composer's three panes do not fit a phone-sized screen.
@@ -491,10 +495,23 @@ private struct PaperAndPenInspector: View {
             Button("Pen settings") { model.perform(.penSettings) }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
         }
-        if inputs.artwork?.isGCodeFile == false, !compact {
-            Button("Edit in Compose") { model.openTool(.compose) }
-                .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
-                .help("Add text, shapes or more artwork to this page")
+        if inputs.artwork?.isGCodeFile == false {
+            if model.canEditInkSketch {
+                Button("Edit sketch") { model.openTool(.inkCanvas) }
+                    .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
+                    .help("Reopen this sketch on the ink canvas")
+            }
+            HStack(spacing: 9) {
+                Button("Edit design") { model.openStudio() }
+                    .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
+                    .help("Add text, graphics or a drawing, and move things around on the paper")
+                // The composer's three panes do not fit a phone-sized screen.
+                if !compact {
+                    Button("Edit in Compose") { model.openTool(.compose) }
+                        .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
+                        .help("Layers, guides and exact measurements for this page")
+                }
+            }
         }
     }
 }

@@ -137,7 +137,7 @@ struct WorkspaceSidebar: View {
     }
 
     private func stageRow(_ row: SidebarRow) -> some View {
-        let selected = row.selected && activeTool == nil
+        let selected = row.selected
         let state: String = row.marker == "✓" ? "Done" : (selected ? "Current stage" : "")
         return Button {
             select(row.stage)
@@ -211,7 +211,7 @@ struct WorkspaceStageStrip: View {
     }
 
     private func stageButton(_ row: SidebarRow) -> some View {
-        let selected = row.selected && activeTool == nil
+        let selected = row.selected
         let state: String = row.marker == "✓" ? "Done" : (selected ? "Current stage" : "")
         return Button {
             select(row.stage)

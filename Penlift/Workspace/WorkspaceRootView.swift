@@ -10,7 +10,7 @@ struct WorkspaceRootView: View {
     var body: some View {
         let inputs = model.workspaceInputs
         let tool = model.activeDeviceTool
-        let chrome = Workspace.chrome(inputs, selected: tool == nil ? model.effectiveStage : nil)
+        let chrome = Workspace.chrome(inputs, selected: model.sidebarStage)
 
         WorkspaceBody(
             chrome: chrome,
@@ -99,11 +99,14 @@ struct WorkspaceBody: View {
         Group {
             if compact {
                 VStack(spacing: 0) {
-                    WorkspaceStageStrip(
-                        chrome: chrome,
-                        activeTool: tool,
-                        select: { model.select(stage: $0) }
-                    )
+                    // On a small screen the studio's paper needs the room the stage strip takes.
+                    if tool != .design {
+                        WorkspaceStageStrip(
+                            chrome: chrome,
+                            activeTool: tool,
+                            select: { model.select(stage: $0) }
+                        )
+                    }
                     content
                         .overlay(alignment: .top) {
                             notice
@@ -113,8 +116,8 @@ struct WorkspaceBody: View {
                 }
             } else {
                 HStack(spacing: 0) {
-                    // Compose needs the full width for its three panes.
-                    if tool != .compose {
+                    // Compose needs the full width for its three panes, the studio for its paper.
+                    if tool != .compose, tool != .design {
                         WorkspaceSidebar(
                             chrome: chrome,
                             activeTool: tool,
@@ -176,6 +179,15 @@ struct WorkspaceBody: View {
                 actionTitle: canQueue ? "Queue next page" : nil,
                 action: canQueue ? { model.queueNextBatchPage() } : nil,
                 dismiss: { model.penChangeMessage = nil }
+            )
+        } else if let removed = model.removedArtwork, tool == nil {
+            WorkspaceNotice(
+                title: "Artwork removed",
+                message: "“\(removed.name)” is off the page. Paper and pen settings are unchanged.",
+                tone: .info,
+                actionTitle: "Undo",
+                action: { model.restoreRemovedArtwork() },
+                dismiss: { model.removedArtwork = nil }
             )
         }
     }

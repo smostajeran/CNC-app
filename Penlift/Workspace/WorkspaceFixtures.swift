@@ -25,6 +25,16 @@ enum WorkspaceFixtures {
             return model
         },
         Fixture(name: "m03-artwork-loaded", small: true) { withArtwork(connected(base())) },
+        Fixture(name: "p05-artwork-removed", small: true) {
+            let model = withArtwork(connected(base()))
+            model.perform(.removeArtwork)
+            return model
+        },
+        Fixture(name: "p06-sketch-loaded") {
+            let model = withSketch(connected(base()))
+            model.useInkSketch()
+            return model
+        },
         Fixture(name: "p02-placement", small: true) {
             let model = withArtwork(connected(base()))
             model.prepareTool = .placement
@@ -101,10 +111,106 @@ enum WorkspaceFixtures {
         },
         Fixture(name: "t03-ink-canvas") {
             let model = connected(base())
+            model.stage = .prepare
+            model.openTool(.inkCanvas)
+            return model
+        },
+        Fixture(name: "t04-ink-sketch") {
+            let model = withSketch(connected(base()))
+            model.useInkSketch()
             model.openTool(.inkCanvas)
             return model
         },
     ]
+
+    /// The design studio: an empty sheet, a template being edited, and each way of adding to it.
+    static let studio: [Fixture] = [
+        Fixture(name: "s01-studio-templates", small: true) {
+            let model = connected(base())
+            model.openStudio(.templates)
+            return model
+        },
+        Fixture(name: "s02-studio-text", small: true) {
+            let model = studioDesign("thank-you")
+            if let text = model.studioElements.first(where: {
+                if case .textBox = $0.kind { return true }
+                return false
+            }) {
+                model.studioSelect(text.id)
+            }
+            model.studioShow(.text)
+            return model
+        },
+        Fixture(name: "s08-studio-handwriting", small: true) {
+            let model = studioDesign("thank-you")
+            let texts = model.studioElements.filter {
+                if case .textBox = $0.kind { return true }
+                return false
+            }
+            // One text in a joined script and the rest in a plain hand.
+            for (index, text) in texts.enumerated() {
+                model.studioSelect(text.id)
+                model.studioSetFont(StrokeFontLibrary.resolve(index == 0 ? "EMS Allure" : "EMS Casual Hand"))
+            }
+            if let last = texts.last { model.studioSelect(last.id) }
+            model.studioShow(.text)
+            return model
+        },
+        Fixture(name: "s03-studio-graphics") {
+            let model = studioDesign("birthday")
+            model.studioShow(.graphics)
+            if let star = DesignGraphics.graphic(id: "shape.star") ?? DesignGraphics.all.first {
+                model.studioAddGraphic(star)
+            }
+            return model
+        },
+        Fixture(name: "s04-studio-draw") {
+            let model = connected(base())
+            model.openStudio(.draw)
+            for row in 0..<3 {
+                let stroke = (0...60).map { step -> PlotPoint in
+                    let t = Double(step) / 60
+                    return PlotPoint(
+                        x: 50 + t * 190,
+                        y: 150 - Double(row) * 40 + 14 * sin(t * 4 * Double.pi + Double(row))
+                    )
+                }
+                model.studioAddStroke(stroke)
+            }
+            return model
+        },
+        Fixture(name: "s05-studio-picture") {
+            let model = studioDesign("sign")
+            model.studioShow(.picture)
+            return model
+        },
+        Fixture(name: "s06-studio-paper") {
+            let model = studioDesign("place-card")
+            model.studioShow(.page)
+            return model
+        },
+    ]
+
+    /// A template edited by `StudioRehearsal`, with the steps that went wrong there and
+    /// in reading and tracing a picture.
+    static func studioEditedByHand() -> (name: String, model: AppModel, failures: [String]) {
+        let model = studioDesign("thank-you")
+        model.studioShow(.text)
+        return (
+            "s07-studio-edited-by-hand",
+            model,
+            StudioRehearsal.run(on: model) + StudioRehearsal.picture() + StudioRehearsal.letterings()
+        )
+    }
+
+    private static func studioDesign(_ templateID: String) -> AppModel {
+        let model = connected(base())
+        model.openStudio(.templates)
+        if let template = DesignTemplates.template(id: templateID) ?? DesignTemplates.all.first {
+            model.studioApplyTemplate(template)
+        }
+        return model
+    }
 
     private static func base() -> AppModel {
         let model = AppModel()
@@ -151,6 +257,100 @@ enum WorkspaceFixtures {
     private static func withArtwork(_ model: AppModel) -> AppModel {
         model.importArtwork(text: testPatternSVG, name: "Test pattern.svg", isSVG: true, url: nil)
         return model
+    }
+
+    /// A generated squiggle on the ink canvas, drawn inside the sheet of paper.
+    private static func withSketch(_ model: AppModel) -> AppModel {
+        let sheet = model.sheetOnBed
+        let width = min(sheet.width, model.machine.travelX - sheet.minX)
+        let height = min(sheet.height, model.machine.travelY - sheet.minY)
+        var strokes: [InkDocument.Stroke] = []
+        for row in 0..<3 {
+            let baseline = sheet.minY + height * (0.3 + 0.2 * Double(row))
+            let samples = (0...60).map { step -> InkDocument.Sample in
+                let t = Double(step) / 60
+                return InkDocument.Sample(
+                    x: sheet.minX + width * (0.15 + 0.7 * t),
+                    y: baseline + height * 0.06 * sin(t * .pi * Double(4 + row)),
+                    pressure: 0.35 + 0.5 * t
+                )
+            }
+            strokes.append(InkDocument.Stroke(samples: samples))
+        }
+        model.inkDocument = InkDocument(travelX: model.machine.travelX, travelY: model.machine.travelY, strokes: strokes)
+        return model
+    }
+
+    /// Removes artwork and puts it back, for each kind of artwork, and checks the model
+    /// after every step. Returns what went wrong; empty when every step did what it should.
+    static func artworkRemovalRehearsal() -> [String] {
+        var failures: [String] = []
+        func check(_ condition: Bool, _ message: String) {
+            if !condition { failures.append(message) }
+        }
+
+        let drawing = withArtwork(connected(base()))
+        let elements = drawing.page.elements
+        let signature = drawing.plotSignature
+        check(drawing.workspaceScreen.bar.buttons.contains { $0.action == .removeArtwork && $0.enabled },
+              "Prepare offers no enabled Remove with artwork loaded")
+        drawing.perform(.removeArtwork)
+        check(drawing.artworkSummary == nil, "artwork is still loaded after Remove")
+        check(drawing.page.elements.isEmpty, "the page still has elements after Remove")
+        check(drawing.effectiveStage == .prepare && drawing.activeDeviceTool == nil, "Remove did not return to Prepare")
+        check(drawing.workspaceScreen.bar.buttons.allSatisfy { $0.action != .runPreflight },
+              "preflight is still offered with no artwork")
+        check(drawing.removedArtwork?.elements == elements, "the removed artwork was not kept for Undo")
+        drawing.restoreRemovedArtwork()
+        check(drawing.page.elements == elements, "Undo did not put the drawing back")
+        check(drawing.plotSignature == signature, "the restored drawing would plot differently")
+        check(drawing.removedArtwork == nil, "Undo is still offered after it was used")
+
+        // Loading other artwork withdraws the offer to undo an earlier removal.
+        drawing.perform(.removeArtwork)
+        drawing.importArtwork(text: testPatternSVG, name: "Second.svg", isSVG: true, url: nil)
+        check(drawing.removedArtwork == nil, "Undo is still offered after new artwork was loaded")
+        drawing.restoreRemovedArtwork()
+        check(drawing.page.elements.first?.name == "Second.svg", "a stale Undo replaced the new artwork")
+
+        let file = connected(base())
+        file.importArtwork(
+            text: "G21\nG90\nG0 Z5\nG0 X10 Y10\nG1 Z0 F1500\nG1 X40 Y10 F3000\nG1 X40 Y30\nG0 Z5\n",
+            name: "Lines.gcode",
+            isSVG: false,
+            url: nil
+        )
+        check(file.artworkSummary?.isGCodeFile == true, "the G-code file did not load")
+        let loaded = file.fileArtwork
+        file.perform(.removeArtwork)
+        check(file.artworkSummary == nil && file.fileArtwork == nil, "the G-code file is still loaded after Remove")
+        file.restoreRemovedArtwork()
+        check(file.fileArtwork == loaded, "Undo did not put the G-code file back")
+
+        let sketch = withSketch(connected(base()))
+        sketch.useInkSketch()
+        check(sketch.page.elements.count == 1 && sketch.canEditInkSketch, "Use sketch did not put one sketch on the page")
+        sketch.openTool(.inkCanvas)
+        check(sketch.activeDeviceTool == .inkCanvas && sketch.sidebarStage == .prepare,
+              "the ink canvas did not open as part of Prepare")
+        sketch.useInkSketch()
+        check(sketch.page.elements.count == 1, "using the sketch again left two sketches on the page")
+        sketch.perform(.removeArtwork)
+        check(sketch.artworkSummary == nil && !sketch.inkDocument.strokes.isEmpty,
+              "Remove should take the sketch off the page and keep it on the ink canvas")
+
+        // A plot in progress owns the artwork.
+        let busy = plotting(progress: 0.42)
+        busy.perform(.removeArtwork)
+        check(busy.artworkSummary != nil, "Remove took artwork away during a plot")
+
+        let studio = studioDesign("thank-you")
+        check(studio.effectiveStage == .prepare, "the studio did not open as part of Prepare")
+        studio.studioClearDesign()
+        check(studio.page.elements.isEmpty, "Clear all left elements on the paper")
+        studio.studioUndo()
+        check(!studio.page.elements.isEmpty, "Undo did not bring the cleared design back")
+        return failures
     }
 
     private static func readyToFrame() -> AppModel {

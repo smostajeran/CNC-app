@@ -191,7 +191,7 @@ public struct WorkspaceInputs: Equatable, Sendable {
 public enum WorkspaceAction: String, Equatable, Sendable {
     case refreshCables, connect, checkMachine, confirmMotorPower, unlock
     case openArtwork, checkMovement
-    case chooseFile, replaceArtwork, runPreflight, adjustPlacement, penSettings, backToPlacement
+    case chooseFile, replaceArtwork, removeArtwork, runPreflight, adjustPlacement, penSettings, backToPlacement
     case homeXY, setPaperOrigin
     case chooseArtwork, backToArtwork, framePlotArea, stopFramePass, startPlot
     case goToConnect, openMoveCalibrate

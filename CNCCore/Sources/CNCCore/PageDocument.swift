@@ -269,6 +269,8 @@ public struct PageElement: Equatable, Sendable, Codable, Identifiable {
         case ink(InkDocument)
         case gcode(String)
         case shape(ShapeKind)
+        /// Line art held as pen strokes: a library graphic, a freehand drawing or a traced picture.
+        case paths(PathArtwork)
     }
 
     public enum ShapeKind: String, Equatable, Sendable, Codable {
@@ -329,6 +331,12 @@ public struct PageElement: Equatable, Sendable, Codable, Identifiable {
         self.groupID = groupID
     }
 
+    /// A freehand sketch from the ink canvas.
+    public var isInkSketch: Bool {
+        if case .ink = kind { return true }
+        return false
+    }
+
     public var typeLabel: String {
         switch kind {
         case .svg: return "SVG"
@@ -336,6 +344,7 @@ public struct PageElement: Equatable, Sendable, Codable, Identifiable {
         case .ink: return "Ink"
         case .gcode: return "G-code"
         case .shape(let s): return s.rawValue.capitalized
+        case .paths: return "Graphic"
         }
     }
 

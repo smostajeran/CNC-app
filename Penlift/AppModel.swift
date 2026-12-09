@@ -99,7 +99,21 @@ final class AppModel: ObservableObject {
     // Plot workspace
     @Published var stage: WorkspaceStage = .connect
     @Published var prepareTool: PrepareTool = .overview
-    @Published var deviceTool: DeviceTool?
+    @Published var deviceTool: DeviceTool? {
+        didSet {
+            // However the design studio is left, what was being typed is settled first.
+            if oldValue == .design, deviceTool != .design { studioFlush() }
+        }
+    }
+    /// Artwork just taken off the page with Remove, kept so the removal can be undone.
+    @Published var removedArtwork: RemovedArtwork?
+    /// The design studio's open panel.
+    @Published var studioPanel: StudioPanel = .templates
+    /// A drag on the studio's paper draws a line instead of moving what is under it.
+    @Published var studioDrawingActive = false
+    /// The freehand drawing that new strokes join until another one is started.
+    var studioDrawingID: UUID?
+    var studioRecomposeTask: Task<Void, Never>?
     /// The frame pass or plot started from the workspace. Nil for calibration jobs.
     @Published var run: PlotRun?
     @Published var showStopConfirmation = false

@@ -207,7 +207,7 @@ public enum Workspace {
                     "Controller alarm",
                     "Motion is locked until the alarm is cleared.",
                     [
-                        BarButton(.openArtwork, "Open artwork…"),
+                        BarButton(.chooseArtwork, "Choose artwork"),
                         BarButton(
                             .unlock,
                             inputs.unlocking ? "Unlocking…" : "Unlock",
@@ -232,7 +232,7 @@ public enum Workspace {
                     "Motion controls unavailable",
                     "You can prepare artwork while motor power is unconfirmed.",
                     [
-                        BarButton(.openArtwork, "Open artwork…"),
+                        BarButton(.chooseArtwork, "Choose artwork"),
                         BarButton(.confirmMotorPower, "Confirm motor power", role: .primary),
                     ]
                 )
@@ -253,7 +253,7 @@ public enum Workspace {
                     "TA-4 connected · 12 V confirmed",
                     [
                         BarButton(.checkMovement, "Check movement"),
-                        BarButton(.openArtwork, "Open artwork…", role: .primary),
+                        BarButton(.chooseArtwork, "Choose artwork", role: .primary),
                     ]
                 )
             }
@@ -292,16 +292,16 @@ public enum Workspace {
             id: "prepare.chooseArtwork",
             layout: .chooseArtwork,
             eyebrow: "02 / ARTWORK",
-            title: "Choose your artwork",
-            subtitle: "Open a drawing to see how it will sit on the paper.",
+            title: "Create or open artwork",
+            subtitle: "Design a card, a sign or a label here, or open a drawing you already have.",
             bar: ActionBar("No artwork loaded", "You can prepare artwork without a connected plotter.")
         )
         screen.checklistEyebrow = "OTHER WAYS TO START"
-        screen.checklistTitle = "Create artwork"
+        screen.checklistTitle = "More ways to start"
         screen.callout = Callout(
             .info,
             "Next: place on paper",
-            "After import, adjust size and position, then check the job before plotting."
+            "Once there is artwork, adjust its size and position, then check the job before plotting."
         )
         return screen
     }
@@ -316,8 +316,10 @@ public enum Workspace {
             bar: ActionBar(
                 "Artwork loaded",
                 "\(artwork.fileName) · \(layerCount(artwork))",
+                // Short titles: the bar names the artwork, and three buttons share a phone's width.
                 [
-                    BarButton(.replaceArtwork, "Replace artwork…"),
+                    BarButton(.removeArtwork, "Remove", role: .destructive),
+                    BarButton(.replaceArtwork, "Replace…"),
                     BarButton(.runPreflight, "Run preflight", role: .primary),
                 ]
             )

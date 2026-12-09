@@ -83,8 +83,25 @@ Sourced from Bachin wiki tips, Apple Support Communities, and GRBL issues:
 | Path optimisation + draw/travel/ETA | Shipped |
 | Frame Page + preflight from composed job | Shipped |
 | CSV variable-data queue with pause / skip / preview | Shipped (MVP) |
-| Reliable path-level resume, image-to-plot, camera alignment, handwriting font studio | Deferred |
+| Reliable path-level resume, camera alignment, handwriting font studio | Deferred |
+
+## Design studio
+
+For people who cannot make an SVG: create the artwork in the app, on the Mac, iPad and iPhone.
+
+| Need | Status |
+|------|--------|
+| Templates for cards, invitations, envelopes, labels and signs | Shipped |
+| Text in single-stroke letterings (Hershey fonts) | Shipped — English letters, digits and punctuation only |
+| One-pass handwriting, script and print letterings (EMS fonts, SIL OFL) | Shipped — English and accented Western European letters |
+| Library of line-art graphics, frames and dividers | Shipped |
+| Freehand drawing on the sheet | Shipped |
+| Picture → pen lines (outline or single line) | Shipped — line art only, no photo shading |
+| Move, resize, turn and re-order by hand, with undo | Shipped |
+| Accented letters, Arabic and other scripts | Deferred |
+| Camera capture, photo shading (hatching), filled shapes | Deferred |
+| Plots from the studio verified on a plotter | Not done |
 
 ## Deferred
 
-Handwriting font libraries / Bachin Write Android sync, Excel/tables, image raster/trace, DXF, laser mode, Windows host, iOS (needs Wi‑Fi/BLE bridge), App Store polish, Inkscape extension that owns the serial port, camera registration, path-level resume after disconnect.
+Handwriting font libraries / Bachin Write Android sync, Excel/tables, image raster shading, DXF, laser mode, Windows host, iOS (needs Wi‑Fi/BLE bridge), App Store polish, Inkscape extension that owns the serial port, camera registration, path-level resume after disconnect.

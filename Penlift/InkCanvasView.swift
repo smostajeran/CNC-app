@@ -7,11 +7,14 @@ import CNCCore
 struct InkCanvasView: NSViewRepresentable {
     @Binding var document: InkDocument
     var workspace: MachineProfile
+    /// Where the sheet of paper lies on the bed, drawn so the sketch can be kept on it.
+    var sheet: PlotBounds?
     var onStrokeEnd: (() -> Void)?
 
     func makeNSView(context: Context) -> InkNSView {
         let view = InkNSView()
         view.workspace = workspace
+        view.sheet = sheet
         view.document = document
         view.onChange = { doc in
             document = doc
@@ -22,6 +25,10 @@ struct InkCanvasView: NSViewRepresentable {
 
     func updateNSView(_ nsView: InkNSView, context: Context) {
         nsView.workspace = workspace
+        if nsView.sheet != sheet {
+            nsView.sheet = sheet
+            nsView.needsDisplay = true
+        }
         if nsView.document != document {
             nsView.document = document
             nsView.needsDisplay = true
@@ -32,6 +39,7 @@ struct InkCanvasView: NSViewRepresentable {
 
 final class InkNSView: NSView {
     var workspace = MachineProfile.ta4
+    var sheet: PlotBounds?
     var document = InkDocument()
     var onChange: ((InkDocument) -> Void)?
     var onStrokeEnd: (() -> Void)?
@@ -61,16 +69,34 @@ final class InkNSView: NSView {
         let bedH = workspace.travelY * scale
         let origin = CGPoint(x: pad, y: pad)
 
-        ctx.setStrokeColor(NSColor.secondaryLabelColor.withAlphaComponent(0.35).cgColor)
-        ctx.setLineWidth(1)
-        ctx.stroke(CGRect(x: origin.x, y: origin.y, width: bedW, height: bedH))
-
         func map(_ p: PlotPoint) -> CGPoint {
             CGPoint(
                 x: origin.x + p.x * scale,
                 y: origin.y + p.y * scale
             )
         }
+
+        let bed = CGRect(x: origin.x, y: origin.y, width: bedW, height: bedH)
+        if let sheet {
+            // Only the paper is white, so it is plain where a line will land.
+            ctx.setFillColor(InkCanvasColors.surround)
+            ctx.fill(bounds)
+            ctx.setFillColor(InkCanvasColors.bed)
+            ctx.fill(bed)
+            let corner = map(PlotPoint(x: sheet.minX, y: sheet.minY))
+            let paper = CGRect(x: corner.x, y: corner.y, width: sheet.width * scale, height: sheet.height * scale)
+                .intersection(bed)
+            if !paper.isNull {
+                ctx.setFillColor(InkCanvasColors.paper)
+                ctx.fill(paper)
+                ctx.setStrokeColor(InkCanvasColors.paperEdge)
+                ctx.setLineWidth(1.5)
+                ctx.stroke(paper)
+            }
+        }
+        ctx.setStrokeColor(NSColor.secondaryLabelColor.withAlphaComponent(0.35).cgColor)
+        ctx.setLineWidth(1)
+        ctx.stroke(bed)
 
         func strokePath(_ stroke: InkDocument.Stroke) {
             guard let first = stroke.samples.first else { return }
@@ -201,11 +227,14 @@ import CNCCore
 struct InkCanvasView: UIViewRepresentable {
     @Binding var document: InkDocument
     var workspace: MachineProfile
+    /// Where the sheet of paper lies on the bed, drawn so the sketch can be kept on it.
+    var sheet: PlotBounds?
     var onStrokeEnd: (() -> Void)?
 
     func makeUIView(context: Context) -> InkUIView {
         let view = InkUIView()
         view.workspace = workspace
+        view.sheet = sheet
         view.document = document
         view.onChange = { doc in
             document = doc
@@ -216,6 +245,7 @@ struct InkCanvasView: UIViewRepresentable {
 
     func updateUIView(_ uiView: InkUIView, context: Context) {
         uiView.workspace = workspace
+        uiView.sheet = sheet
         if uiView.document != document {
             uiView.document = document
             uiView.setNeedsDisplay()
@@ -227,6 +257,9 @@ struct InkCanvasView: UIViewRepresentable {
 final class InkUIView: UIView {
     var workspace = MachineProfile.ta4 {
         didSet { setNeedsDisplay() }
+    }
+    var sheet: PlotBounds? {
+        didSet { if sheet != oldValue { setNeedsDisplay() } }
     }
     var document = InkDocument()
     var onChange: ((InkDocument) -> Void)?
@@ -279,10 +312,28 @@ final class InkUIView: UIView {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let bedW = workspace.travelX * scale
         let bedH = workspace.travelY * scale
+        let origin = bedOrigin
+        let bed = CGRect(x: origin.x, y: origin.y - bedH, width: bedW, height: bedH)
+        if let sheet {
+            // Only the paper is white, so it is plain where a line will land.
+            ctx.setFillColor(InkCanvasColors.surround)
+            ctx.fill(bounds)
+            ctx.setFillColor(InkCanvasColors.bed)
+            ctx.fill(bed)
+            let corner = viewPoint(x: sheet.minX, y: sheet.maxY)
+            let paper = CGRect(x: corner.x, y: corner.y, width: sheet.width * scale, height: sheet.height * scale)
+                .intersection(bed)
+            if !paper.isNull {
+                ctx.setFillColor(InkCanvasColors.paper)
+                ctx.fill(paper)
+                ctx.setStrokeColor(InkCanvasColors.paperEdge)
+                ctx.setLineWidth(1.5)
+                ctx.stroke(paper)
+            }
+        }
         ctx.setStrokeColor(UIColor.secondaryLabel.withAlphaComponent(0.35).cgColor)
         ctx.setLineWidth(1)
-        let origin = bedOrigin
-        ctx.stroke(CGRect(x: origin.x, y: origin.y - bedH, width: bedW, height: bedH))
+        ctx.stroke(bed)
 
         for stroke in document.strokes {
             draw(stroke, in: ctx)
@@ -377,3 +428,11 @@ final class InkUIView: UIView {
     }
 }
 #endif
+
+/// The ink canvas shades everything but the sheet of paper, and the bed darker than its surround.
+enum InkCanvasColors {
+    static let surround = CGColor(red: 0.955, green: 0.96, blue: 0.97, alpha: 1)
+    static let bed = CGColor(red: 0.87, green: 0.885, blue: 0.91, alpha: 1)
+    static let paper = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+    static let paperEdge = CGColor(red: 0.42, green: 0.47, blue: 0.53, alpha: 1)
+}
