@@ -70,7 +70,7 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.checklist[1].detail, "Power confirmed separately.")
         XCTAssertEqual(screen.callout?.title, "Ready for artwork")
         XCTAssertEqual(screen.bar.detail, "TA-4 connected · 12 V confirmed")
-        XCTAssertEqual(titles(screen.bar), ["Check movement", "Open artwork…"])
+        XCTAssertEqual(titles(screen.bar), ["Check movement", "Choose artwork"])
         XCTAssertEqual(screen.bar.buttons.last?.role, .primary)
     }
 
@@ -89,7 +89,7 @@ final class WorkspaceScreenTests: XCTestCase {
             "USB connection alone does not confirm motor power. Confirm only after checking the POWER light."
         )
         XCTAssertEqual(screen.bar.title, "Motion controls unavailable")
-        XCTAssertEqual(titles(screen.bar), ["Open artwork…", "Confirm motor power"])
+        XCTAssertEqual(titles(screen.bar), ["Choose artwork", "Confirm motor power"])
 
         XCTAssertFalse(inputs.deviceReady)
         XCTAssertEqual(Workspace.chrome(inputs, selected: .prepare).rows[0].marker, "01", "Connect is not ticked")
@@ -335,8 +335,8 @@ final class WorkspaceScreenTests: XCTestCase {
     func testPrepare01ChooseArtworkNeedsNoPlotter() {
         let screen = Workspace.prepare(WorkspaceInputs(), tool: .overview)
         XCTAssertEqual(screen.id, "prepare.chooseArtwork")
-        XCTAssertEqual(screen.title, "Choose your artwork")
-        XCTAssertEqual(screen.checklistTitle, "Create artwork")
+        XCTAssertEqual(screen.title, "Create or open artwork")
+        XCTAssertEqual(screen.checklistTitle, "More ways to start")
         XCTAssertEqual(screen.callout?.title, "Next: place on paper")
         XCTAssertEqual(screen.bar.title, "No artwork loaded")
         XCTAssertEqual(screen.bar.detail, "You can prepare artwork without a connected plotter.")
