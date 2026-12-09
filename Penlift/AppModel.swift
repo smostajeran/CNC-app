@@ -105,6 +105,8 @@ final class AppModel: ObservableObject {
             if oldValue == .design, deviceTool != .design { studioFlush() }
         }
     }
+    /// Artwork just taken off the page with Remove, kept so the removal can be undone.
+    @Published var removedArtwork: RemovedArtwork?
     /// The design studio's open panel.
     @Published var studioPanel: StudioPanel = .templates
     /// A drag on the studio's paper draws a line instead of moving what is under it.

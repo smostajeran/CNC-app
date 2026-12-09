@@ -316,8 +316,10 @@ public enum Workspace {
             bar: ActionBar(
                 "Artwork loaded",
                 "\(artwork.fileName) · \(layerCount(artwork))",
+                // Short titles: the bar names the artwork, and three buttons share a phone's width.
                 [
-                    BarButton(.replaceArtwork, "Replace artwork…"),
+                    BarButton(.removeArtwork, "Remove", role: .destructive),
+                    BarButton(.replaceArtwork, "Replace…"),
                     BarButton(.runPreflight, "Run preflight", role: .primary),
                 ]
             )

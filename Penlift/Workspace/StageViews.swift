@@ -390,7 +390,7 @@ private struct CreateArtworkInspector: View {
         ) { model.pasteArtwork() }
         option(
             "Sketch by hand",
-            "Draw directly on the ink canvas.",
+            "Draw freehand, then use the drawing as the artwork.",
             "Open ink canvas"
         ) { model.openTool(.inkCanvas) }
         // The composer's three panes do not fit a phone-sized screen.
@@ -496,6 +496,11 @@ private struct PaperAndPenInspector: View {
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
         }
         if inputs.artwork?.isGCodeFile == false {
+            if model.canEditInkSketch {
+                Button("Edit sketch") { model.openTool(.inkCanvas) }
+                    .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
+                    .help("Reopen this sketch on the ink canvas")
+            }
             HStack(spacing: 9) {
                 Button("Edit design") { model.openStudio() }
                     .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))

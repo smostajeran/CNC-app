@@ -38,10 +38,10 @@ struct DeviceToolHost: View {
                     titleBlock
                     Spacer(minLength: 8)
                     StudioHeaderButtons()
-                    closeButton
+                    studioCloseButton
                 }
                 HStack(alignment: .center, spacing: 9) {
-                    closeButton
+                    studioCloseButton
                     Spacer(minLength: 8)
                     StudioHeaderButtons()
                 }
@@ -60,6 +60,7 @@ struct DeviceToolHost: View {
                         Spacer(minLength: 0)
                         inkButtons
                     }
+                    inkHint
                 }
             }
         } else {
@@ -73,10 +74,13 @@ struct DeviceToolHost: View {
                 Spacer(minLength: 8)
                 if tool == .inkCanvas {
                     inkButtons
+                    closeButton
                 } else if tool == .design {
                     StudioHeaderButtons()
+                    studioCloseButton
+                } else {
+                    closeButton
                 }
-                closeButton
             }
         }
     }
@@ -110,7 +114,30 @@ struct DeviceToolHost: View {
         Button("Use sketch") { model.useInkSketch() }
             .buttonStyle(WorkspaceButtonStyle(kind: .primary, height: 30, horizontalPadding: 12, fontSize: 12))
             .disabled(model.inkDocument.strokes.isEmpty)
-            .help("Use this sketch as the artwork to plot")
+            .help("Put this sketch on the paper and get it ready to plot")
+    }
+
+    /// What the canvas shows and where the sketch goes next.
+    private var inkHint: some View {
+        Text(
+            model.canEditInkSketch
+                ? "This sketch is on the paper. Change it here, then choose Use sketch to update the artwork."
+                : "Draw on the white sheet: the grey area is the rest of the bed. "
+                    + "Use sketch puts the drawing on the paper, ready to place and plot."
+        )
+        .font(WS.font(12))
+        .foregroundColor(WS.steel)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The studio's design is already on the paper, so "Use design" is the way out.
+    /// With nothing on the paper there is nothing to use, and this button leaves instead.
+    @ViewBuilder
+    private var studioCloseButton: some View {
+        if !model.pageHasVisiblePlotContent {
+            closeButton
+        }
     }
 
     private var closeButton: some View {
@@ -122,7 +149,8 @@ struct DeviceToolHost: View {
     private var eyebrow: String {
         switch tool {
         case .moveCalibrate, .advanced: return "DEVICE TOOLS"
-        case .compose, .inkCanvas, .design: return "ARTWORK TOOLS"
+        // These make the artwork, which is the Prepare stage's job.
+        case .compose, .inkCanvas, .design: return "PREPARE · ARTWORK"
         }
     }
 
@@ -162,12 +190,22 @@ struct DeviceToolHost: View {
                 }
             }
         case .inkCanvas:
-            InkCanvasView(document: $model.inkDocument, workspace: model.machine, onStrokeEnd: nil)
+            VStack(alignment: .leading, spacing: 10) {
+                if !compact {
+                    inkHint
+                }
+                InkCanvasView(
+                    document: $model.inkDocument,
+                    workspace: model.machine,
+                    sheet: model.sheetOnBed,
+                    onStrokeEnd: nil
+                )
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WS.mist, lineWidth: 1))
-                .padding(.horizontal, compact ? 12 : 26)
-                .padding(.bottom, compact ? 12 : 22)
+            }
+            .padding(.horizontal, compact ? 12 : 26)
+            .padding(.bottom, compact ? 12 : 22)
         case .design:
             // A small screen gives the paper every point it has: no frame around the studio.
             if compact {

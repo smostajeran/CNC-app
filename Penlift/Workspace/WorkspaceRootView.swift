@@ -10,7 +10,7 @@ struct WorkspaceRootView: View {
     var body: some View {
         let inputs = model.workspaceInputs
         let tool = model.activeDeviceTool
-        let chrome = Workspace.chrome(inputs, selected: tool == nil ? model.effectiveStage : nil)
+        let chrome = Workspace.chrome(inputs, selected: model.sidebarStage)
 
         WorkspaceBody(
             chrome: chrome,
@@ -179,6 +179,15 @@ struct WorkspaceBody: View {
                 actionTitle: canQueue ? "Queue next page" : nil,
                 action: canQueue ? { model.queueNextBatchPage() } : nil,
                 dismiss: { model.penChangeMessage = nil }
+            )
+        } else if let removed = model.removedArtwork, tool == nil {
+            WorkspaceNotice(
+                title: "Artwork removed",
+                message: "“\(removed.name)” was taken off the page. The paper and pen settings are unchanged.",
+                tone: .info,
+                actionTitle: "Undo",
+                action: { model.restoreRemovedArtwork() },
+                dismiss: { model.removedArtwork = nil }
             )
         }
     }

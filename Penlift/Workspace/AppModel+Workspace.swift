@@ -13,6 +13,14 @@ enum DeviceTool: String, Identifiable {
     var id: String { rawValue }
 }
 
+/// What Remove took off the page, so Undo can put it back.
+struct RemovedArtwork: Equatable {
+    var name: String
+    var elements: [PageElement]
+    var fileArtwork: FileArtwork?
+    var jobURL: URL?
+}
+
 /// A G-code file opened as artwork. It plots at the coordinates written in it.
 struct FileArtwork: Equatable {
     var name: String
@@ -145,6 +153,16 @@ extension AppModel {
         Workspace.lockedStage(workspaceInputs) == nil ? deviceTool : nil
     }
 
+    /// The stage the sidebar marks as current. The artwork tools are part of Prepare;
+    /// the device tools belong to no stage.
+    var sidebarStage: WorkspaceStage? {
+        switch activeDeviceTool {
+        case .none: return effectiveStage
+        case .some(.design), .some(.inkCanvas), .some(.compose): return .prepare
+        case .some(.moveCalibrate), .some(.advanced): return nil
+        }
+    }
+
     var workspaceScreen: WorkspaceScreen {
         let inputs = workspaceInputs
         switch Workspace.lockedStage(inputs) ?? stage {
@@ -189,6 +207,11 @@ extension AppModel {
             inkDocument.travelX = machine.travelX
             inkDocument.travelY = machine.travelY
         }
+        // The artwork tools are part of Prepare, and close back to it.
+        if tool == .inkCanvas || tool == .compose {
+            stage = .prepare
+            prepareTool = .overview
+        }
         deviceTool = tool
     }
 
@@ -222,6 +245,8 @@ extension AppModel {
             unlock()
         case .openArtwork, .chooseFile, .replaceArtwork:
             chooseArtworkFile()
+        case .removeArtwork:
+            removeArtwork()
         case .checkMovement, .openMoveCalibrate:
             openTool(.moveCalibrate)
         case .runPreflight, .goToCheck:
@@ -399,7 +424,9 @@ extension AppModel {
         return true
     }
 
-    /// Turns the ink sketch into the artwork, replacing whatever was loaded.
+    /// Puts the ink sketch on the page and opens Prepare. A sketch already on the page
+    /// is replaced by this one and the rest of the design stays; otherwise the sketch
+    /// replaces whatever was loaded.
     func useInkSketch() {
         guard Workspace.lockedStage(workspaceInputs) == nil else { return }
         guard !inkDocument.strokes.isEmpty else {
@@ -407,15 +434,91 @@ extension AppModel {
             return
         }
         checkpointDocument()
-        page.elements = []
+        if pageHasInkSketch {
+            page.elements.removeAll { $0.isInkSketch }
+        } else {
+            page.elements = []
+        }
         fileArtwork = nil
+        jobURL = nil
+        stopFileWatch()
         addInkToPage()
+        if let id = selectedElementID, let index = page.elements.firstIndex(where: { $0.id == id }) {
+            page.elements[index].name = "Sketch"
+        }
         paperOriginConfirmed = false
+        openPrepare(.overview)
+    }
+
+    private var pageHasInkSketch: Bool {
+        page.elements.contains { $0.isInkSketch }
+    }
+
+    /// The sketch on the page is still on the ink canvas, so it can be reopened there.
+    var canEditInkSketch: Bool {
+        pageHasInkSketch && !inkDocument.strokes.isEmpty
+    }
+
+    /// Where the sheet of paper lies on the bed, in bed millimetres.
+    var sheetOnBed: PlotBounds {
+        PlotBounds(
+            minX: page.bedOriginX,
+            minY: page.bedOriginY,
+            maxX: page.bedOriginX + page.format.widthMm,
+            maxY: page.bedOriginY + page.format.heightMm
+        )
+    }
+
+    // MARK: - Removing artwork
+
+    /// Takes the artwork off the page and returns to choosing artwork. The paper, the
+    /// pen layers and the paper origin stay as they are. `restoreRemovedArtwork` undoes it.
+    func removeArtwork() {
+        guard Workspace.lockedStage(workspaceInputs) == nil, let summary = artworkSummary else { return }
+        studioFlush()
+        let removed = RemovedArtwork(
+            name: summary.displayName,
+            elements: page.elements,
+            fileArtwork: fileArtwork,
+            jobURL: jobURL
+        )
+        checkpointDocument()
+        page.elements = []
+        selectElement(nil)
+        studioDrawingID = nil
+        studioDrawingActive = false
+        fileArtwork = nil
+        jobURL = nil
+        stopFileWatch()
+        // A finished run belongs to the artwork that was plotted.
+        run = nil
+        runParse = nil
+        runPreviewJob = nil
+        recomposePage()
+        removedArtwork = removed
+        openPrepare(.overview)
+    }
+
+    /// Puts back what `removeArtwork` took off, unless other artwork has been loaded since.
+    func restoreRemovedArtwork() {
+        guard let removed = removedArtwork else { return }
+        removedArtwork = nil
+        guard Workspace.lockedStage(workspaceInputs) == nil, artworkSummary == nil else { return }
+        checkpointDocument()
+        page.elements = removed.elements
+        fileArtwork = removed.fileArtwork
+        jobURL = removed.jobURL
+        if let file = removed.fileArtwork { jobName = file.name }
+        recomposePage()
         openPrepare(.overview)
     }
 
     /// Recomputes what the workspace shows about the artwork. Called after every page change.
     func refreshWorkspaceArtwork() {
+        // Once there is artwork again, an earlier removal can no longer be undone.
+        if removedArtwork != nil, pageHasVisiblePlotContent || fileArtwork != nil {
+            removedArtwork = nil
+        }
         if pageHasVisiblePlotContent {
             if fileArtwork != nil { fileArtwork = nil }
             if let composed = composedPage {

@@ -331,6 +331,12 @@ public struct PageElement: Equatable, Sendable, Codable, Identifiable {
         self.groupID = groupID
     }
 
+    /// A freehand sketch from the ink canvas.
+    public var isInkSketch: Bool {
+        if case .ink = kind { return true }
+        return false
+    }
+
     public var typeLabel: String {
         switch kind {
         case .svg: return "SVG"

@@ -76,6 +76,9 @@ extension AppModel {
         studioDrawingID = nil
         studioDrawingActive = studioPanel == .draw
         if studioDrawingActive { selectElement(nil) }
+        // The studio is part of preparing artwork, whichever stage it was opened from.
+        stage = .prepare
+        prepareTool = .overview
         deviceTool = .design
     }
 

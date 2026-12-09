@@ -76,7 +76,7 @@ For making something to plot without a drawing program or an SVG file. **Prepare
 | **Picture** | Traces a picture into pen lines, as an outline or a single line. |
 | **Paper** | The paper sizes that fit the plotter's bed. |
 
-On the paper: tap to select, drag to move (it snaps to the centre of the sheet), drag a corner to resize, drag the round handle to turn, and drag the side handle of text or a frame to change its width. Undo and Redo cover every step. **Use design** returns to Prepare, where the design is placed, checked, framed and plotted like any other artwork. The studio itself sends nothing to the plotter.
+On the paper: tap to select, drag to move (it snaps to the centre of the sheet), drag a corner to resize, drag the round handle to turn, and drag the side handle of text or a frame to change its width. Undo and Redo cover every step. With nothing selected, **Clear all** empties the paper. The studio is part of Prepare: the design is already the artwork, and **Use design** returns to Prepare, where it is placed, checked, framed and plotted like any other artwork. The studio itself sends nothing to the plotter.
 
 Limits:
 
@@ -101,7 +101,7 @@ Foreign G-code from Candle / plotter Inkscape extensions that uses `M3`/`M5`/`SM
 
 The TA-4 has no force sensor — pressure is approximated by **motor Z depth** after paper contact.
 
-1. **Prepare → Open ink canvas** (with no artwork loaded), sketch, then **Use sketch**.
+1. **Prepare → Open ink canvas** (with no artwork loaded). The canvas shows the bed in grey and the sheet of paper in white; sketch on the sheet, then **Use sketch** to make the drawing the artwork. **Edit sketch** in Prepare reopens it.
 2. Draw with a stylus (recommended: Wacom / Sidecar Apple Pencil). Pressure modulates line weight in the canvas and `Z` in G-code.
 3. Without a stylus, trackpad/mouse uses a **speed proxy** (faster strokes → lighter pressure).
 4. Calibrate **Light Z** / **Hard Z** in Settings; use **Test pressure sweep** on the machine.
@@ -119,6 +119,8 @@ One window, four stages in the sidebar, and the same toolbar on every screen: co
 | **Prepare** | Create a design in the design studio, open or drop an SVG / G-code file, paste, sketch, or build a page. Place the artwork on the sheet, set the paper origin on the bed, review pen layers. |
 | **Check** | Preflight. **Frame plot area** is refused until the artwork fits the sheet and the plotter is ready; **Start plot** unlocks only after a pen-raised frame pass has finished for this exact job. |
 | **Plot** | Progress from acknowledged lines. **Hold** pauses, **Stop job…** holds and asks before ending the plot, **Emergency Stop** halts and resets the controller at once. |
+
+With artwork loaded, the Prepare bar offers **Remove** (take the artwork off the page and choose again; a notice offers **Undo**), **Replace…** (open another file) and **Run preflight**. Removing artwork keeps the paper size, pen settings and paper origin, and is refused while a job is running.
 
 Rules the workspace enforces:
 

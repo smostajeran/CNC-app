@@ -82,6 +82,12 @@ enum MobileSnapshots {
             ok = false
         }
         if rehearsal.failures.isEmpty { print("design studio rehearsal passed") }
+        let removal = WorkspaceFixtures.artworkRemovalRehearsal()
+        for failure in removal {
+            print("Artwork removal rehearsal failed: \(failure)")
+            ok = false
+        }
+        if removal.isEmpty { print("artwork removal rehearsal passed") }
         models.append((name: rehearsal.name, model: rehearsal.model))
 
         for (name, model) in models {

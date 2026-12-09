@@ -216,7 +216,9 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.legend.map(\.label), ["Pen path"])
         XCTAssertEqual(screen.callout?.title, "A4 on the TA-4")
         XCTAssertEqual(screen.bar.detail, "Harbour chart.svg · 1 pen layer")
-        XCTAssertEqual(titles(screen.bar), ["Replace artwork…", "Run preflight"])
+        XCTAssertEqual(titles(screen.bar), ["Remove", "Replace…", "Run preflight"])
+        XCTAssertEqual(screen.bar.buttons.map(\.action), [.removeArtwork, .replaceArtwork, .runPreflight])
+        XCTAssertEqual(screen.bar.buttons.first?.role, .destructive)
     }
 
     func test04FrameRequired() {

@@ -34,6 +34,12 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if rehearsal.failures.isEmpty { print("design studio rehearsal passed") }
+        let removal = WorkspaceFixtures.artworkRemovalRehearsal()
+        for failure in removal {
+            FileHandle.standardError.write(Data("Artwork removal rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if removal.isEmpty { print("artwork removal rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
         return ok
     }
@@ -75,7 +81,7 @@ private struct SnapshotFrame: View {
     var body: some View {
         let inputs = model.workspaceInputs
         let tool = model.activeDeviceTool
-        let chrome = Workspace.chrome(inputs, selected: tool == nil ? model.effectiveStage : nil)
+        let chrome = Workspace.chrome(inputs, selected: model.sidebarStage)
 
         VStack(spacing: 0) {
             HStack(spacing: 12) {

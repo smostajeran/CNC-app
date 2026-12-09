@@ -51,7 +51,7 @@ struct MobileWorkspace: View {
     var body: some View {
         let inputs = model.workspaceInputs
         let tool = model.activeDeviceTool
-        let chrome = Workspace.chrome(inputs, selected: tool == nil ? model.effectiveStage : nil)
+        let chrome = Workspace.chrome(inputs, selected: model.sidebarStage)
 
         VStack(spacing: 0) {
             MobileTopBar(

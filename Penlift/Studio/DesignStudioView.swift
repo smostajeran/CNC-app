@@ -133,12 +133,15 @@ private struct StudioSelectionBar: View {
                     }
                     .padding(.horizontal, 10)
                 }
+            } else if model.page.elements.isEmpty {
+                hint("Nothing on the paper yet.")
             } else {
-                hint(
-                    model.page.elements.isEmpty
-                        ? "Nothing on the paper yet."
-                        : "Tap something on the paper to move, resize or change it."
-                )
+                HStack(spacing: 8) {
+                    hint("Tap anything on the paper to change it.")
+                    action("Clear all", "trash", kind: .destructive) { model.studioClearDesign() }
+                        .help("Take everything off the paper. Undo brings it back.")
+                        .padding(.trailing, 10)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -202,6 +205,6 @@ struct StudioHeaderButtons: View {
         Button("Use design") { model.useStudioDesign() }
             .buttonStyle(WorkspaceButtonStyle(kind: .primary, height: 30, horizontalPadding: 12, fontSize: 12))
             .disabled(!model.pageHasVisiblePlotContent)
-            .help("Place this design on the paper and get it ready to plot")
+            .help("Go back to Prepare with this design as the artwork to plot")
     }
 }
