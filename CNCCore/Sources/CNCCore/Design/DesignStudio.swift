@@ -50,7 +50,7 @@ public enum DesignStudio {
             switch self {
             case .heading: return StrokeFontLibrary.sansBold
             case .line: return StrokeFontLibrary.sans
-            case .handwriting: return StrokeFontLibrary.script
+            case .handwriting: return StrokeFontLibrary.resolve("EMS Casual Hand")
             }
         }
 

@@ -16,25 +16,102 @@ public struct StrokeFont: Sendable, Identifiable, Equatable {
         }
     }
 
+    /// How a font picker groups the fonts.
+    public enum Category: String, Sendable, CaseIterable {
+        /// Unjoined writing, as with a pen held in the hand.
+        case handwriting
+        /// Joined, slanted writing.
+        case script
+        /// Plain upright letters.
+        case print
+        /// The Hershey letterings and the stick font.
+        case classic
+
+        public var title: String {
+            switch self {
+            case .handwriting: return "Handwriting"
+            case .script: return "Script"
+            case .print: return "Print"
+            case .classic: return "Classic"
+            }
+        }
+    }
+
+    /// Everything read from a font's data: its letters and what is measured from them.
+    struct Letters: Sendable {
+        var glyphs: [Character: Glyph]
+        var spaceAdvance: Double
+        var ascentEm: Double
+        var descentEm: Double
+
+        static let none = Letters(glyphs: [:], spaceAdvance: 0.5, ascentEm: 1, descentEm: 0)
+    }
+
+    /// Reads a font's letters the first time they are needed, so a font that is never
+    /// used costs nothing.
+    final class Source: @unchecked Sendable {
+        private let lock = NSLock()
+        private var letters: Letters?
+        private let read: @Sendable () -> Letters
+
+        init(_ read: @escaping @Sendable () -> Letters) {
+            self.read = read
+        }
+
+        var value: Letters {
+            lock.lock()
+            defer { lock.unlock() }
+            if let letters { return letters }
+            let made = read()
+            letters = made
+            return made
+        }
+    }
+
     /// The name stored in `TextBoxStyle.fontName`.
     public let id: String
     /// Short name for a font picker.
     public let displayName: String
     public let summary: String
+    public let category: Category
     /// Extra space between letters that suits the font. Fonts whose letters join need 0.
     public let naturalLetterSpacingEm: Double
-    public let spaceAdvance: Double
-    /// How far lowercase letters reach below the baseline.
-    public let descentEm: Double
     /// A font without lowercase forms draws them from its capitals.
     let usesCapitalsForLowercase: Bool
-    let glyphs: [Character: Glyph]
+    private let source: Source
+
+    init(
+        id: String,
+        displayName: String,
+        summary: String,
+        category: Category,
+        naturalLetterSpacingEm: Double,
+        usesCapitalsForLowercase: Bool,
+        source: Source
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.summary = summary
+        self.category = category
+        self.naturalLetterSpacingEm = naturalLetterSpacingEm
+        self.usesCapitalsForLowercase = usesCapitalsForLowercase
+        self.source = source
+    }
+
+    var glyphs: [Character: Glyph] { source.value.glyphs }
+    public var spaceAdvance: Double { source.value.spaceAdvance }
+    /// How far letters reach above the baseline. 1 for a font whose tallest letters are
+    /// its capitals; more for handwriting with tall loops and flourishes.
+    public var ascentEm: Double { source.value.ascentEm }
+    /// How far letters reach below the baseline.
+    public var descentEm: Double { source.value.descentEm }
 
     public static func == (lhs: StrokeFont, rhs: StrokeFont) -> Bool {
         lhs.id == rhs.id
     }
 
     public func glyph(for character: Character) -> Glyph? {
+        let glyphs = self.glyphs
         if let glyph = glyphs[character] { return glyph }
         guard usesCapitalsForLowercase, let upper = character.uppercased().first else { return nil }
         return glyphs[upper]
@@ -60,11 +137,12 @@ public enum StrokeFontLibrary {
         id: defaultFontName,
         displayName: "Stick",
         summary: "Plain straight strokes. Fastest to plot.",
+        category: .classic,
         naturalLetterSpacingEm: 0.15,
-        spaceAdvance: 0.5,
-        descentEm: 0,
         usesCapitalsForLowercase: true,
-        glyphs: PenliftStickGlyphs.make()
+        source: StrokeFont.Source {
+            StrokeFont.Letters(glyphs: PenliftStickGlyphs.make(), spaceAdvance: 0.5, ascentEm: 1, descentEm: 0)
+        }
     )
 
     public static let sans = hershey(
@@ -92,9 +170,17 @@ public enum StrokeFontLibrary {
         "Hershey Gothic", "Gothic", "Blackletter for certificates and titles.", HersheyFontData.gothic
     )
 
-    public static let all: [StrokeFont] = [
+    /// The Hershey letterings and the stick font.
+    public static let classic: [StrokeFont] = [
         sans, sansBold, serif, serifItalic, script, scriptBold, cursive, gothic, penliftStick,
     ]
+
+    /// Every font, the one-pass handwriting first.
+    public static let all: [StrokeFont] = HandFonts.all + classic
+
+    public static func fonts(in category: StrokeFont.Category) -> [StrokeFont] {
+        all.filter { $0.category == category }
+    }
 
     private static let byName: [String: StrokeFont] = Dictionary(
         uniqueKeysWithValues: all.map { ($0.id, $0) }
@@ -130,6 +216,18 @@ public enum StrokeFontLibrary {
         _ summary: String,
         _ data: [String]
     ) -> StrokeFont {
+        StrokeFont(
+            id: id,
+            displayName: displayName,
+            summary: summary,
+            category: .classic,
+            naturalLetterSpacingEm: 0,
+            usesCapitalsForLowercase: false,
+            source: StrokeFont.Source { hersheyLetters(data) }
+        )
+    }
+
+    private static func hersheyLetters(_ data: [String]) -> StrokeFont.Letters {
         var glyphs: [Character: StrokeFont.Glyph] = [:]
         var spaceAdvance = 0.6
         var descent = 0.0
@@ -150,16 +248,7 @@ public enum StrokeFontLibrary {
                 }
             }
         }
-        return StrokeFont(
-            id: id,
-            displayName: displayName,
-            summary: summary,
-            naturalLetterSpacingEm: 0,
-            spaceAdvance: spaceAdvance,
-            descentEm: descent,
-            usesCapitalsForLowercase: false,
-            glyphs: glyphs
-        )
+        return StrokeFont.Letters(glyphs: glyphs, spaceAdvance: spaceAdvance, ascentEm: 1, descentEm: descent)
     }
 
     private static func decodeHershey(_ encoded: String) -> StrokeFont.Glyph {

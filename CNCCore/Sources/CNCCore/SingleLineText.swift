@@ -14,7 +14,7 @@ public enum SingleLineText {
         var commands: [PlotCommand] = []
         var cursorX = origin.x
         var baseline = origin.y
-        let lineAdvance = heightMm * (1.2 + font.descentEm)
+        let lineAdvance = heightMm * (font.ascentEm + 0.2 + font.descentEm)
 
         for ch in text {
             if ch == "\n" {

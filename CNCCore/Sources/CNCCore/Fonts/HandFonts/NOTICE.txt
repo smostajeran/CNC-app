@@ -1,0 +1,11 @@
+EMS single-line fonts
+
+These SVG font files are copied, unchanged, from
+https://gitlab.com/oskay/svg-fonts (fonts/EMS, commit 8c71f2d9e1a5292047bb88e5595a766241b82cc6).
+
+They were created by Sheldon B. Michaels, with SVG font conversion by Windell H. Oskay
+(Evil Mad Scientist Laboratories), and are licensed under the SIL Open Font License,
+version 1.1. The licence text is in OFL.txt. Each font file names, in its <metadata>
+block, the open font it is a derivative of and that font's designer.
+
+Penlift reads these files as they are. It does not sell them on their own.

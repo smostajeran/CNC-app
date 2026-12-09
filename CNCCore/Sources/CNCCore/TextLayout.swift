@@ -315,9 +315,11 @@ public enum TextLayoutEngine {
         var laid: [TextLineLayout] = []
         var yFromTop = 0.0
         var maxLineW = 0.0
-        // Room below the baseline for the tails of g, j, p, q and y.
+        // Room above the capitals for handwriting's tall loops, and below the baseline
+        // for the tails of g, j, p, q and y.
+        let ascent = fontSize * font.ascentEm
         let descent = fontSize * font.descentEm
-        let lineHeight = fontSize + descent + style.lineSpacingMm
+        let lineHeight = ascent + descent + style.lineSpacingMm
 
         for (textLine, widthOrSpacer) in lines {
             if widthOrSpacer < 0 {
@@ -342,7 +344,7 @@ public enum TextLayoutEngine {
             _ = textLine
         }
 
-        let contentHeight = max(yFromTop - style.lineSpacingMm, fontSize + descent)
+        let contentHeight = max(yFromTop - style.lineSpacingMm, ascent + descent)
         // Assign baselines from bottom of content box
         var cursorTop = 0.0
         var finalLines: [TextLineLayout] = []
@@ -353,7 +355,7 @@ public enum TextLayoutEngine {
                 continue
             }
             var line = laid[lineIndex]
-            let baselineFromTop = cursorTop + fontSize
+            let baselineFromTop = cursorTop + ascent
             line.baselineYMm = contentHeight - baselineFromTop
             finalLines.append(line)
             cursorTop += lineHeight

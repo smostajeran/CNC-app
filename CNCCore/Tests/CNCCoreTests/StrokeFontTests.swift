@@ -26,7 +26,7 @@ final class StrokeFontTests: XCTestCase {
     }
 
     func testCapitalHeightIsOneEm() {
-        for font in StrokeFontLibrary.all {
+        for font in StrokeFontLibrary.classic {
             guard let glyph = font.glyph(for: "H") else { return XCTFail("\(font.id) has no H") }
             let ys = glyph.strokes.flatMap { $0.map(\.y) }
             XCTAssertEqual(ys.min() ?? -1, 0, accuracy: 0.06, "\(font.id) baseline")
