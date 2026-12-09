@@ -19,7 +19,7 @@ struct ConnectionChip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Capsule().fill(fill))
-        .overlay(Capsule().strokeBorder(border, lineWidth: 0.9))
+        .overlay(Capsule().stroke(border, lineWidth: 1))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Plotter \(badge.text)")
     }

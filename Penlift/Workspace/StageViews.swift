@@ -200,8 +200,8 @@ private struct PreviewCardContent: View {
         VStack(alignment: .leading, spacing: 12) {
             CardHeader(
                 eyebrow: "PLOT PREVIEW",
-                title: model.artworkSummary?.displayName ?? "No artwork",
-                badge: screen.layout == .plot ? nil : screen.badge
+                title: model.artworkSummary?.fileName ?? "No artwork",
+                badge: screen.badge
             )
             BedPreview(content: model.previewContent(for: screen))
                 .aspectRatio(BedPreview.reference.width / BedPreview.reference.height, contentMode: .fit)
@@ -399,7 +399,7 @@ private struct PaperAndPenInspector: View {
             }
         }
         HStack(spacing: 9) {
-            Button("Adjust placement") { model.perform(.adjustPlacement) }
+            Button("Placement") { model.perform(.adjustPlacement) }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
             Button("Pen settings") { model.perform(.penSettings) }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
