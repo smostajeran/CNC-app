@@ -161,11 +161,14 @@ public enum TextLayoutEngine {
         return false
     }
 
-    public static func missingGlyphs(in text: String) -> [Character] {
+    public static func missingGlyphs(
+        in text: String,
+        font: StrokeFont = StrokeFontLibrary.penliftStick
+    ) -> [Character] {
         var missing: [Character] = []
         var seen = Set<Character>()
         for ch in text where !ch.isNewline && ch != " " && ch != "\t" {
-            if !SingleLineText.hasGlyph(for: ch), seen.insert(ch).inserted {
+            if !font.hasGlyph(for: ch), seen.insert(ch).inserted {
                 missing.append(ch)
             }
         }
@@ -254,6 +257,7 @@ public enum TextLayoutEngine {
     ) -> PlotJob {
         var commands: [PlotCommand] = []
         let fontSize = layout.usedFontSizeMm
+        let font = StrokeFontLibrary.resolve(style.fontName)
         for line in layout.lines {
             let display: String
             if layout.isRTL {
@@ -268,7 +272,9 @@ public enum TextLayoutEngine {
                     x: style.paddingMm + line.xOffsetMm,
                     y: style.paddingMm + line.baselineYMm + style.baselineOffsetMm
                 ),
-                letterSpacing: style.letterSpacingEm
+                letterSpacing: style.letterSpacingEm,
+                wordSpacingExtraEm: style.wordSpacingEm,
+                font: font
             )
             commands.append(contentsOf: job.commands)
         }
@@ -282,7 +288,8 @@ public enum TextLayoutEngine {
         style: TextBoxStyle,
         fontSize: Double
     ) -> TextLayoutResult {
-        let missing = missingGlyphs(in: text)
+        let font = StrokeFontLibrary.resolve(style.fontName)
+        let missing = missingGlyphs(in: text, font: font)
         let innerWidth = max(boxWidthMm - style.paddingMm * 2, 1)
         let innerHeight = max(boxHeightMm - style.paddingMm * 2, 1)
 
@@ -295,7 +302,8 @@ public enum TextLayoutEngine {
                 maxWidthMm: innerWidth,
                 fontSize: fontSize,
                 letterSpacingEm: style.letterSpacingEm,
-                wordSpacingEm: style.wordSpacingEm
+                wordSpacingEm: style.wordSpacingEm,
+                font: font
             )
             lines.append(contentsOf: wrapped)
             if pIndex < paragraphs.count - 1, style.paragraphSpacingMm > 0 {
@@ -307,7 +315,9 @@ public enum TextLayoutEngine {
         var laid: [TextLineLayout] = []
         var yFromTop = 0.0
         var maxLineW = 0.0
-        let lineHeight = fontSize + style.lineSpacingMm
+        // Room below the baseline for the tails of g, j, p, q and y.
+        let descent = fontSize * font.descentEm
+        let lineHeight = fontSize + descent + style.lineSpacingMm
 
         for (textLine, widthOrSpacer) in lines {
             if widthOrSpacer < 0 {
@@ -332,7 +342,7 @@ public enum TextLayoutEngine {
             _ = textLine
         }
 
-        let contentHeight = max(yFromTop - style.lineSpacingMm, fontSize)
+        let contentHeight = max(yFromTop - style.lineSpacingMm, fontSize + descent)
         // Assign baselines from bottom of content box
         var cursorTop = 0.0
         var finalLines: [TextLineLayout] = []
@@ -387,7 +397,8 @@ public enum TextLayoutEngine {
         maxWidthMm: Double,
         fontSize: Double,
         letterSpacingEm: Double,
-        wordSpacingEm: Double
+        wordSpacingEm: Double,
+        font: StrokeFont
     ) -> [(String, Double)] {
         if paragraph.isEmpty {
             return [("", 0)]
@@ -402,7 +413,8 @@ public enum TextLayoutEngine {
                 s,
                 heightMm: fontSize,
                 letterSpacing: letterSpacingEm,
-                wordSpacingExtraEm: wordSpacingEm
+                wordSpacingExtraEm: wordSpacingEm,
+                font: font
             )
         }
 
