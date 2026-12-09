@@ -87,14 +87,20 @@ final class StudioShapeCache {
     }
 }
 
-/// The sheet of paper with the design on it. Tap to select, drag to move, drag a
-/// corner to resize, drag the round handle to turn. With `drawing` on, a drag draws.
-struct StudioCanvas: View {
-    @EnvironmentObject private var model: AppModel
-    let drawing: Bool
-
-    private enum Mode {
+/// Turns drags on the studio's paper into edits: select, move, resize, turn, change
+/// width, or draw. It holds no view, so the same code can be driven without a screen.
+@MainActor
+final class StudioInteraction: ObservableObject {
+    enum Mode {
         case none, move, resize, rotate, width, draw
+    }
+
+    struct Handles {
+        /// Lower-left, lower-right, upper-right, upper-left, as the element sees them.
+        let corners: [CGPoint]
+        let rotate: CGPoint
+        let rotateStem: CGPoint
+        let width: CGPoint?
     }
 
     private struct Drag {
@@ -105,25 +111,178 @@ struct StudioCanvas: View {
         var moved = false
     }
 
-    private struct Handles {
-        let corners: [CGPoint]
-        let rotate: CGPoint
-        let rotateStem: CGPoint
-        let width: CGPoint?
+    /// The line being drawn, in view points.
+    @Published private(set) var liveStroke: [CGPoint] = []
+    /// Centre lines of the sheet the dragged element has snapped to, in paper millimetres.
+    @Published private(set) var guideX: Double?
+    @Published private(set) var guideY: Double?
+
+    let cache = StudioShapeCache()
+    private var drag: Drag?
+
+    /// How close, in points, a press must be to a handle to take hold of it.
+    var grabRadius: CGFloat = WS.touch ? 24 : 12
+
+    func handles(for element: PageElement, layout: StudioSheetLayout, profile: MachineProfile) -> Handles? {
+        guard let box = cache.outline(for: element, profile: profile).box else { return nil }
+        let corners = ElementGeometry.corners(of: element, box: box).map(layout.point)
+        guard corners.count == 4 else { return nil }
+        let topMiddle = CGPoint(x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2)
+        let upX = corners[3].x - corners[0].x
+        let upY = corners[3].y - corners[0].y
+        let length = max(hypot(upX, upY), 0.001)
+        let reach: CGFloat = WS.touch ? 30 : 22
+        let rotate = CGPoint(x: topMiddle.x + upX / length * reach, y: topMiddle.y + upY / length * reach)
+        let width = DesignStudio.hasFreeWidth(element)
+            ? CGPoint(x: (corners[1].x + corners[2].x) / 2, y: (corners[1].y + corners[2].y) / 2)
+            : nil
+        return Handles(corners: corners, rotate: rotate, rotateStem: topMiddle, width: width)
     }
 
-    @State private var cache = StudioShapeCache()
-    @State private var drag: Drag?
-    @State private var liveStroke: [CGPoint] = []
-    @State private var guideX: Double?
-    @State private var guideY: Double?
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        hypot(a.x - b.x, a.y - b.y)
+    }
+
+    private func begin(at location: CGPoint, layout: StudioSheetLayout, model: AppModel) -> Drag {
+        let paper = layout.paper(location)
+        if model.studioDrawingActive {
+            liveStroke = [location]
+            return Drag(mode: .draw, start: nil, box: nil, startPaper: paper)
+        }
+
+        // The handles of the selected element come first: they may sit over other elements.
+        if let selected = model.studioSelection, !selected.locked,
+           let box = cache.outline(for: selected, profile: model.machine).box,
+           let grips = handles(for: selected, layout: layout, profile: model.machine) {
+            if distance(location, grips.rotate) <= grabRadius {
+                return Drag(mode: .rotate, start: selected, box: box, startPaper: paper)
+            }
+            if let width = grips.width, distance(location, width) <= grabRadius {
+                return Drag(mode: .width, start: selected, box: box, startPaper: paper)
+            }
+            if grips.corners.contains(where: { distance(location, $0) <= grabRadius }) {
+                return Drag(mode: .resize, start: selected, box: box, startPaper: paper)
+            }
+        }
+
+        let candidates = model.studioElements.filter { !$0.locked }
+        var boxes: [UUID: PlotBounds] = [:]
+        for element in candidates {
+            boxes[element.id] = cache.outline(for: element, profile: model.machine).box
+        }
+        let slop = Double((WS.touch ? 10 : 4) / layout.scale)
+        guard let id = DesignStudio.pick(
+            elements: candidates, boxes: boxes, paperX: paper.x, paperY: paper.y, slopMm: slop,
+            format: model.page.format, profile: model.machine
+        ), let hit = candidates.first(where: { $0.id == id }) else {
+            return Drag(mode: .none, start: nil, box: nil, startPaper: paper)
+        }
+        model.studioSelect(id)
+        return Drag(mode: .move, start: hit, box: boxes[id], startPaper: paper)
+    }
+
+    /// The pointer went down at `start` and is now at `location`.
+    func changed(start: CGPoint, location: CGPoint, layout: StudioSheetLayout, model: AppModel) {
+        var current = drag ?? begin(at: start, layout: layout, model: model)
+        if !current.moved {
+            guard distance(start, location) > 3 else {
+                drag = current
+                return
+            }
+            current.moved = true
+            if current.mode != .draw, current.mode != .none {
+                model.studioBeginDrag()
+            }
+        }
+        drag = current
+        apply(current, start: start, location: location, layout: layout, model: model)
+    }
+
+    private func apply(
+        _ current: Drag,
+        start origin: CGPoint,
+        location: CGPoint,
+        layout: StudioSheetLayout,
+        model: AppModel
+    ) {
+        let paper = layout.paper(location)
+        switch current.mode {
+        case .none:
+            break
+        case .draw:
+            if let last = liveStroke.last, distance(last, location) >= 1.5 {
+                liveStroke.append(location)
+            }
+        case .move:
+            guard let start = current.start, let box = current.box else { return }
+            let result = DesignStudio.moved(
+                start,
+                box: box,
+                dx: Double((location.x - origin.x) / layout.scale),
+                dy: Double(-(location.y - origin.y) / layout.scale),
+                format: model.page.format,
+                snapMm: Platform.suppressesSnapping ? 0 : Double(6 / layout.scale)
+            )
+            guideX = result.guideX
+            guideY = result.guideY
+            model.studioDrag(result.element)
+        case .resize:
+            guard let start = current.start, let box = current.box else { return }
+            let centre = ElementGeometry.center(of: start, box: box)
+            let before = hypot(current.startPaper.x - centre.x, current.startPaper.y - centre.y)
+            let after = hypot(paper.x - centre.x, paper.y - centre.y)
+            guard before > 0.5 else { return }
+            model.studioDrag(DesignStudio.resized(start, box: box, by: max(after / before, 0.05)))
+        case .rotate:
+            guard let start = current.start, let box = current.box else { return }
+            let centre = ElementGeometry.center(of: start, box: box)
+            let before = atan2(current.startPaper.y - centre.y, current.startPaper.x - centre.x)
+            let after = atan2(paper.y - centre.y, paper.x - centre.x)
+            let degrees = ElementGeometry.normalizedDegrees(
+                start.rotationDegrees + (after - before) * 180 / .pi,
+                snapWithin: Platform.suppressesSnapping ? 0 : 4
+            )
+            model.studioDrag(ElementGeometry.rotated(start, box: box, to: degrees))
+        case .width:
+            guard let start = current.start else { return }
+            let local = ElementGeometry.localPoint(start, paperX: paper.x, paperY: paper.y)
+            model.studioDrag(ElementGeometry.resized(start, widthMm: max(local.x, 8), fixedX: 0, fixedY: 0.5))
+        }
+    }
+
+    /// The pointer came up. A press that never moved is a tap.
+    func ended(start: CGPoint, layout: StudioSheetLayout, model: AppModel) {
+        let current = drag ?? begin(at: start, layout: layout, model: model)
+        drag = nil
+        guideX = nil
+        guideY = nil
+        switch current.mode {
+        case .draw:
+            let points = liveStroke.map(layout.paper)
+            liveStroke = []
+            if current.moved { model.studioAddStroke(points) }
+        case .none:
+            if !current.moved { model.studioSelect(nil) }
+        case .move, .resize, .rotate, .width:
+            if current.moved { model.studioEndDrag() }
+        }
+    }
+}
+
+/// The sheet of paper with the design on it. Tap to select, drag to move, drag a
+/// corner to resize, drag the round handle to turn. While drawing, a drag draws a line.
+struct StudioCanvas: View {
+    @EnvironmentObject private var model: AppModel
+    @StateObject private var interaction = StudioInteraction()
 
     private static let background = Color(hex: 0xE9ECF3)
-    private var grabRadius: CGFloat { WS.touch ? 24 : 12 }
+    static var inset: CGFloat { WS.touch ? 14 : 22 }
+
+    private var drawing: Bool { model.studioDrawingActive }
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = StudioSheetLayout(size: proxy.size, format: model.page.format, inset: WS.touch ? 14 : 22)
+            let layout = StudioSheetLayout(size: proxy.size, format: model.page.format, inset: Self.inset)
             let elements = model.studioElements
             let selection = model.studioSelection
             Canvas { context, _ in
@@ -133,8 +292,14 @@ struct StudioCanvas: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                    .onChanged { changed($0, layout: layout) }
-                    .onEnded { ended($0, layout: layout) }
+                    .onChanged {
+                        interaction.changed(
+                            start: $0.startLocation, location: $0.location, layout: layout, model: model
+                        )
+                    }
+                    .onEnded {
+                        interaction.ended(start: $0.startLocation, layout: layout, model: model)
+                    }
             )
             .overlay(alignment: .top) { notice }
             .accessibilityElement(children: .ignore)
@@ -172,10 +337,14 @@ struct StudioCanvas: View {
         selection: PageElement?
     ) {
         let paper = Path(roundedRect: layout.sheet, cornerRadius: 2)
-        context.fill(Path(roundedRect: layout.sheet.offsetBy(dx: 0, dy: 2), cornerRadius: 2), with: .color(Color.black.opacity(0.08)))
+        context.fill(
+            Path(roundedRect: layout.sheet.offsetBy(dx: 0, dy: 2), cornerRadius: 2),
+            with: .color(Color.black.opacity(0.08))
+        )
         context.fill(paper, with: .color(.white))
         context.stroke(paper, with: .color(Color(hex: 0xC9CEDB)), lineWidth: 1)
 
+        let cache = interaction.cache
         cache.forget(allBut: Set(model.page.elements.map(\.id)))
         let colours = Dictionary(
             uniqueKeysWithValues: model.page.layers.map { ($0.id, Color(penHex: $0.pen.colorHex)) }
@@ -190,6 +359,7 @@ struct StudioCanvas: View {
             )
         }
 
+        let liveStroke = interaction.liveStroke
         if elements.isEmpty, liveStroke.isEmpty {
             context.draw(
                 Text(drawing ? "Draw here" : "Pick a template, or add text and graphics")
@@ -201,25 +371,30 @@ struct StudioCanvas: View {
 
         drawGuides(&context, layout: layout)
 
-        if !drawing, let selection, let grips = handles(for: selection, layout: layout) {
+        if !drawing, let selection,
+           let grips = interaction.handles(for: selection, layout: layout, profile: model.machine) {
             drawSelection(&context, handles: grips)
         }
 
         if liveStroke.count > 1 {
             var line = Path()
             line.addLines(liveStroke)
-            context.stroke(line, with: .color(WS.accent), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            context.stroke(
+                line,
+                with: .color(WS.accent),
+                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+            )
         }
     }
 
     private func drawGuides(_ context: inout GraphicsContext, layout: StudioSheetLayout) {
         var guides = Path()
-        if let guideX {
+        if let guideX = interaction.guideX {
             let x = layout.point(PlotPoint(x: guideX, y: 0)).x
             guides.move(to: CGPoint(x: x, y: layout.sheet.minY))
             guides.addLine(to: CGPoint(x: x, y: layout.sheet.maxY))
         }
-        if let guideY {
+        if let guideY = interaction.guideY {
             let y = layout.point(PlotPoint(x: 0, y: guideY)).y
             guides.move(to: CGPoint(x: layout.sheet.minX, y: y))
             guides.addLine(to: CGPoint(x: layout.sheet.maxX, y: y))
@@ -227,7 +402,7 @@ struct StudioCanvas: View {
         context.stroke(guides, with: .color(Color(hex: 0xC2478F)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
     }
 
-    private func drawSelection(_ context: inout GraphicsContext, handles: Handles) {
+    private func drawSelection(_ context: inout GraphicsContext, handles: StudioInteraction.Handles) {
         var frame = Path()
         frame.addLines(handles.corners)
         frame.closeSubpath()
@@ -252,144 +427,6 @@ struct StudioCanvas: View {
             )
             context.fill(bar, with: .color(.white))
             context.stroke(bar, with: .color(WS.accent), lineWidth: 1.5)
-        }
-    }
-
-    private func handles(for element: PageElement, layout: StudioSheetLayout) -> Handles? {
-        guard let box = cache.outline(for: element, profile: model.machine).box else { return nil }
-        let corners = ElementGeometry.corners(of: element, box: box).map(layout.point)
-        guard corners.count == 4 else { return nil }
-        let topMiddle = CGPoint(x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2)
-        let upX = corners[3].x - corners[0].x
-        let upY = corners[3].y - corners[0].y
-        let length = max(hypot(upX, upY), 0.001)
-        let reach: CGFloat = WS.touch ? 30 : 22
-        let rotate = CGPoint(x: topMiddle.x + upX / length * reach, y: topMiddle.y + upY / length * reach)
-        let width = DesignStudio.hasFreeWidth(element)
-            ? CGPoint(x: (corners[1].x + corners[2].x) / 2, y: (corners[1].y + corners[2].y) / 2)
-            : nil
-        return Handles(corners: corners, rotate: rotate, rotateStem: topMiddle, width: width)
-    }
-
-    // MARK: - Gestures
-
-    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
-        hypot(a.x - b.x, a.y - b.y)
-    }
-
-    private func begin(at location: CGPoint, layout: StudioSheetLayout) -> Drag {
-        let paper = layout.paper(location)
-        if drawing {
-            liveStroke = [location]
-            return Drag(mode: .draw, start: nil, box: nil, startPaper: paper)
-        }
-
-        // The handles of the selected element come first: they may sit over other elements.
-        if let selected = model.studioSelection, !selected.locked,
-           let box = cache.outline(for: selected, profile: model.machine).box,
-           let grips = handles(for: selected, layout: layout) {
-            if distance(location, grips.rotate) <= grabRadius {
-                return Drag(mode: .rotate, start: selected, box: box, startPaper: paper)
-            }
-            if let width = grips.width, distance(location, width) <= grabRadius {
-                return Drag(mode: .width, start: selected, box: box, startPaper: paper)
-            }
-            if grips.corners.contains(where: { distance(location, $0) <= grabRadius }) {
-                return Drag(mode: .resize, start: selected, box: box, startPaper: paper)
-            }
-        }
-
-        let candidates = model.studioElements.filter { !$0.locked }
-        var boxes: [UUID: PlotBounds] = [:]
-        for element in candidates {
-            boxes[element.id] = cache.outline(for: element, profile: model.machine).box
-        }
-        let slop = Double((WS.touch ? 10 : 4) / layout.scale)
-        guard let id = ElementGeometry.hitTest(
-            elements: candidates, boxes: boxes, paperX: paper.x, paperY: paper.y, slopMm: slop
-        ), let hit = candidates.first(where: { $0.id == id }) else {
-            return Drag(mode: .none, start: nil, box: nil, startPaper: paper)
-        }
-        model.studioSelect(id)
-        return Drag(mode: .move, start: hit, box: boxes[id], startPaper: paper)
-    }
-
-    private func changed(_ value: DragGesture.Value, layout: StudioSheetLayout) {
-        var current = drag ?? begin(at: value.startLocation, layout: layout)
-        if !current.moved {
-            guard hypot(value.translation.width, value.translation.height) > 3 else {
-                drag = current
-                return
-            }
-            current.moved = true
-            if current.mode != .draw, current.mode != .none {
-                model.studioBeginDrag()
-            }
-        }
-        drag = current
-        apply(current, location: value.location, translation: value.translation, layout: layout)
-    }
-
-    private func apply(_ current: Drag, location: CGPoint, translation: CGSize, layout: StudioSheetLayout) {
-        let paper = layout.paper(location)
-        switch current.mode {
-        case .none:
-            break
-        case .draw:
-            if let last = liveStroke.last, distance(last, location) >= 1.5 {
-                liveStroke.append(location)
-            }
-        case .move:
-            guard let start = current.start, let box = current.box else { return }
-            let result = DesignStudio.moved(
-                start,
-                box: box,
-                dx: Double(translation.width / layout.scale),
-                dy: Double(-translation.height / layout.scale),
-                format: model.page.format,
-                snapMm: Platform.suppressesSnapping ? 0 : Double(6 / layout.scale)
-            )
-            guideX = result.guideX
-            guideY = result.guideY
-            model.studioDrag(result.element)
-        case .resize:
-            guard let start = current.start, let box = current.box else { return }
-            let centre = ElementGeometry.center(of: start, box: box)
-            let before = hypot(current.startPaper.x - centre.x, current.startPaper.y - centre.y)
-            let after = hypot(paper.x - centre.x, paper.y - centre.y)
-            guard before > 0.5 else { return }
-            model.studioDrag(DesignStudio.resized(start, box: box, by: max(after / before, 0.05)))
-        case .rotate:
-            guard let start = current.start, let box = current.box else { return }
-            let centre = ElementGeometry.center(of: start, box: box)
-            let before = atan2(current.startPaper.y - centre.y, current.startPaper.x - centre.x)
-            let after = atan2(paper.y - centre.y, paper.x - centre.x)
-            let degrees = ElementGeometry.normalizedDegrees(
-                start.rotationDegrees + (after - before) * 180 / .pi,
-                snapWithin: Platform.suppressesSnapping ? 0 : 4
-            )
-            model.studioDrag(ElementGeometry.rotated(start, box: box, to: degrees))
-        case .width:
-            guard let start = current.start else { return }
-            let local = ElementGeometry.localPoint(start, paperX: paper.x, paperY: paper.y)
-            model.studioDrag(ElementGeometry.resized(start, widthMm: max(local.x, 8), fixedX: 0, fixedY: 0.5))
-        }
-    }
-
-    private func ended(_ value: DragGesture.Value, layout: StudioSheetLayout) {
-        let current = drag ?? begin(at: value.startLocation, layout: layout)
-        drag = nil
-        guideX = nil
-        guideY = nil
-        switch current.mode {
-        case .draw:
-            let points = liveStroke.map(layout.paper)
-            liveStroke = []
-            if current.moved { model.studioAddStroke(points) }
-        case .none:
-            if !current.moved { model.studioSelect(nil) }
-        case .move, .resize, .rotate, .width:
-            if current.moved { model.studioEndDrag() }
         }
     }
 }

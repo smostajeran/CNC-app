@@ -73,8 +73,18 @@ enum MobileSnapshots {
         }
 
         var ok = true
-        for fixture in WorkspaceFixtures.all + WorkspaceFixtures.tools + WorkspaceFixtures.studio {
-            let model = fixture.build()
+        var models = (WorkspaceFixtures.all + WorkspaceFixtures.tools + WorkspaceFixtures.studio).map {
+            (name: $0.name, model: $0.build())
+        }
+        let rehearsal = WorkspaceFixtures.studioEditedByHand()
+        for failure in rehearsal.failures {
+            print("Design studio rehearsal failed: \(failure)")
+            ok = false
+        }
+        if rehearsal.failures.isEmpty { print("design studio rehearsal passed") }
+        models.append((name: rehearsal.name, model: rehearsal.model))
+
+        for (name, model) in models {
             for screen in screens {
                 model.hostDevice = screen.host
                 let safe = CGSize(
@@ -84,7 +94,7 @@ enum MobileSnapshots {
                 let view = SnapshotScreen(insets: screen.insets) {
                     MobileWorkspace(model: model, compact: WS.isCompact(safe), short: WS.isShort(safe))
                 }
-                ok = await write(view, "\(fixture.name)-\(screen.name)", screen.size, scene, directory) && ok
+                ok = await write(view, "\(name)-\(screen.name)", screen.size, scene, directory) && ok
             }
         }
 

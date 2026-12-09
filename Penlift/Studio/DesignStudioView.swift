@@ -36,7 +36,7 @@ struct DesignStudioView: View {
                 .fill(WS.mist)
                 .frame(width: 1)
             VStack(spacing: 0) {
-                StudioCanvas(drawing: model.studioDrawingActive)
+                StudioCanvas()
                 rule
                 StudioSelectionBar()
             }
@@ -45,7 +45,7 @@ struct DesignStudioView: View {
 
     private func stacked(_ size: CGSize) -> some View {
         VStack(spacing: 0) {
-            StudioCanvas(drawing: model.studioDrawingActive)
+            StudioCanvas()
                 .frame(minHeight: 90)
             rule
             StudioSelectionBar()

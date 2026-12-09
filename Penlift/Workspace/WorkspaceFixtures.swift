@@ -159,6 +159,13 @@ enum WorkspaceFixtures {
         },
     ]
 
+    /// A template edited by `StudioRehearsal`, with the steps that went wrong.
+    static func studioEditedByHand() -> (name: String, model: AppModel, failures: [String]) {
+        let model = studioDesign("thank-you")
+        model.studioShow(.text)
+        return ("s07-studio-edited-by-hand", model, StudioRehearsal.run(on: model))
+    }
+
     private static func studioDesign(_ templateID: String) -> AppModel {
         let model = connected(base())
         model.openStudio(.templates)

@@ -28,6 +28,13 @@ enum WorkspaceSnapshots {
                 ok = await write(model, "\(fixture.name)-820x612", small, directory) && ok
             }
         }
+        let rehearsal = WorkspaceFixtures.studioEditedByHand()
+        for failure in rehearsal.failures {
+            FileHandle.standardError.write(Data("Design studio rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if rehearsal.failures.isEmpty { print("design studio rehearsal passed") }
+        ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
         return ok
     }
 
