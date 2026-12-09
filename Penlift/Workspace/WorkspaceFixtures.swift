@@ -141,6 +141,21 @@ enum WorkspaceFixtures {
             model.studioShow(.text)
             return model
         },
+        Fixture(name: "s08-studio-handwriting", small: true) {
+            let model = studioDesign("thank-you")
+            let texts = model.studioElements.filter {
+                if case .textBox = $0.kind { return true }
+                return false
+            }
+            // One text in a joined script and the rest in a plain hand.
+            for (index, text) in texts.enumerated() {
+                model.studioSelect(text.id)
+                model.studioSetFont(StrokeFontLibrary.resolve(index == 0 ? "EMS Allure" : "EMS Casual Hand"))
+            }
+            if let last = texts.last { model.studioSelect(last.id) }
+            model.studioShow(.text)
+            return model
+        },
         Fixture(name: "s03-studio-graphics") {
             let model = studioDesign("birthday")
             model.studioShow(.graphics)
@@ -181,7 +196,11 @@ enum WorkspaceFixtures {
     static func studioEditedByHand() -> (name: String, model: AppModel, failures: [String]) {
         let model = studioDesign("thank-you")
         model.studioShow(.text)
-        return ("s07-studio-edited-by-hand", model, StudioRehearsal.run(on: model) + StudioRehearsal.picture())
+        return (
+            "s07-studio-edited-by-hand",
+            model,
+            StudioRehearsal.run(on: model) + StudioRehearsal.picture() + StudioRehearsal.letterings()
+        )
     }
 
     private static func studioDesign(_ templateID: String) -> AppModel {

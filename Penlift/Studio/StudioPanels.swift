@@ -205,6 +205,9 @@ private struct StudioTemplatesPanel: View {
 
 private struct StudioTextPanel: View {
     @EnvironmentObject private var model: AppModel
+    /// The group of letterings being browsed. Nil shows the group of the text's own lettering.
+    @State private var browsing: StrokeFont.Category?
+    @State private var showsCredits = false
 
     private var selectedText: (text: String, style: TextBoxStyle)? {
         guard let element = model.studioSelection, case .textBox(let text, let style) = element.kind else {
@@ -226,11 +229,32 @@ private struct StudioTextPanel: View {
                     .foregroundColor(WS.steel)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(StrokeFontLibrary.hersheyAcknowledgement)
-                .font(WS.font(10))
-                .foregroundColor(WS.steel)
-                .fixedSize(horizontal: false, vertical: true)
+            credits
         }
+        // Another piece of text starts in the group of its own lettering.
+        .onChange(of: model.studioSelection?.id) { _ in browsing = nil }
+    }
+
+    /// The acknowledgements the fonts' licences ask for, and who drew each lettering.
+    private var credits: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(HandFonts.acknowledgement)
+            Button(showsCredits ? "Hide lettering credits" : "Show lettering credits") {
+                showsCredits.toggle()
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(WS.accent)
+            if showsCredits {
+                ForEach(HandFonts.credits, id: \.self) { line in
+                    Text(line)
+                }
+            }
+            Text(StrokeFontLibrary.hersheyAcknowledgement)
+        }
+        .font(WS.font(10))
+        .foregroundColor(WS.steel)
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
     }
 
     private var adders: some View {
@@ -261,7 +285,11 @@ private struct StudioTextPanel: View {
                 CalloutView(callout: Callout(
                     .warning,
                     "Some characters can’t be drawn",
-                    "This lettering has no shape for \(missing.map { String($0) }.joined(separator: " ")), so the pen skips them. Letters with accents and other alphabets are not included yet."
+                    "This lettering has no shape for \(missing.map { String($0) }.joined(separator: " ")), so the pen skips them. "
+                        + (font.category == .classic
+                            ? "The Handwriting, Script and Print letterings include accented letters. "
+                            : "")
+                        + "Other alphabets are not included yet."
                 ))
             }
         }
@@ -292,11 +320,38 @@ private struct StudioTextPanel: View {
         }
 
         VStack(alignment: .leading, spacing: 6) {
-            PanelHeading(title: "Lettering")
-            ForEach(StrokeFontLibrary.all, id: \.id) { candidate in
+            PanelHeading(title: "Lettering", detail: "Every lettering is drawn in single pen lines.")
+            let shown = browsing ?? font.category
+            HStack(spacing: 5) {
+                ForEach(StrokeFont.Category.allCases, id: \.rawValue) { category in
+                    categoryButton(category, selected: category == shown)
+                }
+            }
+            ForEach(StrokeFontLibrary.fonts(in: shown), id: \.id) { candidate in
                 fontRow(candidate, selected: candidate.id == font.id)
             }
         }
+    }
+
+    private func categoryButton(_ category: StrokeFont.Category, selected: Bool) -> some View {
+        Button {
+            browsing = category
+        } label: {
+            Text(category.title)
+                .font(WS.font(12, selected ? .semibold : .regular))
+                .foregroundColor(selected ? WS.accent : WS.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity)
+                .frame(height: WS.touch ? 36 : 26)
+                .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color(hex: 0xEBEFFF) : Color.white))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? WS.accent : WS.mist, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(category.title) letterings")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func sizeButton(_ symbol: String, label: String, style: TextBoxStyle, direction: Double) -> some View {
@@ -315,7 +370,8 @@ private struct StudioTextPanel: View {
 
     private func fontRow(_ font: StrokeFont, selected: Bool) -> some View {
         let sample = StudioArt.sample(font)
-        let height: CGFloat = 17
+        // Handwriting's loops and flourishes take up height, so its samples get more of it.
+        let height: CGFloat = font.category == .classic ? 17 : 24
         let width = min(height * CGFloat(sample.widthMm / sample.heightMm), 190)
         return Button {
             model.studioSetFont(font)

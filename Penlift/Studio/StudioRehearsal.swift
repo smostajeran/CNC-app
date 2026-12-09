@@ -187,6 +187,24 @@ enum StudioRehearsal {
     /// Reads a small PNG the way the Picture panel does and traces it. The picture is
     /// white with one dark block in its top-left corner, so a bitmap read upside down
     /// or mirrored shows.
+    /// Checks that every lettering was built into this app and writes with the pen:
+    /// the handwriting fonts are files in the app, not code, so they can go missing.
+    static func letterings() -> [String] {
+        var failures: [String] = []
+        for font in StrokeFontLibrary.all {
+            let job = SingleLineText.plotJob(
+                text: "Quick é", heightMm: 10, origin: PlotPoint(x: 0, y: 0),
+                letterSpacing: font.naturalLetterSpacingEm, font: font
+            )
+            if job.polylines.count < 5 { failures.append("The \(font.displayName) lettering draws nothing.") }
+            if font.category != .classic, font.glyph(for: "é") == nil {
+                failures.append("The \(font.displayName) lettering has no accented letters.")
+            }
+        }
+        if HandFonts.licenceText == nil { failures.append("The handwriting fonts' licence is not in the app.") }
+        return failures
+    }
+
     static func picture() -> [String] {
         let width = 64
         let height = 48
