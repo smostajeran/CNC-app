@@ -244,6 +244,66 @@ public enum DesignStudio {
         }
     }
 
+    // MARK: - Picking
+
+    /// The element a tap at this point on the paper picks.
+    ///
+    /// Line art that covers most of the sheet, such as a border, is picked only on its
+    /// lines. A tap on the empty paper inside it reaches what sits there, or nothing,
+    /// instead of taking hold of the border.
+    public static func pick(
+        elements: [PageElement],
+        boxes: [UUID: PlotBounds],
+        paperX: Double,
+        paperY: Double,
+        slopMm: Double,
+        format: PageFormat,
+        profile: MachineProfile
+    ) -> UUID? {
+        var remaining = elements
+        while let id = ElementGeometry.hitTest(
+            elements: remaining, boxes: boxes, paperX: paperX, paperY: paperY, slopMm: slopMm
+        ) {
+            guard let element = remaining.first(where: { $0.id == id }), let box = boxes[id] else { return id }
+            if !coversMostOfSheet(element, box: box, format: format) { return id }
+            let reach = max(slopMm, 2)
+            let lines = placedPolylines(of: element, profile: profile)
+            if lines.contains(where: { distance(from: PlotPoint(x: paperX, y: paperY), to: $0) <= reach }) {
+                return id
+            }
+            remaining.removeAll { $0.id == id }
+        }
+        return nil
+    }
+
+    static func coversMostOfSheet(_ element: PageElement, box: PlotBounds, format: PageFormat) -> Bool {
+        switch element.kind {
+        case .textBox, .text:
+            return false
+        case .shape, .paths, .svg, .ink, .gcode:
+            let bounds = ElementGeometry.paperBounds(of: element, box: box)
+            return bounds.width * bounds.height >= 0.5 * format.widthMm * format.heightMm
+        }
+    }
+
+    /// The shortest distance from a point to a line made of straight pieces.
+    static func distance(from point: PlotPoint, to line: [PlotPoint]) -> Double {
+        guard var previous = line.first else { return .infinity }
+        var best = hypot(point.x - previous.x, point.y - previous.y)
+        for next in line.dropFirst() {
+            let dx = next.x - previous.x
+            let dy = next.y - previous.y
+            let lengthSquared = dx * dx + dy * dy
+            var t = 0.0
+            if lengthSquared > 0 {
+                t = min(max(((point.x - previous.x) * dx + (point.y - previous.y) * dy) / lengthSquared, 0), 1)
+            }
+            best = min(best, hypot(point.x - (previous.x + t * dx), point.y - (previous.y + t * dy)))
+            previous = next
+        }
+        return best
+    }
+
     /// Moves a new element off any element already sitting exactly where it would land.
     private static func stagger(_ element: inout PageElement, on page: PageDocument) {
         var tries = 0

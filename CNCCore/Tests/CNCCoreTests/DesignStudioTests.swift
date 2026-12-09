@@ -274,4 +274,52 @@ final class DesignStudioTests: XCTestCase {
         XCTAssertNil(free.guideX)
         XCTAssertEqual(free.element.xMm, 104, accuracy: 1e-9)
     }
+
+    func testABorderIsPickedOnItsLinesNotOnThePaperInsideIt() throws {
+        var page = emptyPage(.a5Landscape)
+        let layer = page.defaultLayerID
+        let frame = DesignStudio.graphicElement(
+            try XCTUnwrap(DesignGraphics.graphic(id: "frame.simple")), on: page, layerID: layer
+        )
+        page.elements.append(frame)
+        var star = DesignStudio.graphicElement(
+            try XCTUnwrap(DesignGraphics.graphic(id: "shape.star")), on: page, layerID: layer
+        )
+        star = ElementGeometry.moved(star, dx: -50, dy: 0)
+        page.elements.append(star)
+
+        var boxes: [UUID: PlotBounds] = [:]
+        for element in page.elements {
+            boxes[element.id] = ElementGeometry.localBox(of: element, profile: .ta4)
+        }
+        func pick(_ x: Double, _ y: Double) -> UUID? {
+            DesignStudio.pick(
+                elements: page.elements, boxes: boxes, paperX: x, paperY: y,
+                slopMm: 1, format: page.format, profile: .ta4
+            )
+        }
+
+        let frameBounds = ElementGeometry.paperBounds(of: frame, box: try XCTUnwrap(boxes[frame.id]))
+        // Empty paper inside the border: nothing, though the border's box holds the point.
+        XCTAssertNil(pick(170, 100))
+        XCTAssertEqual(
+            ElementGeometry.hitTest(elements: page.elements, boxes: boxes, paperX: 170, paperY: 100),
+            frame.id
+        )
+        // On the border's left edge, and just beside it.
+        XCTAssertEqual(pick(frameBounds.minX, 74), frame.id)
+        XCTAssertEqual(pick(frameBounds.minX + 1.5, 74), frame.id)
+        XCTAssertNil(pick(frameBounds.minX + 6, 74))
+        // A small graphic is picked anywhere in its box, also where its outline is not.
+        let centre = ElementGeometry.center(of: star, box: try XCTUnwrap(boxes[star.id]))
+        XCTAssertEqual(pick(centre.x, centre.y), star.id)
+    }
+
+    func testDistanceToALine() {
+        let line = [PlotPoint(x: 0, y: 0), PlotPoint(x: 10, y: 0), PlotPoint(x: 10, y: 10)]
+        XCTAssertEqual(DesignStudio.distance(from: PlotPoint(x: 5, y: 3), to: line), 3, accuracy: 1e-9)
+        XCTAssertEqual(DesignStudio.distance(from: PlotPoint(x: 13, y: 14), to: line), 5, accuracy: 1e-9)
+        XCTAssertEqual(DesignStudio.distance(from: PlotPoint(x: -4, y: -3), to: line), 5, accuracy: 1e-9)
+        XCTAssertEqual(DesignStudio.distance(from: PlotPoint(x: 1, y: 1), to: []), .infinity)
+    }
 }
