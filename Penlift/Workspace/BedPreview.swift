@@ -105,32 +105,32 @@ struct BedPreview: View {
         switch content.style {
         case .progress, .frozen:
             if let remaining = content.remaining {
-                context.stroke(strokes(remaining, g), with: .color(Self.remaining), lineWidth: 1.2)
+                context.stroke(strokes(remaining, g), with: .color(Self.remaining), lineWidth: 1.5)
             }
             if let done = content.done {
-                context.stroke(strokes(done, g), with: .color(Self.plotted), lineWidth: 1.4)
+                context.stroke(strokes(done, g), with: .color(Self.plotted), lineWidth: 1.6)
             }
         case .outsideSheet:
             if let path = content.path {
                 let lines = strokes(path, g)
                 var inside = context
                 inside.clip(to: Path(sheet))
-                inside.stroke(lines, with: .color(Self.plotted), lineWidth: 1.2)
+                inside.stroke(lines, with: .color(Self.plotted), lineWidth: 1.5)
 
                 var outside = context
                 var mask = Path(CGRect(origin: .zero, size: Self.reference))
                 mask.addRect(sheet)
                 outside.clip(to: mask, style: FillStyle(eoFill: true))
-                outside.stroke(lines, with: .color(Self.outside), lineWidth: 1.4)
+                outside.stroke(lines, with: .color(Self.outside), lineWidth: 1.5)
             }
             drawOutsideMarkers(sheet, g, in: &context)
         case .originTarget:
             if let path = content.path {
-                context.stroke(strokes(path, g), with: .color(Self.remaining), lineWidth: 1.1)
+                context.stroke(strokes(path, g), with: .color(Self.remaining), lineWidth: 1.5)
             }
         case .path, .selection, .frameRequired, .framed:
             if let path = content.path {
-                context.stroke(strokes(path, g), with: .color(Self.plotted), lineWidth: 1.2)
+                context.stroke(strokes(path, g), with: .color(Self.plotted), lineWidth: 1.5)
             }
         }
 

@@ -650,7 +650,8 @@ private struct RunStatusInspector: View {
                 .font(WS.font(12, .medium))
                 .foregroundColor(WS.steel)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 8) {
+            Rectangle().fill(WS.mist).frame(height: 1)
+            VStack(spacing: 12) {
                 ForEach(panel.rows) { row in
                     InfoRowView(label: row.label, value: row.value)
                 }

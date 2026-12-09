@@ -283,10 +283,10 @@ struct InspectorHeader: View {
     let title: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            WS.eyebrow(eyebrow)
+        VStack(alignment: .leading, spacing: 10) {
+            WS.eyebrow(eyebrow, color: WS.accent)
             Text(title)
-                .font(WS.font(19, .semibold))
+                .font(WS.font(18, .semibold))
                 .foregroundColor(WS.ink)
         }
         .accessibilityElement(children: .combine)
