@@ -53,7 +53,7 @@ The `PenliftMobile` target builds the same workspace for iPhone and iPad (iOS 16
 
 To run it on a device, open `Penlift.xcodeproj`, choose the `PenliftMobile` scheme and set a signing team.
 
-**Connecting the plotter.** iPhone and iPad apps cannot open a USB serial cable, so there Penlift talks GRBL over TCP to a serial-to-Wi-Fi bridge wired to the controller (for example an ESP8266/ESP32 running a transparent serial bridge). Enter the bridge's address in Connect as `host` or `host:port`; port 23 is used when none is given. Without a bridge the app still opens, places and checks artwork, but cannot move the plotter.
+**Connecting the plotter.** iPhone and iPad apps cannot open a USB serial cable, so there Penlift talks GRBL over TCP to a serial-to-Wi-Fi bridge wired to the controller (for example an ESP8266/ESP32 running a transparent serial bridge). Enter the bridge's address in Connect as `host` or `host:port`; port 23 is used when none is given. Without a bridge the app still opens and places artwork, but cannot check or move the plotter.
 
 - The network link has been tested against a loopback GRBL stand-in only (`NetworkTransportTests`), **not against a plotter**. Validate jogging, homing, Hold, Stop and Emergency Stop on hardware before relying on it.
 - A network link, like USB, does not confirm motor power.
