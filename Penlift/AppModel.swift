@@ -111,6 +111,7 @@ final class AppModel: ObservableObject {
     /// Bounds of the element being placed, measured from the paper origin.
     @Published var placementBounds: PlotBounds?
     @Published var jobIssues: [String] = []
+    @Published var machineIssues: [String] = []
     @Published var fileArtwork: FileArtwork?
     /// The job being plotted, parsed once at Start so the preview can follow acknowledged lines.
     @Published var runParse: GCodeParseResult?

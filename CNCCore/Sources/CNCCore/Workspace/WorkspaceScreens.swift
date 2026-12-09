@@ -565,6 +565,14 @@ public enum Workspace {
                 BarButton(.openMoveCalibrate, "Move & calibrate", role: .primary)
             )
         }
+        if let issue = inputs.machineIssues.first {
+            return blocked(
+                "Machine position",
+                issue,
+                "Home X/Y in Move & calibrate, then run preflight again.",
+                BarButton(.openMoveCalibrate, "Move & calibrate", role: .primary)
+            )
+        }
         return nil
     }
 

@@ -360,6 +360,26 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertFalse(Workspace.canFrame(blocked))
     }
 
+    func testMachineFindingBlocksFramingWithoutBlamingTheArtwork() {
+        var inputs = readyJob()
+        inputs.machineIssues = ["The plotter has not reported its work offset yet."]
+        let screen = Workspace.check(inputs)
+        XCTAssertEqual(screen.id, "check.machineNotReady")
+        XCTAssertEqual(screen.badge, Badge("Plotter not ready", .warning))
+        XCTAssertEqual(screen.checklist.first?.title, "Machine position")
+        XCTAssertEqual(screen.checklist.first?.detail, "The plotter has not reported its work offset yet.")
+        XCTAssertEqual(screen.bar.title, "Plotter not ready")
+        XCTAssertEqual(titles(screen.bar), ["Frame plot area", "Move & calibrate"])
+        XCTAssertEqual(screen.bar.button(.framePlotArea)?.enabled, false)
+        XCTAssertNil(screen.bar.button(.backToArtwork))
+        XCTAssertFalse(Workspace.canFrame(inputs))
+        XCTAssertFalse(Workspace.canStart(inputs))
+
+        // A problem with the drawing itself still takes the user back to the artwork.
+        inputs.jobIssues = ["Z reaches 9.00 mm above travel limit 8 mm."]
+        XCTAssertEqual(Workspace.check(inputs).id, "check.jobBlocked")
+    }
+
     func testCConnectionLostShowsLastProgressAndDisablesResume() {
         var inputs = plotting(0.47) { $0.linkLost(portOpen: false, now: 380) }
         inputs.link = .offline

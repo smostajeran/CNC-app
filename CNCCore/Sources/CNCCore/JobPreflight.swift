@@ -6,14 +6,24 @@ public enum PreflightSeverity: String, Equatable, Sendable {
     case info
 }
 
+/// What a finding is about, so the UI can send the user to the right place to fix it.
+public enum PreflightScope: String, Sendable {
+    /// The drawing or its G-code: fixed by changing the artwork, paper, or pen settings.
+    case job
+    /// The plotter's current state: fixed at the machine, not in the artwork.
+    case machine
+}
+
 public struct PreflightIssue: Equatable, Sendable, Identifiable {
     public var id: String { "\(severity.rawValue)-\(message)" }
     public var severity: PreflightSeverity
     public var message: String
+    public var scope: PreflightScope
 
-    public init(severity: PreflightSeverity, message: String) {
+    public init(severity: PreflightSeverity, message: String, scope: PreflightScope = .job) {
         self.severity = severity
         self.message = message
+        self.scope = scope
     }
 }
 
@@ -63,27 +73,29 @@ public enum JobPreflight {
         }
 
         if isBusy {
-            issues.append(.init(severity: .error, message: "Controller is busy with another operation."))
+            issues.append(.init(severity: .error, message: "Controller is busy with another operation.", scope: .machine))
         }
 
         if requireHomed && !isHomed {
             issues.append(.init(
                 severity: .error,
-                message: "Home X/Y before Start. Without a valid home the controller can drive past the open end of the bed (no limit switch there)."
+                message: "Home X/Y before Start. Without a valid home the controller can drive past the open end of the bed (no limit switch there).",
+                scope: .machine
             ))
         }
 
         if requireSoftLimits && !profile.softLimitsEnabled {
             issues.append(.init(
                 severity: .error,
-                message: "Soft limits ($20) are off. Home X/Y, then enable soft limits in Calibrate before Start so travel cannot exceed $130/$131."
+                message: "Soft limits ($20) are off. Home X/Y, then enable soft limits in Calibrate before Start so travel cannot exceed $130/$131.",
+                scope: .machine
             ))
         }
 
         if let machineState {
             let s = machineState.lowercased()
             if s.contains("alarm") {
-                issues.append(.init(severity: .error, message: "Controller is in Alarm — unlock ($X) before starting."))
+                issues.append(.init(severity: .error, message: "Controller is in Alarm — unlock ($X) before starting.", scope: .machine))
             } else if s.contains("hold") {
                 issues.append(.init(severity: .warning, message: "Controller is in Hold — Resume or reset before starting."))
             } else if !(s.contains("idle") || s == "unknown") {
@@ -122,7 +134,8 @@ public enum JobPreflight {
             if offset == nil {
                 issues.append(.init(
                     severity: .error,
-                    message: "Cannot verify machine-space travel — status lacks WCO (or both MPos and WPos). Request status after Home before Start."
+                    message: "The plotter has not reported its work offset yet, so travel cannot be checked against the bed. Home X/Y, then check again.",
+                    scope: .machine
                 ))
             }
         } else if let mpos = machinePosition, let wpos = workPosition {

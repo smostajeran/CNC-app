@@ -141,6 +141,9 @@ public struct WorkspaceInputs: Equatable, Sendable {
     public var fit: ArtworkFit = .noArtwork
     /// Blocking preflight findings about the job itself (Z range, unsupported commands, text overflow).
     public var jobIssues: [String] = []
+    /// Blocking preflight findings about the plotter's reported state (no work offset yet, busy).
+    /// These are fixed at the machine, so they never send the user back to the artwork.
+    public var machineIssues: [String] = []
     public var preflightWarnings: [String] = []
     /// The pen-raised frame pass finished for the job as it is now.
     public var framed = false

@@ -127,6 +127,7 @@ extension AppModel {
         )
         inputs.fit = artworkFit
         inputs.jobIssues = jobIssues
+        inputs.machineIssues = machineIssues
         inputs.framed = frameGate.isSatisfied(for: plotSignature)
         inputs.paperOriginConfirmed = paperOriginConfirmed
         inputs.run = run
@@ -448,9 +449,13 @@ extension AppModel {
         refreshJobCheck()
     }
 
-    /// Blocking findings about the job itself. Machine readiness is reported separately.
+    /// Blocking preflight findings, split into those about the job and those about the
+    /// plotter's reported state. A running job is left alone: the controller is busy with
+    /// it by definition, and that must not be recorded as a finding that outlives the run.
     func refreshJobCheck() {
+        guard !(run?.isActive ?? false) else { return }
         var issues: [String] = []
+        var machineFindings: [String] = []
         if pageHasVisiblePlotContent, hasBlockingTextOverflow {
             issues.append("Text does not fit its box. Resolve the overflow in Compose before plotting.")
         }
@@ -460,9 +465,12 @@ extension AppModel {
             let report = lastMachineReady
                 ? assessJobPreflight(gcode: gcode)
                 : JobPreflight.assess(gcode: gcode, profile: machine, workZeroKnown: true)
-            issues += report.issues.filter { $0.severity == .error }.map(\.message)
+            let errors = report.issues.filter { $0.severity == .error }
+            issues += errors.filter { $0.scope == .job }.map(\.message)
+            machineFindings = errors.filter { $0.scope == .machine }.map(\.message)
         }
         if issues != jobIssues { jobIssues = issues }
+        if machineFindings != machineIssues { machineIssues = machineFindings }
     }
 
     // MARK: - Placement on the sheet
@@ -683,7 +691,9 @@ extension AppModel {
             current.controllerReported(state: status.state)
             if current != run { run = current }
         }
-        if machineReadyForMotion != lastMachineReady {
+        // A finding about the plotter's state (for example no work offset reported yet)
+        // clears itself as soon as a later report resolves it.
+        if machineReadyForMotion != lastMachineReady || !machineIssues.isEmpty {
             refreshJobCheck()
         }
     }
