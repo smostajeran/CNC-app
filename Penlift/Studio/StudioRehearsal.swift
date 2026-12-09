@@ -1,6 +1,8 @@
 import CNCCore
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Edits a design through the code the canvas runs for taps and drags, and reports
 /// every step that did not do what it should. The snapshot renderers run it, so the
@@ -179,6 +181,58 @@ enum StudioRehearsal {
 
         expect(!model.hasBlockingTextOverflow, "The edited design has no text overflowing its box.")
         expect(model.pageHasVisiblePlotContent, "The edited design has something to plot.")
+        return failures
+    }
+
+    /// Reads a small PNG the way the Picture panel does and traces it. The picture is
+    /// white with one dark block in its top-left corner, so a bitmap read upside down
+    /// or mirrored shows.
+    static func picture() -> [String] {
+        let width = 64
+        let height = 48
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return ["A test picture can be drawn."] }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        // CoreGraphics counts Y upwards: this is 4 px from the left and 4 px from the top.
+        context.fill(CGRect(x: 4, y: height - 20, width: 24, height: 16))
+
+        let data = NSMutableData()
+        guard let image = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { return ["A test picture can be written as a PNG."] }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return ["A test picture can be written as a PNG."] }
+
+        guard let gray = StudioImage.gray(from: data as Data) else {
+            return ["A PNG file is read as a picture."]
+        }
+        var failures: [String] = []
+        func brightness(_ acrossFraction: Double, _ downFraction: Double) -> UInt8 {
+            let column = min(Int(acrossFraction * Double(gray.width)), gray.width - 1)
+            let row = min(Int(downFraction * Double(gray.height)), gray.height - 1)
+            return gray.pixels[row * gray.width + column]
+        }
+        if brightness(0.25, 0.25) > 64 { failures.append("The dark block is at the top-left of the picture as read.") }
+        if brightness(0.25, 0.8) < 192 { failures.append("The paper under the dark block is read as light.") }
+        if brightness(0.8, 0.25) < 192 { failures.append("The paper beside the dark block is read as light.") }
+
+        // Traced at 1 mm per pixel, the block's outline is 24 × 16 mm.
+        if let traced = ImageTracer.trace(gray, options: ImageTraceOptions(), widthMm: Double(width)) {
+            if abs(traced.widthMm - 24) > 2 || abs(traced.heightMm - 16) > 2 {
+                failures.append("Tracing finds the dark block at its size.")
+            }
+        } else {
+            failures.append("Tracing finds the dark block.")
+        }
         return failures
     }
 }

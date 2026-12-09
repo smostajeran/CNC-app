@@ -159,11 +159,12 @@ enum WorkspaceFixtures {
         },
     ]
 
-    /// A template edited by `StudioRehearsal`, with the steps that went wrong.
+    /// A template edited by `StudioRehearsal`, with the steps that went wrong there and
+    /// in reading and tracing a picture.
     static func studioEditedByHand() -> (name: String, model: AppModel, failures: [String]) {
         let model = studioDesign("thank-you")
         model.studioShow(.text)
-        return ("s07-studio-edited-by-hand", model, StudioRehearsal.run(on: model))
+        return ("s07-studio-edited-by-hand", model, StudioRehearsal.run(on: model) + StudioRehearsal.picture())
     }
 
     private static func studioDesign(_ templateID: String) -> AppModel {
