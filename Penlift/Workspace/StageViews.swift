@@ -375,18 +375,20 @@ private struct PaperAndPenInspector: View {
     var body: some View {
         let inputs = model.workspaceInputs
         InspectorHeader(eyebrow: screen.checklistEyebrow, title: screen.checklistTitle)
-        VStack(spacing: 8) {
+        Rectangle().fill(WS.mist).frame(height: 1)
+        VStack(spacing: 12) {
             InfoRowView(label: "Paper preset", value: inputs.sheet.name)
             InfoRowView(label: "Sheet size", value: inputs.sheet.sizeLabel)
             InfoRowView(label: "Paper origin", value: inputs.sheet.originLabel)
         }
+        Rectangle().fill(WS.mist).frame(height: 1)
         if let artwork = inputs.artwork {
             if artwork.isGCodeFile {
                 InfoRowView(label: "Pen moves", value: "From the G-code file")
             } else {
                 Text("Pen layers")
-                    .font(WS.font(11, .medium))
-                    .foregroundColor(WS.steel)
+                    .font(WS.font(13, .semibold))
+                    .foregroundColor(WS.ink)
                 VStack(spacing: 6) {
                     ForEach(model.plotLayers) { layer in
                         PenLayerRow(layer: layer, detail: nil, selected: false)
