@@ -246,22 +246,27 @@ struct WorkspaceStageStrip: View {
 
 struct WorkspaceHeading: View {
     @Environment(\.workspaceCompact) private var compact
+    @Environment(\.workspaceShort) private var short
     let screen: WorkspaceScreen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            WS.eyebrow(screen.eyebrow, color: WS.accent)
+            if !short {
+                WS.eyebrow(screen.eyebrow, color: WS.accent)
+            }
             Text(screen.title)
-                .font(WS.font(compact ? 24 : 32, .bold))
+                .font(WS.font(short ? 20 : (compact ? 24 : 32), .bold))
                 .foregroundColor(WS.ink)
-                .lineLimit(compact ? 2 : 1)
+                .lineLimit(compact && !short ? 2 : 1)
                 .minimumScaleFactor(compact ? 0.8 : 0.6)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(screen.subtitle)
-                .font(WS.font(14))
-                .foregroundColor(WS.steel)
-                .lineLimit(compact ? 4 : 2)
-                .fixedSize(horizontal: false, vertical: true)
+            if !short {
+                Text(screen.subtitle)
+                    .font(WS.font(14))
+                    .foregroundColor(WS.steel)
+                    .lineLimit(compact ? 4 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

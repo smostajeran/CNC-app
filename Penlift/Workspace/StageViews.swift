@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct WorkspaceStageView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.workspaceCompact) private var compact
+    @Environment(\.workspaceShort) private var short
     let screen: WorkspaceScreen
 
     var body: some View {
@@ -22,16 +23,22 @@ struct WorkspaceStageView: View {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 14) {
                     WorkspaceHeading(screen: screen)
-                    primaryCard
-                    inspectorCard
+                    // Without scrolling: the steps to connect, and how far the plot has got.
+                    if screen.layout == .device || screen.layout == .plot {
+                        inspectorCard
+                        primaryCard
+                    } else {
+                        primaryCard
+                        inspectorCard
+                    }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 16)
+                .padding(.top, short ? 10 : 16)
                 .padding(.bottom, 12)
             }
             WorkspaceActionBar(bar: screen.bar) { model.perform($0) }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, short ? 6 : 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -248,17 +255,27 @@ private struct PreviewCardContent: View {
                 .aspectRatio(BedPreview.reference.width / BedPreview.reference.height, contentMode: .fit)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
-            HStack(spacing: 14) {
-                ForEach(screen.legend) { item in
-                    HStack(spacing: 6) {
-                        LegendSwatchView(swatch: item.swatch)
-                        Text(item.label)
-                            .font(WS.font(11, .medium))
-                            .foregroundColor(WS.steel)
-                            .lineLimit(1)
-                    }
+            // A narrow card keeps the legend and drops the note rather than cutting it short.
+            ViewThatFits(in: .horizontal) {
+                legend(note: true)
+                legend(note: false)
+            }
+        }
+    }
+
+    private func legend(note: Bool) -> some View {
+        HStack(spacing: 14) {
+            ForEach(screen.legend) { item in
+                HStack(spacing: 6) {
+                    LegendSwatchView(swatch: item.swatch)
+                    Text(item.label)
+                        .font(WS.font(11, .medium))
+                        .foregroundColor(WS.steel)
+                        .lineLimit(1)
                 }
-                Spacer(minLength: 8)
+            }
+            Spacer(minLength: 8)
+            if note {
                 Text("Top view · millimeters")
                     .font(WS.font(11, .medium))
                     .foregroundColor(WS.steel)

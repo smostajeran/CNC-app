@@ -261,12 +261,18 @@ final class InkUIView: UIView {
         return max(min(sx, sy), 0.01)
     }
 
+    /// The bed's bottom-left corner in the view, with the bed centred in it.
+    private var bedOrigin: (x: Double, y: Double) {
+        (
+            (Double(bounds.width) - workspace.travelX * scale) / 2,
+            (Double(bounds.height) + workspace.travelY * scale) / 2
+        )
+    }
+
     /// Machine Y grows upward; the view's Y grows downward.
     private func viewPoint(x: Double, y: Double) -> CGPoint {
-        CGPoint(
-            x: Self.pad + x * scale,
-            y: Double(bounds.height) - Self.pad - y * scale
-        )
+        let origin = bedOrigin
+        return CGPoint(x: origin.x + x * scale, y: origin.y - y * scale)
     }
 
     override func draw(_ rect: CGRect) {
@@ -275,7 +281,8 @@ final class InkUIView: UIView {
         let bedH = workspace.travelY * scale
         ctx.setStrokeColor(UIColor.secondaryLabel.withAlphaComponent(0.35).cgColor)
         ctx.setLineWidth(1)
-        ctx.stroke(CGRect(x: Self.pad, y: Double(bounds.height) - Self.pad - bedH, width: bedW, height: bedH))
+        let origin = bedOrigin
+        ctx.stroke(CGRect(x: origin.x, y: origin.y - bedH, width: bedW, height: bedH))
 
         for stroke in document.strokes {
             draw(stroke, in: ctx)
@@ -329,8 +336,9 @@ final class InkUIView: UIView {
 
     private func append(_ touch: UITouch) {
         let location = touch.location(in: self)
-        let mx = (Double(location.x) - Self.pad) / scale
-        let my = (Double(bounds.height) - Self.pad - Double(location.y)) / scale
+        let origin = bedOrigin
+        let mx = (Double(location.x) - origin.x) / scale
+        let my = (origin.y - Double(location.y)) / scale
         guard mx >= -5, my >= -5, mx <= workspace.travelX + 5, my <= workspace.travelY + 5 else { return }
 
         let pressure: Double

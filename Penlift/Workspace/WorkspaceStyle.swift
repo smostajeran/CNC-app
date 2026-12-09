@@ -45,6 +45,11 @@ enum WS {
         size.width < compactWidth || size.height < compactHeight
     }
 
+    /// A phone on its side: too little height to spend any on a heading's supporting lines.
+    static func isShort(_ size: CGSize) -> Bool {
+        size.height < compactHeight
+    }
+
     static func textSize(_ size: CGFloat) -> CGFloat {
         touch && size < 16 ? size + 2 : size
     }
@@ -70,11 +75,21 @@ private struct WorkspaceCompactKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct WorkspaceShortKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// The workspace is laid out for a narrow or short screen: no sidebar, one column.
     var workspaceCompact: Bool {
         get { self[WorkspaceCompactKey.self] }
         set { self[WorkspaceCompactKey.self] = newValue }
+    }
+
+    /// The workspace has very little height: headings keep only their title.
+    var workspaceShort: Bool {
+        get { self[WorkspaceShortKey.self] }
+        set { self[WorkspaceShortKey.self] = newValue }
     }
 }
 
