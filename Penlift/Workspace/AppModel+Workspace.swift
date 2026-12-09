@@ -8,6 +8,7 @@ enum DeviceTool: String, Identifiable {
     case advanced
     case compose
     case inkCanvas
+    case design
 
     var id: String { rawValue }
 }

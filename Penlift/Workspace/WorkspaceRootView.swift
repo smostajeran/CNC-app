@@ -113,8 +113,8 @@ struct WorkspaceBody: View {
                 }
             } else {
                 HStack(spacing: 0) {
-                    // Compose needs the full width for its three panes.
-                    if tool != .compose {
+                    // Compose needs the full width for its three panes, the studio for its paper.
+                    if tool != .compose, tool != .design {
                         WorkspaceSidebar(
                             chrome: chrome,
                             activeTool: tool,

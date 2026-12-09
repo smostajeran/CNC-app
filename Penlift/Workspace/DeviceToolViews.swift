@@ -45,6 +45,11 @@ struct DeviceToolHost: View {
                         Spacer(minLength: 0)
                         inkButtons
                     }
+                } else if tool == .design {
+                    HStack(spacing: 9) {
+                        Spacer(minLength: 0)
+                        StudioHeaderButtons()
+                    }
                 }
             }
         } else {
@@ -58,6 +63,8 @@ struct DeviceToolHost: View {
                 Spacer(minLength: 8)
                 if tool == .inkCanvas {
                     inkButtons
+                } else if tool == .design {
+                    StudioHeaderButtons()
                 }
                 closeButton
             }
@@ -105,7 +112,7 @@ struct DeviceToolHost: View {
     private var eyebrow: String {
         switch tool {
         case .moveCalibrate, .advanced: return "DEVICE TOOLS"
-        case .compose, .inkCanvas: return "ARTWORK TOOLS"
+        case .compose, .inkCanvas, .design: return "ARTWORK TOOLS"
         }
     }
 
@@ -115,6 +122,7 @@ struct DeviceToolHost: View {
         case .advanced: return "Advanced"
         case .compose: return "Compose a page"
         case .inkCanvas: return "Ink canvas"
+        case .design: return "Design studio"
         }
     }
 
@@ -149,6 +157,18 @@ struct DeviceToolHost: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WS.mist, lineWidth: 1))
                 .padding(.horizontal, compact ? 12 : 26)
                 .padding(.bottom, compact ? 12 : 22)
+        case .design:
+            // A small screen gives the paper every point it has: no frame around the studio.
+            if compact {
+                DesignStudioView()
+                    .overlay(alignment: .top) { Rectangle().fill(WS.mist).frame(height: 1) }
+            } else {
+                DesignStudioView()
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(WS.mist, lineWidth: 1))
+                    .padding(.horizontal, 26)
+                    .padding(.bottom, 22)
+            }
         }
     }
 }
