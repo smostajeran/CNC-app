@@ -43,3 +43,38 @@ jobs:
           name: workspace-snapshots
           path: build/snapshots
           if-no-files-found: warn
+
+  ios-build:
+    name: iOS Penlift build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s /Applications/Xcode.app
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Choose a simulator
+        run: |
+          xcrun simctl list runtimes
+          UDID="$(./scripts/pick-ios-simulator.sh)"
+          if [[ -z "$UDID" ]]; then
+            echo "No iOS simulator is available on this runner." >&2
+            xcrun simctl list devices
+            exit 1
+          fi
+          xcrun simctl list devices available | grep "$UDID"
+          echo "PENLIFT_IOS_SIMULATOR=$UDID" >> "$GITHUB_ENV"
+          echo "PENLIFT_IOS_DESTINATION=platform=iOS Simulator,id=$UDID" >> "$GITHUB_ENV"
+      - name: Build Penlift for the iOS Simulator
+        run: ./scripts/build-ios.sh simulator
+      - name: Render iPhone and iPad snapshots
+        run: ./scripts/render-ios-snapshots.sh
+      - name: Upload iPhone and iPad snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-snapshots
+          path: build/ios-snapshots
+          if-no-files-found: warn
+      - name: Compile Penlift for an iOS device
+        run: ./scripts/build-ios.sh device

@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: ae.one52
   deploymentTarget:
     macOS: "13.0"
+    iOS: "16.0"
   createIntermediateGroups: true
   # Keep generated project readable by Xcode 15+ / 16 CI images.
   xcodeVersion: "16.0"
@@ -62,3 +63,35 @@ targets:
             /usr/libexec/PlistBuddy -c "Set :PenliftGitCommit ${SHA}" "$PLIST" 2>/dev/null \
               || /usr/libexec/PlistBuddy -c "Add :PenliftGitCommit string ${SHA}" "$PLIST"
           fi
+  # iPhone and iPad. The same sources as the Mac app, plus the iOS window and
+  # lifecycle in PenliftMobile. Mac-only code is inside `#if os(macOS)`.
+  PenliftMobile:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Penlift
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+          - Assets.xcassets
+      - path: PenliftMobile
+        excludes:
+          - Info.plist
+    dependencies:
+      - package: CNCCore
+        product: CNCCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ae.one52.penlift
+        PRODUCT_NAME: Penlift
+        MARKETING_VERSION: "1.3"
+        CURRENT_PROJECT_VERSION: "13"
+        INFOPLIST_FILE: PenliftMobile/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
