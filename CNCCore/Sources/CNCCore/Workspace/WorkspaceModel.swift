@@ -1,0 +1,366 @@
+import Foundation
+
+/// The four stages of the plot workspace, in order.
+public enum WorkspaceStage: Int, CaseIterable, Equatable, Sendable, Identifiable {
+    case connect = 1
+    case prepare
+    case check
+    case plot
+
+    public var id: Int { rawValue }
+
+    public var title: String {
+        switch self {
+        case .connect: return "Connect"
+        case .prepare: return "Prepare"
+        case .check: return "Check"
+        case .plot: return "Plot"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .connect: return "USB & motor power"
+        case .prepare: return "Artwork & paper"
+        case .check: return "Preflight & frame"
+        case .plot: return "Monitor job"
+        }
+    }
+
+    public var number: String { String(format: "%02d", rawValue) }
+}
+
+/// Tools inside the Prepare stage.
+public enum PrepareTool: String, Equatable, Sendable {
+    case overview
+    case placement
+    case paperOrigin
+    case penLayer
+}
+
+public enum Tone: String, Equatable, Sendable {
+    case neutral, info, ok, warning, danger
+}
+
+/// The USB link as the workspace needs to describe it. Says nothing about motor power.
+public enum LinkState: Equatable, Sendable {
+    case offline
+    case connecting
+    case connected
+    /// The port is open but the controller has stopped answering.
+    case notResponding
+    case fault(String)
+
+    /// True while bytes can still be written, so Emergency Stop can at least be sent.
+    public var portOpen: Bool {
+        self == .connected || self == .notResponding
+    }
+}
+
+public struct PenLayerSummary: Equatable, Sendable {
+    public var name: String
+    public var penName: String
+    public var passes: Int
+
+    public init(name: String, penName: String, passes: Int) {
+        self.name = name
+        self.penName = penName
+        self.passes = passes
+    }
+
+    public var label: String { "\(name) · \(penName)" }
+}
+
+public struct ArtworkSummary: Equatable, Sendable {
+    public var fileName: String
+    /// A G-code file plots at its own coordinates and feeds; placement and pen settings do not apply.
+    public var isGCodeFile: Bool
+    public var layers: [PenLayerSummary]
+    public var selectedLayerIndex: Int
+
+    public init(fileName: String, isGCodeFile: Bool = false, layers: [PenLayerSummary] = [], selectedLayerIndex: Int = 0) {
+        self.fileName = fileName
+        self.isGCodeFile = isGCodeFile
+        self.layers = layers
+        self.selectedLayerIndex = selectedLayerIndex
+    }
+
+    /// File name without its extension, for use in sentences.
+    public var displayName: String {
+        guard let dot = fileName.lastIndex(of: "."), dot != fileName.startIndex else { return fileName }
+        return String(fileName[..<dot])
+    }
+
+    public var selectedLayer: PenLayerSummary? {
+        layers.indices.contains(selectedLayerIndex) ? layers[selectedLayerIndex] : layers.first
+    }
+}
+
+public struct SheetSummary: Equatable, Sendable {
+    public var name: String
+    public var widthMm: Double
+    public var heightMm: Double
+    /// Where the sheet's lower-left corner sits on the machine bed.
+    public var originX: Double
+    public var originY: Double
+
+    public init(name: String, widthMm: Double, heightMm: Double, originX: Double, originY: Double) {
+        self.name = name
+        self.widthMm = widthMm
+        self.heightMm = heightMm
+        self.originX = originX
+        self.originY = originY
+    }
+
+    public var sizeLabel: String { String(format: "%.0f × %.0f mm", widthMm, heightMm) }
+    public var originLabel: String { String(format: "X %.1f · Y %.1f mm", originX, originY) }
+}
+
+/// Everything the workspace needs to know to describe itself. Built from live device
+/// and job state; nothing here is sample data.
+public struct WorkspaceInputs: Equatable, Sendable {
+    public var link: LinkState = .offline
+    /// Name of a detected serial port that is not connected yet.
+    public var portLabel: String?
+    /// A status report has arrived on this connection.
+    public var controllerResponded = false
+    /// The user confirmed the separate 12 V supply. A USB connection never sets this.
+    public var motorPowerConfirmed = false
+    public var alarm = false
+    public var unlocking = false
+    public var homed = false
+    public var softLimitsEnabled = false
+    /// Calibration or a probe owns the port.
+    public var busyElsewhere = false
+    public var penRaised: Bool?
+    public var bedWidthMm: Double = 390
+    public var bedHeightMm: Double = 200
+
+    public var artwork: ArtworkSummary?
+    public var sheet = SheetSummary(name: "A4 landscape", widthMm: 297, heightMm: 200, originX: 20, originY: 0)
+    public var fit: ArtworkFit = .noArtwork
+    /// Blocking preflight findings about the job itself (Z range, unsupported commands, text overflow).
+    public var jobIssues: [String] = []
+    public var preflightWarnings: [String] = []
+    /// The pen-raised frame pass finished for the job as it is now.
+    public var framed = false
+    public var paperOriginConfirmed = false
+    public var run: PlotRun?
+
+    public init() {}
+
+    public var deviceReady: Bool {
+        link == .connected && controllerResponded && motorPowerConfirmed && !alarm
+    }
+}
+
+public enum WorkspaceAction: String, Equatable, Sendable {
+    case refreshCables, connect, checkMachine, confirmMotorPower, unlock
+    case openArtwork, checkMovement
+    case chooseFile, replaceArtwork, runPreflight, adjustPlacement, penSettings, backToPlacement
+    case homeXY, setPaperOrigin
+    case chooseArtwork, backToArtwork, framePlotArea, stopFramePass, startPlot
+    case goToConnect, openMoveCalibrate
+    case requestStop, holdPlot, resumePlot, retryStop
+    case returnToPreflight, checkConnection, prepareAnotherPlot, goToCheck
+}
+
+public struct BarButton: Equatable, Sendable, Identifiable {
+    public enum Role: String, Equatable, Sendable {
+        case primary, secondary, destructive
+    }
+
+    public var action: WorkspaceAction
+    public var title: String
+    public var role: Role
+    public var enabled: Bool
+
+    public var id: String { action.rawValue }
+
+    public init(_ action: WorkspaceAction, _ title: String, role: Role = .secondary, enabled: Bool = true) {
+        self.action = action
+        self.title = title
+        self.role = role
+        self.enabled = enabled
+    }
+}
+
+public struct ActionBar: Equatable, Sendable {
+    public var title: String
+    public var detail: String
+    public var buttons: [BarButton]
+
+    public init(_ title: String, _ detail: String, _ buttons: [BarButton] = []) {
+        self.title = title
+        self.detail = detail
+        self.buttons = buttons
+    }
+
+    public func button(_ action: WorkspaceAction) -> BarButton? {
+        buttons.first { $0.action == action }
+    }
+}
+
+public struct Badge: Equatable, Sendable {
+    public var text: String
+    public var tone: Tone
+
+    public init(_ text: String, _ tone: Tone) {
+        self.text = text
+        self.tone = tone
+    }
+}
+
+public struct Callout: Equatable, Sendable {
+    public var tone: Tone
+    public var title: String
+    public var body: String
+
+    public init(_ tone: Tone, _ title: String, _ body: String) {
+        self.tone = tone
+        self.title = title
+        self.body = body
+    }
+}
+
+public struct ChecklistRow: Equatable, Sendable, Identifiable {
+    public var marker: String
+    public var tone: Tone
+    public var title: String
+    public var detail: String
+
+    public var id: String { title }
+
+    public init(_ marker: String, _ tone: Tone, _ title: String, _ detail: String) {
+        self.marker = marker
+        self.tone = tone
+        self.title = title
+        self.detail = detail
+    }
+
+    public static func done(_ title: String, _ detail: String) -> ChecklistRow {
+        ChecklistRow("✓", .ok, title, detail)
+    }
+
+    public var isDone: Bool { marker == "✓" }
+}
+
+public struct InfoRow: Equatable, Sendable, Identifiable {
+    public var label: String
+    public var value: String
+
+    public var id: String { label }
+
+    public init(_ label: String, _ value: String) {
+        self.label = label
+        self.value = value
+    }
+}
+
+public enum LegendSwatch: String, Equatable, Sendable {
+    case penPath, framePath, framedPath, outside, plotted, remaining
+}
+
+public struct LegendItem: Equatable, Sendable, Identifiable {
+    public var label: String
+    public var swatch: LegendSwatch
+
+    public var id: String { label }
+
+    public init(_ label: String, _ swatch: LegendSwatch) {
+        self.label = label
+        self.swatch = swatch
+    }
+}
+
+public struct ProgressPanel: Equatable, Sendable {
+    public var eyebrow: String
+    public var fraction: Double
+    public var badge: Badge
+    public var fillTone: Tone
+    public var line: String
+    public var rows: [InfoRow]
+
+    public var percentLabel: String { "\(Int((fraction * 100).rounded(.down)))%" }
+}
+
+/// How the bed preview should draw the path for a screen.
+public enum PreviewStyle: String, Equatable, Sendable {
+    case path
+    case selection
+    case originTarget
+    case frameRequired
+    case framed
+    case outsideSheet
+    /// Plotted and remaining parts, with the head marker while the plotter reports a position.
+    case progress
+    /// Plotted and remaining parts with no live position.
+    case frozen
+}
+
+public enum WorkspaceLayout: String, Equatable, Sendable {
+    case device, chooseArtwork, prepareOverview, placement, paperOrigin, penLayer, check, plot
+}
+
+public struct StopConfirmation: Equatable, Sendable {
+    public var eyebrow: String
+    public var title: String
+    public var body: String
+    public var fileName: String
+    public var stateLine: String
+    public var keepTitle: String
+    public var stopTitle: String
+}
+
+/// One screen of the workspace: what to say and which controls are live.
+public struct WorkspaceScreen: Equatable, Sendable {
+    /// Stable name, e.g. `plot.connectionLost`.
+    public var id: String
+    public var layout: WorkspaceLayout
+    public var eyebrow: String
+    public var title: String
+    public var subtitle: String
+    public var badge: Badge?
+    public var checklistEyebrow = ""
+    public var checklistTitle = ""
+    public var checklist: [ChecklistRow] = []
+    public var deviceRows: [InfoRow] = []
+    public var callout: Callout?
+    public var legend: [LegendItem] = []
+    public var preview: PreviewStyle = .path
+    public var progress: ProgressPanel?
+    public var bar: ActionBar
+
+    public init(
+        id: String,
+        layout: WorkspaceLayout,
+        eyebrow: String,
+        title: String,
+        subtitle: String,
+        bar: ActionBar
+    ) {
+        self.id = id
+        self.layout = layout
+        self.eyebrow = eyebrow
+        self.title = title
+        self.subtitle = subtitle
+        self.bar = bar
+    }
+}
+
+public struct SidebarRow: Equatable, Sendable, Identifiable {
+    public var stage: WorkspaceStage
+    public var marker: String
+    public var selected: Bool
+    public var enabled: Bool
+
+    public var id: Int { stage.rawValue }
+}
+
+/// The parts that stay on screen across every stage.
+public struct WorkspaceChrome: Equatable, Sendable {
+    public var connection: Badge
+    public var emergencyStopEnabled: Bool
+    public var rows: [SidebarRow]
+    public var deviceToolsEnabled: Bool
+}
