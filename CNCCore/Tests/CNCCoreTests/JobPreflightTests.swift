@@ -191,7 +191,22 @@ final class JobPreflightTests: XCTestCase {
             requireSoftLimits: true
         )
         XCTAssertFalse(report.okToStart)
-        XCTAssertTrue(report.issues.contains { $0.message.contains("WCO") })
+        // The finding is about the plotter's report, not the drawing.
+        let finding = report.issues.first { $0.message.contains("work offset") }
+        XCTAssertEqual(finding?.severity, .error)
+        XCTAssertEqual(finding?.scope, .machine)
+    }
+
+    func testFindingsAboutTheDrawingAreScopedToTheJob() {
+        let report = JobPreflight.assess(
+            gcode: "G21\nG90\nG0 X10 Y10\nG1 X500 Y10 F1000\n",
+            profile: .ta4,
+            machineState: "Alarm",
+            workZeroKnown: true
+        )
+        let errors = report.issues.filter { $0.severity == .error }
+        XCTAssertEqual(errors.first { $0.message.contains("exceed bed") }?.scope, .job)
+        XCTAssertEqual(errors.first { $0.message.contains("Alarm") }?.scope, .machine)
     }
 
     func testPreflightAllowsReliableWCOStatus() {

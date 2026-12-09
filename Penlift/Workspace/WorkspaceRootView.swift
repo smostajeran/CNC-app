@@ -1,0 +1,139 @@
+import CNCCore
+import SwiftUI
+
+/// The plot workspace: sidebar, the current stage or tool, and the overlays above them.
+/// Connection status and Emergency Stop live in the window toolbar on every screen.
+struct WorkspaceRootView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let inputs = model.workspaceInputs
+        let tool = model.activeDeviceTool
+        let chrome = Workspace.chrome(inputs, selected: tool == nil ? model.effectiveStage : nil)
+
+        WorkspaceBody(
+            chrome: chrome,
+            tool: tool,
+            screen: model.workspaceScreen,
+            stopDialog: model.showStopConfirmation ? Workspace.stopConfirmation(inputs) : nil
+        )
+            .preferredColorScheme(.light)
+            .toolbarBackground(Color.white, for: .windowToolbar)
+            .toolbarBackground(.visible, for: .windowToolbar)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    ConnectionChip(badge: chrome.connection)
+                    WorkspaceEmergencyStop(enabled: chrome.emergencyStopEnabled) { model.halt() }
+                }
+            }
+            .onAppear { model.refreshPorts() }
+            .onOpenURL { model.openArtwork(url: $0) }
+            .alert("Something went wrong", isPresented: Binding(
+                get: { model.lastError != nil },
+                set: { if !$0 { model.lastError = nil } }
+            )) {
+                Button("OK", role: .cancel) { model.lastError = nil }
+            } message: {
+                Text(model.lastError ?? "")
+            }
+            .alert("Reset machine settings?", isPresented: $model.confirmFactoryReset) {
+                Button("Cancel", role: .cancel) {}
+                Button("Reset to factory", role: .destructive) { model.performFactoryReset() }
+            } message: {
+                Text("This restores the controller’s factory numbers. Drawing size and speed may change — run Check machine afterward.")
+            }
+            .alert("Recover autosave?", isPresented: $model.showAutosaveRecoveryAlert) {
+                Button("Recover") { model.acceptAutosaveRecovery() }
+                Button("Discard", role: .destructive) { model.discardAutosaveRecovery() }
+            } message: {
+                Text("A newer autosave was found. Recover unsaved work, or discard it?")
+            }
+            .confirmationDialog(
+                "Home X and Y to the end switches?",
+                isPresented: $model.confirmHomeXY,
+                titleVisibility: .visible
+            ) {
+                Button("Home X/Y") { model.homeXY() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The gantry will move until both end buttons click. Keep hands clear and remove anything that could snag the rails.")
+            }
+            .sheet(isPresented: $model.showCalibrationWizard) {
+                CalibrationWizardView()
+                    .environmentObject(model)
+                    .frame(minWidth: 860, minHeight: 580)
+            }
+    }
+}
+
+/// Sidebar plus content. Separate from the root so it can be drawn without a window.
+struct WorkspaceBody: View {
+    @EnvironmentObject private var model: AppModel
+    let chrome: WorkspaceChrome
+    let tool: DeviceTool?
+    let screen: WorkspaceScreen
+    let stopDialog: StopConfirmation?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // Compose needs the full width for its three panes.
+            if tool != .compose {
+                WorkspaceSidebar(
+                    chrome: chrome,
+                    activeTool: tool,
+                    select: { model.select(stage: $0) },
+                    openTool: { model.openTool($0) }
+                )
+            }
+            ZStack {
+                WS.window
+                if let tool {
+                    DeviceToolHost(tool: tool)
+                } else {
+                    WorkspaceStageView(screen: screen)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                notice
+                    .padding(.top, 16)
+                    .padding(.trailing, 26)
+            }
+        }
+        .background(WS.window)
+        .overlay {
+            if let stopDialog {
+                StopConfirmationOverlay(
+                    dialog: stopDialog,
+                    keep: { model.showStopConfirmation = false },
+                    stop: { model.stopRun() }
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var notice: some View {
+        if let warning = model.motionWarning {
+            let title = model.noticeTitle.isEmpty ? "Notice" : model.noticeTitle
+            let serious = title == "Emergency stop" || title == "Machine locked"
+            WorkspaceNotice(
+                title: title,
+                message: warning,
+                tone: serious ? .danger : .warning,
+                actionTitle: model.isAlarm && !model.isUnlocking ? "Unlock" : nil,
+                action: model.isAlarm && !model.isUnlocking ? { model.unlock() } : nil,
+                dismiss: { model.motionWarning = nil }
+            )
+        } else if let message = model.penChangeMessage, !(model.run?.isActive ?? false) {
+            let canQueue = model.batch.remainingCount > 0 && model.allowsManualCommands
+            WorkspaceNotice(
+                title: model.batch.pages.isEmpty ? "Pen change" : "Batch",
+                message: message,
+                tone: .info,
+                actionTitle: canQueue ? "Queue next page" : nil,
+                action: canQueue ? { model.queueNextBatchPage() } : nil,
+                dismiss: { model.penChangeMessage = nil }
+            )
+        }
+    }
+}

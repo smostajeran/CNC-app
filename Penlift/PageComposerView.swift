@@ -7,7 +7,6 @@ import CNCCore
 /// Integrates precision millimetre editing without the alternate three-panel shell.
 struct PageComposerView: View {
     @EnvironmentObject private var model: AppModel
-    var onPreflightRun: (() -> Void)? = nil
     @State private var showLayoutTools = false
     @State private var showSelectedInspector = true
     @State private var isDragging = false
@@ -649,18 +648,9 @@ struct PageComposerView: View {
                     .foregroundStyle(Theme.inkMuted)
             }
             Spacer()
-            Button("Frame Page") { model.framePage() }
-                .disabled(!model.canPreflightRun || !model.allowsManualCommands)
-            Button("Preflight & Run") {
-                model.applyPageToJob()
-                if model.mode == .run,
-                   model.composedPage != nil,
-                   !model.hasBlockingTextOverflow,
-                   model.pageFitsBed {
-                    onPreflightRun?()
-                }
-            }
+            Button("Run preflight") { model.applyPageToJob() }
                 .buttonStyle(.borderedProminent)
+                .help("Check this page against the plotter. Framing and Start are on the Check stage.")
                 .disabled(!model.canPreflightRun)
                 .accessibilityIdentifier("compose.preflight-run")
         }

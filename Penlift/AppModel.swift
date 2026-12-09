@@ -4,10 +4,6 @@ import AppKit
 import CNCCore
 import UniformTypeIdentifiers
 
-enum PenliftMode: String, CaseIterable {
-    case setup, compose, run
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     @Published var ports: [SerialPortInfo] = []
@@ -61,11 +57,10 @@ final class AppModel: ObservableObject {
     /// X/Y successfully homed on this USB connection. Cleared after E-Stop / disconnect.
     @Published var xyHomedThisSession = false
     /// Waiting for Idle after `$H` before trusting machine coordinates.
-    private var awaitingHomeCompletion = false
+    var awaitingHomeCompletion = false
     /// Latched once Homing/Run is observed after `$H` — Idle alone must not fake success.
     private var homeCycleObserved = false
 
-    @Published var mode: PenliftMode = .setup
     @Published var showDiagnostics = false
     @Published var workZeroKnown = false
     @Published var svgPlacement: SVGPlacementMode = .originalSize
@@ -96,9 +91,44 @@ final class AppModel: ObservableObject {
     @Published var pendingAutosaveRecovery: PenliftProject?
     @Published var showAutosaveRecoveryAlert = false
 
-    private let client = GRBLClient()
-    private let coordinator: CommandCoordinator
-    private let runner = JobRunner()
+    // Plot workspace
+    @Published var stage: WorkspaceStage = .connect
+    @Published var prepareTool: PrepareTool = .overview
+    @Published var deviceTool: DeviceTool?
+    /// The frame pass or plot started from the workspace. Nil for calibration jobs.
+    @Published var run: PlotRun?
+    @Published var showStopConfirmation = false
+    @Published var paperOriginConfirmed = false
+    /// A status report has arrived on this connection.
+    @Published var controllerResponded = false
+    /// The port is open but status requests have gone unanswered.
+    @Published var controllerQuiet = false
+    @Published var frameGate = FrameGate()
+    @Published var artworkFit: ArtworkFit = .noArtwork
+    /// The drawing in bed coordinates, including parts that overflow the sheet.
+    @Published var artworkPreview: PlotJob?
+    @Published var artworkDrawBounds: PlotBounds?
+    /// Bounds of the element being placed, measured from the paper origin.
+    @Published var placementBounds: PlotBounds?
+    @Published var jobIssues: [String] = []
+    @Published var machineIssues: [String] = []
+    @Published var fileArtwork: FileArtwork?
+    /// The job being plotted, parsed once at Start so the preview can follow acknowledged lines.
+    @Published var runParse: GCodeParseResult?
+    /// The same job reduced for drawing, split into plotted and remaining parts as it runs.
+    @Published var runPreviewJob: PlotJob?
+    @Published var confirmHomeXY = false
+    var runLineCount = 0
+    var plotSignature = ""
+    var frameSignatureInFlight: String?
+    var linkWatchdog = LinkWatchdog()
+    /// When the link watchdog started tolerating an expected silence (homing, unlock, probe).
+    var quietAllowedSince: TimeInterval?
+    var lastMachineReady = false
+
+    let client = GRBLClient()
+    let coordinator: CommandCoordinator
+    let runner = JobRunner()
     private var previewTask: Task<Void, Never>?
     private var statusTimer: Timer?
     private var fileWatchSource: DispatchSourceFileSystemObject?
@@ -183,6 +213,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.status = status
                 self.runner.noteStatus(status)
+                self.workspaceHeardStatus(status)
                 let alarm = status.state.localizedCaseInsensitiveContains("alarm")
                 let idle = status.state.localizedCaseInsensitiveContains("idle")
                 if self.awaitingHomeCompletion {
@@ -200,6 +231,7 @@ final class AppModel: ObservableObject {
                         self.awaitingHomeCompletion = false
                         self.homeCycleObserved = false
                         self.xyHomedThisSession = true
+                        self.frameGate.invalidate()
                         self.console.append("--- Homing complete — machine position trusted for Start ---")
                         // Compose emits bed coordinates from the homed corner. Sync G54 here so
                         // WPos matches MPos — otherwise an old work offset drives jobs off the bed.
@@ -245,19 +277,28 @@ final class AppModel: ObservableObject {
                     self.awaitingHomeCompletion = false
                     self.homeCycleObserved = false
                 }
+                self.workspaceConnectionChanged(state)
                 self.updateStatusPolling()
             }
         }
         runner.onProgress = { [weak self] progress, state in
             Task { @MainActor in
-                self?.streamProgress = progress
-                self?.streamState = state
+                guard let self else { return }
+                self.streamProgress = progress
+                self.streamState = state
                 if state == .running {
-                    self?.penChangeMessage = nil
+                    self.penChangeMessage = nil
                 }
-                if state == .completed {
-                    self?.markCurrentBatchPageCompleted()
+                // A finished frame pass has not plotted the page.
+                if state == .completed, self.run?.kind != .frame {
+                    self.markCurrentBatchPageCompleted()
                 }
+                self.workspaceStreamReported(state, progress: progress)
+            }
+        }
+        runner.onStopOutcome = { [weak self] outcome in
+            Task { @MainActor in
+                self?.workspaceStopResolved(outcome)
             }
         }
         runner.onPenChange = { [weak self] in
@@ -295,6 +336,8 @@ final class AppModel: ObservableObject {
         motionWarning = nil
         noticeTitle = "Check power"
         connectionState = .connecting
+        controllerResponded = false
+        controllerQuiet = false
         UserDefaults.standard.set(selectedPort, forKey: Self.portKey)
         UserDefaults.standard.set(baudRate, forKey: Self.baudKey)
         let path = selectedPort
@@ -308,8 +351,8 @@ final class AppModel: ObservableObject {
                     self.xyHomedThisSession = false
                     self.awaitingHomeCompletion = false
                     self.homeCycleObserved = false
+                    // The Connect stage shows what is still unconfirmed; no separate notice.
                     self.noticeTitle = "Check power"
-                    self.motionWarning = "USB linked. Confirm 12 V power, then Move → Home X/Y before Start. Soft limits must be on after a successful Home."
                     self.requestStatus()
                 }
             } catch {
@@ -328,6 +371,7 @@ final class AppModel: ObservableObject {
         default:
             break
         }
+        workspaceLinkClosed()
         coordinator.endStreaming()
         client.disconnect()
         connectionState = .disconnected
@@ -412,6 +456,7 @@ final class AppModel: ObservableObject {
         xyHomedThisSession = false
         awaitingHomeCompletion = false
         homeCycleObserved = false
+        frameGate.invalidate()
         guard isConnected else {
             lastError = "Connect first"
             return
@@ -491,6 +536,7 @@ final class AppModel: ObservableObject {
     /// Emergency stop: cancel any job, feed-hold, then soft-reset the controller.
     func halt() {
         penChangeMessage = nil
+        workspaceEmergencyStopped()
         runner.cancel()
         // Position may be wrong after a mid-motion reset — block Start until re-homed.
         xyHomedThisSession = false
@@ -586,8 +632,12 @@ final class AppModel: ObservableObject {
             )
             return
         }
+        checkpointDocument()
         page.bedOriginX = min(max(0, x), maxX)
         page.bedOriginY = min(max(0, y), maxY)
+        paperOriginConfirmed = true
+        // The job is emitted in bed coordinates, so it has to follow the sheet.
+        recomposePage()
         calibrationNote = String(
             format: "Paper corner at bed (%.1f, %.1f) mm. G54 stays at Home — jobs will not offset past the bed.",
             page.bedOriginX, page.bedOriginY
@@ -1113,24 +1163,6 @@ final class AppModel: ObservableObject {
         jobURL = nil
         stopFileWatch()
         applyJobText(text, isSVG: isSVG)
-    }
-
-    func pasteFromClipboard() {
-        let pb = NSPasteboard.general
-        if let types = pb.types, types.contains(.init("public.svg-image")) || types.contains(.html),
-           let str = pb.string(forType: .string) ?? pb.string(forType: .html),
-           str.contains("<svg") {
-            loadJob(text: str, name: "Clipboard.svg", isSVG: true)
-            return
-        }
-        if let str = pb.string(forType: .string) {
-            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.contains("<svg") {
-                loadJob(text: trimmed, name: "Clipboard.svg", isSVG: true)
-            } else {
-                loadJob(text: trimmed, name: "Clipboard.gcode", isSVG: false)
-            }
-        }
     }
 
     func exportInkscapeTemplate() {
@@ -1890,6 +1922,7 @@ final class AppModel: ObservableObject {
     }
 
     func recomposePage() {
+        defer { refreshWorkspaceArtwork() }
         // Quietly replace ISO A4 297×210 (etc.) before compose so Start/preview are not blocked.
         var migrated = page
         if migrated.migrateFormatToFitBed(machine) {
@@ -1925,7 +1958,10 @@ final class AppModel: ObservableObject {
             previewJob = composed.job.simplified()
             jobText = composed.gcode
             jobName = page.name
-            runner.loadGCode(jobText)
+            // Never swap the streamer's lines under a job that is running.
+            if !coordinator.isJobActive, !(run?.isActive ?? false) {
+                runner.loadGCode(jobText)
+            }
             preflightReport = assessJobPreflight(gcode: jobText)
             if composed.hasBlockingOverflow {
                 lastError = composed.warnings.first ?? "Text overflow — resolve before plotting"
@@ -1935,6 +1971,12 @@ final class AppModel: ObservableObject {
         } catch let error as PageComposerError where error == .emptyPage {
             composedPage = nil
             // Footer already prompts for content; no modal.
+        } catch PageComposerError.outOfPage {
+            // Not an error to interrupt with: the workspace shows the overflow on the
+            // sheet and keeps framing locked until the artwork fits.
+            composedPage = nil
+        } catch PageComposerError.pageDoesNotFitBed {
+            composedPage = nil
         } catch {
             composedPage = nil
             lastError = error.localizedDescription
@@ -1963,17 +2005,13 @@ final class AppModel: ObservableObject {
             lastError = "Resolve text overflow before plotting. This cannot be bypassed."
             return
         }
-        mode = .run
-    }
-
-    func framePage() {
-        recomposePage()
-        guard let composed = composedPage else {
-            lastError = emptyComposeRunHelp
-            return
+        // A finished run belongs to the previous sheet.
+        if run?.isActive != true {
+            run = nil
+            runParse = nil
+            runPreviewJob = nil
         }
-        loadJob(text: composed.frameGCode, name: "Frame-\(page.format.id).gcode", isSVG: false)
-        mode = .run
+        openCheck()
     }
 
     func importCSVForBatch() {
@@ -2210,7 +2248,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Start-grade preflight: homing, soft limits, and machine-space travel envelope.
-    private func assessJobPreflight(gcode: String) -> JobPreflightReport {
+    func assessJobPreflight(gcode: String) -> JobPreflightReport {
         JobPreflight.assess(
             gcode: gcode,
             profile: machine,
@@ -2226,26 +2264,32 @@ final class AppModel: ObservableObject {
         )
     }
 
-    func frameJob() {
-        let parse = preflightReport?.parse
-            ?? GCodeParser.parse(jobText, defaultFeed: machine.drawFeed, defaultRapid: machine.jogFeed)
-        let gcode = JobPreflight.frameGCode(bounds: parse.bounds, profile: machine)
-        loadJob(text: gcode, name: "Frame.gcode", isSVG: false)
+    /// Streams the loaded job. Used by the calibration wizard's boundary test; the
+    /// workspace starts plots through `startPlot()`, which adds the frame-pass gate.
+    @discardableResult
+    func startJob() -> Bool {
+        if run?.isActive == true {
+            lastError = "Stop or finish the current job first."
+            return false
+        }
+        run = nil
+        return startStream(gcode: jobText)
     }
 
-    func startJob() {
+    /// Preflights and streams `gcode`. Returns false, with `lastError` set, when it did not start.
+    func startStream(gcode: String) -> Bool {
         guard isConnected else {
             lastError = "Connect first"
-            return
+            return false
         }
         if let msg = pageFitBlockingMessage {
             lastError = msg
-            return
+            return false
         }
         // Text overflow is a hard blocker and cannot be bypassed by allowStartDespiteWarnings.
         if hasBlockingTextOverflow {
             lastError = "Resolve text overflow before plotting. This cannot be bypassed."
-            return
+            return false
         }
         // Direction for streamed G0/G1 comes only from controller `$3`. Keep it in sync
         // before any motion so jog calibration and Start cannot disagree.
@@ -2253,23 +2297,25 @@ final class AppModel: ObservableObject {
             try coordinator.setSetting("$3", value: Double(machine.directionInvertMask))
         } catch {
             lastError = "Could not sync axis direction ($3) before Start: \(error.localizedDescription)"
-            return
+            return false
         }
         try? coordinator.requestStatus()
-        let report = assessJobPreflight(gcode: jobText)
+        let report = assessJobPreflight(gcode: gcode)
         preflightReport = report
         if !report.okToStart {
             lastError = report.issues.first(where: { $0.severity == .error })?.message
                 ?? "Preflight failed"
-            return
+            return false
         }
         // Soft preflight warnings may be allowed; text overflow never is.
         penChangeMessage = nil
-        runner.loadGCode(jobText)
+        runner.loadGCode(gcode)
         do {
             try runner.start()
+            return true
         } catch {
             lastError = error.localizedDescription
+            return false
         }
     }
 
@@ -2279,10 +2325,6 @@ final class AppModel: ObservableObject {
             penChangeMessage = nil
         }
         runner.resume()
-    }
-    func cancelJob() {
-        penChangeMessage = nil
-        runner.cancel()
     }
 
     func setWatchJobFile(_ enabled: Bool) {
@@ -2294,7 +2336,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func rememberRecent(_ url: URL) {
+    func rememberRecent(_ url: URL) {
         var list = recentJobs.filter { $0 != url.path }
         list.insert(url.path, at: 0)
         if list.count > 8 { list = Array(list.prefix(8)) }
@@ -2311,6 +2353,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.isConnected else { return }
                 self.requestStatus()
+                self.workspaceTick()
             }
         }
     }
@@ -2339,7 +2382,7 @@ final class AppModel: ObservableObject {
         source.resume()
     }
 
-    private func stopFileWatch() {
+    func stopFileWatch() {
         fileWatchSource?.cancel()
         fileWatchSource = nil
         fileWatchFD = -1

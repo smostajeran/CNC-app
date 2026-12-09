@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Liquid Glass–inspired panel (frosted material + tint; morphs with LiquidBackground).
+/// Frosted panel with a tint, used by the device tools and the composer.
 struct GlassPanel<Content: View>: View {
     var tint: Color? = nil
     var padding: CGFloat = 20
