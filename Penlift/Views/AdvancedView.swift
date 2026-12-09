@@ -12,13 +12,34 @@ struct AdvancedView: View {
                     Text("Advanced")
                         .font(Theme.stepTitleFont)
                         .foregroundStyle(Theme.ink)
-                    Text("Recovery tools and raw commands. Most people can ignore this after Setup works.")
+                    Text("Recovery tools and raw commands. Most people can ignore this once the plotter connects.")
                         .font(Theme.bodyFont)
                         .foregroundStyle(.secondary)
                     Text("Build \(BuildInfo.displayLabel)")
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                }
+
+                GlassPanel {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Controller check")
+                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        FirmwareFriendlyView(assessment: model.firmwareAssessment)
+                        HStack(spacing: 10) {
+                            Button("Check machine") { model.probe() }
+                                .disabled(!model.isConnected || !model.allowsManualCommands)
+                                .help("Ask the controller for its firmware version and settings")
+                            Spacer()
+                            Text("Baud rate")
+                                .font(Theme.captionFont)
+                                .foregroundStyle(.secondary)
+                            TextField("", value: $model.baudRate, format: .number.grouping(.never))
+                                .frame(width: 90)
+                                .disabled(model.isConnected)
+                                .help("Serial speed used the next time you connect. Leave at 115200 unless the controller was reconfigured.")
+                        }
+                    }
                 }
 
                 GlassPanel {

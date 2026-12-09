@@ -6,13 +6,18 @@ struct PenliftApp: App {
 
     var body: some Scene {
         WindowGroup("Penlift") {
-            ContentView()
+            WorkspaceRootView()
                 .environmentObject(model)
-                .frame(minWidth: 1100, minHeight: 720)
+                // The reference layout is 1100 × 720 under the toolbar. Smaller windows
+                // stack the inspector under the preview and scroll; the action bar,
+                // the sidebar and Emergency Stop stay in place.
+                .frame(minWidth: 820, idealWidth: 1100, minHeight: 560, idealHeight: 720)
         }
+        .defaultSize(width: 1100, height: 720)
+        .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
             CommandGroup(after: .pasteboard) {
-                Button("Paste Job") { model.pasteFromClipboard() }
+                Button("Paste Artwork") { model.pasteArtwork() }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                 Button("Export Inkscape Template…") { model.exportInkscapeTemplate() }
             }
