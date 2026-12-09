@@ -395,6 +395,13 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertFalse(chrome.emergencyStopEnabled)
         XCTAssertEqual(chrome.rows[0].marker, "01", "a lost plotter is not shown as connected")
 
+        // Reconnecting does not make the run resumable.
+        var back = plotting(0.47) { $0.linkLost(portOpen: false, now: 380) }
+        back.motorPowerConfirmed = false
+        let afterReconnect = Workspace.plot(back)
+        XCTAssertEqual(afterReconnect.bar.button(.resumePlot)?.enabled, false)
+        XCTAssertEqual(afterReconnect.bar.buttons.last?.action, .returnToPreflight)
+
         // A silent controller on an open port: Emergency Stop is still sent, with a caveat.
         var quiet = plotting(0.47) { $0.linkLost(portOpen: true, now: 380) }
         quiet.link = .notResponding

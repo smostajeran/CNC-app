@@ -1028,12 +1028,19 @@ public enum Workspace {
             panel.badge = Badge(portOpen ? "Not responding" : "Offline", .danger)
             panel.line = "No live position available"
             panel.rows = [InfoRow("Last elapsed", clock(run.elapsed)), InfoRow("Remaining", "Unknown"), paper]
+            // Once the plotter answers again the run still cannot continue: its position
+            // and buffered moves were lost with the link.
+            let reconnected = inputs.link == .connected && inputs.controllerResponded
             screen.bar = ActionBar(
                 "Resume unavailable",
-                "Check the connection and confirm the plotter state before continuing.",
+                reconnected
+                    ? "The plotter is back, but this run can't be resumed. Start a new run from preflight."
+                    : "Check the connection and confirm the plotter state before continuing.",
                 [
                     BarButton(.resumePlot, "Resume plot", enabled: false),
-                    BarButton(.checkConnection, "Check connection", role: .primary),
+                    reconnected
+                        ? BarButton(.returnToPreflight, "Return to preflight", role: .primary)
+                        : BarButton(.checkConnection, "Check connection", role: .primary),
                 ]
             )
 
