@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MoveView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     var onContinue: () -> Void
     @State private var confirmHomeXY = false
 
@@ -20,7 +21,9 @@ struct MoveView: View {
                 if !model.isConnected {
                     HelpCard(
                         title: "Connect first",
-                        message: "Go back to Setup, choose the USB cable, and tap Connect.",
+                        message: model.linkMedium == .usb
+                            ? "Go back to Setup, choose the USB cable, and tap Connect."
+                            : "Go back to Connect, enter the bridge address, and tap Connect.",
                         tone: .caution
                     )
                 } else if model.isAlarm {
@@ -34,7 +37,7 @@ struct MoveView: View {
                 } else if !model.motorsPowerConfirmed {
                     HelpCard(
                         title: "Confirm 12 V motor power",
-                        message: "USB can show Connected while motors are unpowered. Confirm the adapter and POWER LED before Home X/Y — missed steps spoil calibration.",
+                        message: "\(model.linkSubject) can show Connected while motors are unpowered. Confirm the adapter and POWER LED before Home X/Y — missed steps spoil calibration.",
                         tone: .caution,
                         actionTitle: "Motors powered",
                         onAction: { model.confirmMotorsPowered(true) }
@@ -42,8 +45,12 @@ struct MoveView: View {
                 }
 
                 GlassEffectContainer {
-                    HStack(alignment: .top, spacing: 16) {
-                        GlassPanel(tint: Theme.steel.opacity(0.12), padding: 24) {
+                    // Side by side where there is room; one above the other on a phone.
+                    let panels = compact
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                        : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                    panels {
+                        GlassPanel(tint: Theme.steel.opacity(0.12), padding: compact ? 16 : 24) {
                             VStack(spacing: 16) {
                                 Text("Step size")
                                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
@@ -138,7 +145,7 @@ struct MoveView: View {
                                 Text(paperOriginLabel)
                                     .font(Theme.captionFont.weight(.semibold))
                                     .foregroundStyle(Theme.ink)
-                                Text("If nothing moves, check the 12V adapter and blue power switch — USB can connect while motors are off.")
+                                Text("If nothing moves, check the 12V adapter and blue power switch — \(model.linkMedium == .usb ? "USB" : "the network link") can connect while motors are off.")
                                     .font(Theme.captionFont)
                                     .foregroundStyle(Theme.inkMuted)
                                 Text("1) Home X/Y (auto-syncs work zero). 2) Jog to the paper’s bottom-left. 3) Paper corner is here. Soft limits ($20) after a good Home — before Start.")
@@ -180,10 +187,11 @@ struct MoveView: View {
                     }
                 }
             }
-            .padding(28)
+            .padding(compact ? 14 : 28)
             .frame(maxWidth: 900, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .touchControlDefaults()
     }
 
     private var jogPad: some View {
@@ -221,6 +229,8 @@ struct MoveView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .frame(width: 72, height: 56)
         }
         .buttonStyle(.bordered)

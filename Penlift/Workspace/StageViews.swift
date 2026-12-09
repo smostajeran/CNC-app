@@ -5,9 +5,38 @@ import UniformTypeIdentifiers
 /// One stage of the workspace: heading, preview card, inspector and action bar.
 struct WorkspaceStageView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     let screen: WorkspaceScreen
 
     var body: some View {
+        if compact {
+            compactBody
+        } else {
+            regularBody
+        }
+    }
+
+    /// One scrolling column with the heading inside it, and the actions pinned below.
+    private var compactBody: some View {
+        VStack(spacing: 0) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 14) {
+                    WorkspaceHeading(screen: screen)
+                    primaryCard
+                    inspectorCard
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 16)
+                .padding(.bottom, 12)
+            }
+            WorkspaceActionBar(bar: screen.bar) { model.perform($0) }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var regularBody: some View {
         VStack(alignment: .leading, spacing: 18) {
             WorkspaceHeading(screen: screen)
 
@@ -144,7 +173,16 @@ private struct DeviceCardContent: View {
 
 private struct ImportCardContent: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     @State private var targeted = false
+
+    private var prompt: String {
+        WS.touch ? "Open an SVG or G-code file" : "Drop an SVG or G-code file"
+    }
+
+    private var hint: String {
+        WS.touch ? "Choose one from Files, or drop it here." : "Or choose a file from your Mac."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -154,17 +192,20 @@ private struct ImportCardContent: View {
                     .foregroundColor(WS.accent)
                     .frame(width: 58, height: 58)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
-                Text("Drop an SVG or G-code file")
+                Text(prompt)
                     .font(WS.font(19, .semibold))
                     .foregroundColor(WS.ink)
-                Text("Or choose a file from your Mac.")
+                    .multilineTextAlignment(.center)
+                Text(hint)
                     .font(WS.font(13))
                     .foregroundColor(WS.steel)
+                    .multilineTextAlignment(.center)
                 Button("Choose file…") { model.perform(.chooseFile) }
                     .buttonStyle(WorkspaceButtonStyle(kind: .primary))
             }
+            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 345)
+            .frame(minHeight: compact ? 230 : 345)
             .background(
                 RoundedRectangle(cornerRadius: 10)
                     .fill(targeted ? Color(hex: 0xE3E9FB) : Color(hex: 0xEEF1F8))
@@ -270,6 +311,25 @@ private struct DeviceInspector: View {
                     .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
                     .disabled(model.run?.isActive == true)
             }
+        } else if model.linkMedium == .network {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Bridge address")
+                    .font(WS.font(11, .medium))
+                    .foregroundColor(WS.steel)
+                TextField("192.168.4.1:23", text: $model.bridgeAddress)
+                    .textFieldStyle(.roundedBorder)
+                    .font(WS.font(13))
+                    .addressEntry()
+                    .disabled(model.connectionState == .connecting)
+                    .accessibilityLabel("Bridge address")
+                Text(
+                    "iPhone and iPad apps cannot open a USB serial cable, so Penlift reaches the "
+                        + "controller through a serial-to-Wi-Fi bridge. Port 23 is used when none is given."
+                )
+                .font(WS.font(11))
+                .foregroundColor(WS.steel)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         } else if model.ports.count > 1 {
             VStack(alignment: .leading, spacing: 4) {
                 Text("USB cable")
@@ -288,12 +348,16 @@ private struct DeviceInspector: View {
     }
 
     private var connectedPortName: String {
-        model.ports.first { $0.path == model.selectedPort }?.name ?? "USB serial"
+        if model.linkMedium == .network {
+            return model.bridgeEndpoint?.label ?? "Network bridge"
+        }
+        return model.ports.first { $0.path == model.selectedPort }?.name ?? "USB serial"
     }
 }
 
 private struct CreateArtworkInspector: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     let screen: WorkspaceScreen
 
     var body: some View {
@@ -308,11 +372,14 @@ private struct CreateArtworkInspector: View {
             "Draw directly on the ink canvas.",
             "Open ink canvas"
         ) { model.openTool(.inkCanvas) }
-        option(
-            "Build a page",
-            "Combine artwork, text, and shapes.",
-            "Open Compose"
-        ) { model.openTool(.compose) }
+        // The composer's three panes do not fit a phone-sized screen.
+        if !compact {
+            option(
+                "Build a page",
+                "Combine artwork, text, and shapes.",
+                "Open Compose"
+            ) { model.openTool(.compose) }
+        }
     }
 
     private func option(
@@ -370,6 +437,7 @@ private struct PaperPicker: View {
 
 private struct PaperAndPenInspector: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     let screen: WorkspaceScreen
 
     var body: some View {
@@ -406,7 +474,7 @@ private struct PaperAndPenInspector: View {
             Button("Pen settings") { model.perform(.penSettings) }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
         }
-        if inputs.artwork?.isGCodeFile == false {
+        if inputs.artwork?.isGCodeFile == false, !compact {
             Button("Edit in Compose") { model.openTool(.compose) }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
                 .help("Add text, shapes or more artwork to this page")
@@ -561,6 +629,7 @@ private struct PaperOriginInspector: View {
 
 private struct PenLayerInspector: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.workspaceCompact) private var compact
     let screen: WorkspaceScreen
 
     var body: some View {
@@ -602,13 +671,16 @@ private struct PenLayerInspector: View {
                 edit { $0.liftDelayMs = min(max(value, 0), 5_000) }
             }
         }
-        Button("Add pen layer") {
-            model.addPenLayer()
-            model.openTool(.compose)
+        // Artwork is assigned to a new layer in Compose, which needs a wider screen.
+        if !compact {
+            Button("Add pen layer") {
+                model.addPenLayer()
+                model.openTool(.compose)
+            }
+            .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
+            .disabled(model.isGCodeArtwork)
+            .help("Adds a layer and opens Compose, where artwork is assigned to it")
         }
-        .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
-        .disabled(model.isGCodeArtwork)
-        .help("Adds a layer and opens Compose, where artwork is assigned to it")
     }
 
     private func itemLabel(_ count: Int, selected: Bool) -> String {
