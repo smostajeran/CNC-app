@@ -41,7 +41,15 @@ struct DeviceToolHost: View {
                     studioCloseButton
                 }
                 HStack(alignment: .center, spacing: 9) {
-                    studioCloseButton
+                    if model.pageHasVisiblePlotContent {
+                        Text(title)
+                            .font(WS.font(17, .semibold))
+                            .foregroundColor(WS.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    } else {
+                        closeButton
+                    }
                     Spacer(minLength: 8)
                     StudioHeaderButtons()
                 }
@@ -122,7 +130,7 @@ struct DeviceToolHost: View {
         Text(
             model.canEditInkSketch
                 ? "This sketch is on the paper. Change it here, then choose Use sketch to update the artwork."
-                : "Draw on the white sheet: the grey area is the rest of the bed. "
+                : "Draw on the white sheet. The darker area is the rest of the bed. "
                     + "Use sketch puts the drawing on the paper, ready to place and plot."
         )
         .font(WS.font(12))

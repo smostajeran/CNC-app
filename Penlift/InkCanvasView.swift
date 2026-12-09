@@ -78,7 +78,9 @@ final class InkNSView: NSView {
 
         let bed = CGRect(x: origin.x, y: origin.y, width: bedW, height: bedH)
         if let sheet {
-            // The bed is shaded and the paper left white, so it is plain where a line will land.
+            // Only the paper is white, so it is plain where a line will land.
+            ctx.setFillColor(InkCanvasColors.surround)
+            ctx.fill(bounds)
             ctx.setFillColor(InkCanvasColors.bed)
             ctx.fill(bed)
             let corner = map(PlotPoint(x: sheet.minX, y: sheet.minY))
@@ -313,7 +315,9 @@ final class InkUIView: UIView {
         let origin = bedOrigin
         let bed = CGRect(x: origin.x, y: origin.y - bedH, width: bedW, height: bedH)
         if let sheet {
-            // The bed is shaded and the paper left white, so it is plain where a line will land.
+            // Only the paper is white, so it is plain where a line will land.
+            ctx.setFillColor(InkCanvasColors.surround)
+            ctx.fill(bounds)
             ctx.setFillColor(InkCanvasColors.bed)
             ctx.fill(bed)
             let corner = viewPoint(x: sheet.minX, y: sheet.maxY)
@@ -425,9 +429,10 @@ final class InkUIView: UIView {
 }
 #endif
 
-/// The ink canvas shades the bed and leaves the sheet of paper white.
+/// The ink canvas shades everything but the sheet of paper, and the bed darker than its surround.
 enum InkCanvasColors {
-    static let bed = CGColor(red: 0.93, green: 0.94, blue: 0.95, alpha: 1)
+    static let surround = CGColor(red: 0.955, green: 0.96, blue: 0.97, alpha: 1)
+    static let bed = CGColor(red: 0.87, green: 0.885, blue: 0.91, alpha: 1)
     static let paper = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
     static let paperEdge = CGColor(red: 0.42, green: 0.47, blue: 0.53, alpha: 1)
 }

@@ -183,7 +183,7 @@ struct WorkspaceBody: View {
         } else if let removed = model.removedArtwork, tool == nil {
             WorkspaceNotice(
                 title: "Artwork removed",
-                message: "“\(removed.name)” was taken off the page. The paper and pen settings are unchanged.",
+                message: "“\(removed.name)” is off the page. Paper and pen settings are unchanged.",
                 tone: .info,
                 actionTitle: "Undo",
                 action: { model.restoreRemovedArtwork() },
