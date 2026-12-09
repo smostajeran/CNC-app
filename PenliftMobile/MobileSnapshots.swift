@@ -73,7 +73,7 @@ enum MobileSnapshots {
         }
 
         var ok = true
-        for fixture in WorkspaceFixtures.all + WorkspaceFixtures.tools {
+        for fixture in WorkspaceFixtures.all + WorkspaceFixtures.tools + WorkspaceFixtures.studio {
             let model = fixture.build()
             for screen in screens {
                 model.hostDevice = screen.host

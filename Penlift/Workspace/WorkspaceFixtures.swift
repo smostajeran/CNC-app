@@ -106,6 +106,68 @@ enum WorkspaceFixtures {
         },
     ]
 
+    /// The design studio: an empty sheet, a template being edited, and each way of adding to it.
+    static let studio: [Fixture] = [
+        Fixture(name: "s01-studio-templates", small: true) {
+            let model = connected(base())
+            model.openStudio(.templates)
+            return model
+        },
+        Fixture(name: "s02-studio-text", small: true) {
+            let model = studioDesign("thank-you")
+            if let text = model.studioElements.first(where: {
+                if case .textBox = $0.kind { return true }
+                return false
+            }) {
+                model.studioSelect(text.id)
+            }
+            model.studioShow(.text)
+            return model
+        },
+        Fixture(name: "s03-studio-graphics") {
+            let model = studioDesign("birthday")
+            model.studioShow(.graphics)
+            if let star = DesignGraphics.graphic(id: "shape.star") ?? DesignGraphics.all.first {
+                model.studioAddGraphic(star)
+            }
+            return model
+        },
+        Fixture(name: "s04-studio-draw") {
+            let model = connected(base())
+            model.openStudio(.draw)
+            for row in 0..<3 {
+                let stroke = (0...60).map { step -> PlotPoint in
+                    let t = Double(step) / 60
+                    return PlotPoint(
+                        x: 50 + t * 190,
+                        y: 150 - Double(row) * 40 + 14 * sin(t * 4 * Double.pi + Double(row))
+                    )
+                }
+                model.studioAddStroke(stroke)
+            }
+            return model
+        },
+        Fixture(name: "s05-studio-picture") {
+            let model = studioDesign("sign")
+            model.studioShow(.picture)
+            return model
+        },
+        Fixture(name: "s06-studio-paper") {
+            let model = studioDesign("place-card")
+            model.studioShow(.page)
+            return model
+        },
+    ]
+
+    private static func studioDesign(_ templateID: String) -> AppModel {
+        let model = connected(base())
+        model.openStudio(.templates)
+        if let template = DesignTemplates.template(id: templateID) ?? DesignTemplates.all.first {
+            model.studioApplyTemplate(template)
+        }
+        return model
+    }
+
     private static func base() -> AppModel {
         let model = AppModel()
         model.machine = .ta4

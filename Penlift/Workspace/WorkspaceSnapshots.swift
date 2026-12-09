@@ -21,7 +21,7 @@ enum WorkspaceSnapshots {
             return false
         }
         var ok = true
-        for fixture in WorkspaceFixtures.all {
+        for fixture in WorkspaceFixtures.all + WorkspaceFixtures.studio {
             let model = fixture.build()
             ok = await write(model, "\(fixture.name)-1100x772", reference, directory) && ok
             if fixture.small {
