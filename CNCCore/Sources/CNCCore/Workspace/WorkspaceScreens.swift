@@ -27,6 +27,7 @@ public enum Workspace {
             let isSelected = stage == selected
             return SidebarRow(
                 stage: stage,
+                subtitle: stage.subtitle(over: inputs.medium),
                 marker: !isSelected && done ? "✓" : stage.number,
                 selected: isSelected,
                 enabled: locked == nil || locked == stage
@@ -51,36 +52,56 @@ public enum Workspace {
     // MARK: Connect
 
     public static func connect(_ inputs: WorkspaceInputs) -> WorkspaceScreen {
-        let usbOK = inputs.link == .connected
-        let controllerOK = usbOK && inputs.controllerResponded
-        let powerOK = usbOK && inputs.motorPowerConfirmed
+        let linkOK = inputs.link == .connected
+        let controllerOK = linkOK && inputs.controllerResponded
+        let powerOK = linkOK && inputs.motorPowerConfirmed
+        let network = inputs.medium == .network
+        let host = inputs.host
 
         var screen = WorkspaceScreen(
             id: "connect.offline",
             layout: .device,
             eyebrow: "01 / DEVICE",
             title: "Connect your plotter",
-            subtitle: "Check USB and motor power before moving the pen.",
-            bar: ActionBar(
-                "Device offline",
-                "Plug in a USB data cable, then scan for the plotter.",
-                [BarButton(.refreshCables, "Refresh cables", role: .primary)]
-            )
+            subtitle: network
+                ? "Check the network link and motor power before moving the pen."
+                : "Check USB and motor power before moving the pen.",
+            bar: network
+                ? ActionBar(
+                    "Device offline",
+                    "Enter the address of the plotter's network bridge, then connect.",
+                    [BarButton(.connect, "Connect", role: .primary, enabled: false)]
+                )
+                : ActionBar(
+                    "Device offline",
+                    "Plug in a USB data cable, then scan for the plotter.",
+                    [BarButton(.refreshCables, "Refresh cables", role: .primary)]
+                )
         )
         screen.checklistEyebrow = "BEFORE MOVING THE PEN"
         screen.checklistTitle = "Device checklist"
         screen.badge = Badge("Offline", .warning)
         screen.checklist = [
-            usbOK
-                ? .done("USB connection", "The Mac sees the plotter.")
-                : ChecklistRow("1", .neutral, "USB connection", "Plug a USB data cable directly into your Mac."),
+            network
+                ? (linkOK
+                    ? .done("Network link", "\(host.sentenceStart) reaches the plotter's bridge.")
+                    : ChecklistRow(
+                        "1", .neutral, "Network link",
+                        "Join the Wi-Fi network the plotter's serial bridge is on, then enter its address."
+                    ))
+                : (linkOK
+                    ? .done("USB connection", "\(host.sentenceStart) sees the plotter.")
+                    : ChecklistRow(
+                        "1", .neutral, "USB connection",
+                        "Plug a USB data cable directly into \(host == .mac ? "your Mac" : host.name)."
+                    )),
             powerOK
                 ? .done("12 V motor power", "Power confirmed separately.")
                 : ChecklistRow(
-                    usbOK ? "!" : "2",
-                    usbOK ? .warning : .neutral,
+                    linkOK ? "!" : "2",
+                    linkOK ? .warning : .neutral,
                     "12 V motor power",
-                    usbOK
+                    linkOK
                         ? "Switch on the 12 V adapter and check the controller's POWER light."
                         : "Switch on the 12 V adapter and check the POWER light."
                 ),
@@ -90,52 +111,66 @@ public enum Workspace {
         ]
         screen.deviceRows = [
             InfoRow("Bed travel", String(format: "%.0f × %.0f mm", inputs.bedWidthMm, inputs.bedHeightMm)),
-            InfoRow("USB serial", usbLabel(inputs)),
+            InfoRow(network ? "Network link" : "USB serial", linkLabel(inputs)),
             InfoRow("12 V motor power", powerOK ? "Confirmed" : "Not yet confirmed"),
         ]
-        screen.callout = Callout(
-            .warning,
-            "USB is not motor power",
-            "The Mac can see a plotter even when the motors have no power."
-        )
+        screen.callout = network
+            ? Callout(
+                .warning,
+                "A network link is not motor power",
+                "\(host.sentenceStart) can reach a plotter even when the motors have no power."
+            )
+            : Callout(
+                .warning,
+                "USB is not motor power",
+                "\(host.sentenceStart) can see a plotter even when the motors have no power."
+            )
 
         switch inputs.link {
         case .offline:
             if let port = inputs.portLabel {
                 screen.id = "connect.found"
-                screen.bar = ActionBar(
-                    "Plotter cable found",
-                    "\(port) · Connect to check the controller.",
-                    [BarButton(.refreshCables, "Refresh cables"), BarButton(.connect, "Connect", role: .primary)]
-                )
+                screen.bar = network
+                    ? ActionBar(
+                        "Bridge address set",
+                        "\(port) · Connect to check the controller.",
+                        [BarButton(.connect, "Connect", role: .primary)]
+                    )
+                    : ActionBar(
+                        "Plotter cable found",
+                        "\(port) · Connect to check the controller.",
+                        [BarButton(.refreshCables, "Refresh cables"), BarButton(.connect, "Connect", role: .primary)]
+                    )
             }
         case .fault(let message):
             screen.id = "connect.failed"
             screen.bar = ActionBar(
                 "Connection failed",
                 message,
-                [
-                    BarButton(.refreshCables, "Refresh cables"),
-                    BarButton(.connect, "Connect", role: .primary, enabled: inputs.portLabel != nil),
-                ]
+                (network ? [] : [BarButton(.refreshCables, "Refresh cables")])
+                    + [BarButton(.connect, "Connect", role: .primary, enabled: inputs.portLabel != nil)]
             )
         case .connecting:
             screen.id = "connect.connecting"
             screen.badge = Badge("Connecting", .info)
             screen.bar = ActionBar(
                 "Connecting…",
-                "Opening \(inputs.portLabel ?? "the serial port") and waiting for the controller.",
+                "Opening \(inputs.portLabel ?? (network ? "the network link" : "the serial port")) and waiting for the controller.",
                 [BarButton(.connect, "Connect", role: .primary, enabled: false)]
             )
         case .notResponding:
             screen.id = "connect.notResponding"
             screen.title = "Plotter not responding"
-            screen.subtitle = "The USB port is open, but the controller has stopped answering."
+            screen.subtitle = network
+                ? "The network link is open, but the controller has stopped answering."
+                : "The USB port is open, but the controller has stopped answering."
             screen.badge = Badge("Not responding", .danger)
             screen.callout = Callout(
                 .danger,
                 "Keep clear of the carriage",
-                "Penlift cannot confirm the plotter's state. Check the cable and the 12 V supply."
+                network
+                    ? "Penlift cannot confirm the plotter's state. Check the bridge, the Wi-Fi network and the 12 V supply."
+                    : "Penlift cannot confirm the plotter's state. Check the cable and the 12 V supply."
             )
             screen.bar = ActionBar(
                 "Controller not responding",
@@ -146,7 +181,9 @@ public enum Workspace {
             if !inputs.controllerResponded {
                 screen.id = "connect.awaitingController"
                 screen.title = "Check the controller"
-                screen.subtitle = "The Mac sees a serial device. Check that the plotter's controller answers."
+                screen.subtitle = network
+                    ? "\(host.sentenceStart) reached the bridge. Check that the plotter's controller answers."
+                    : "\(host.sentenceStart) sees a serial device. Check that the plotter's controller answers."
                 screen.badge = Badge("Not checked", .warning)
                 screen.bar = ActionBar(
                     "Controller not checked",
@@ -182,12 +219,14 @@ public enum Workspace {
             } else if !inputs.motorPowerConfirmed {
                 screen.id = "connect.powerUnconfirmed"
                 screen.title = "Confirm motor power"
-                screen.subtitle = "The Mac sees the TA-4. Confirm the separate 12 V supply before moving the pen."
+                screen.subtitle = "\(host.sentenceStart) \(network ? "reaches" : "sees") the TA-4. "
+                    + "Confirm the separate 12 V supply before moving the pen."
                 screen.badge = Badge("Power unconfirmed", .warning)
                 screen.callout = Callout(
                     .warning,
                     "Check the plotter in person",
-                    "USB connection alone does not confirm motor power. Confirm only after checking the POWER light."
+                    "\(network ? "A network link" : "USB connection") alone does not confirm motor power. "
+                        + "Confirm only after checking the POWER light."
                 )
                 screen.bar = ActionBar(
                     "Motion controls unavailable",
@@ -200,7 +239,9 @@ public enum Workspace {
             } else {
                 screen.id = "connect.ready"
                 screen.title = "Plotter connected"
-                screen.subtitle = "USB and motor power are confirmed. Choose what you want to plot."
+                screen.subtitle = network
+                    ? "The network link and motor power are confirmed. Choose what you want to plot."
+                    : "USB and motor power are confirmed. Choose what you want to plot."
                 screen.badge = Badge("Ready", .ok)
                 screen.callout = Callout(
                     .info,
@@ -220,9 +261,13 @@ public enum Workspace {
         return screen
     }
 
-    private static func usbLabel(_ inputs: WorkspaceInputs) -> String {
+    private static func linkLabel(_ inputs: WorkspaceInputs) -> String {
         switch inputs.link {
-        case .offline, .fault: return inputs.portLabel == nil ? "Not detected" : "Found, not connected"
+        case .offline, .fault:
+            if inputs.medium == .network {
+                return inputs.portLabel == nil ? "No address set" : "Not connected"
+            }
+            return inputs.portLabel == nil ? "Not detected" : "Found, not connected"
         case .connecting: return "Connecting…"
         case .connected: return "Connected"
         case .notResponding: return "Not responding"
@@ -537,7 +582,7 @@ public enum Workspace {
             return blocked(
                 "Connection and power",
                 "TA-4 connected. Motor power is not confirmed.",
-                "USB alone does not confirm motor power. Confirm it in Connect.",
+                "\(inputs.medium == .network ? "A network link" : "USB") alone does not confirm motor power. Confirm it in Connect.",
                 connectFix
             )
         }

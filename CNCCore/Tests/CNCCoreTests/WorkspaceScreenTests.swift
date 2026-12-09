@@ -109,6 +109,104 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertNil(check.bar.button(.startPlot))
     }
 
+    // MARK: Network link (iPhone and iPad)
+
+    private func overNetwork(_ inputs: WorkspaceInputs = WorkspaceInputs(), host: HostDevice = .iPhone) -> WorkspaceInputs {
+        var inputs = inputs
+        inputs.medium = .network
+        inputs.host = host
+        return inputs
+    }
+
+    func testNetworkOfflineAsksForABridgeAddressNotACable() {
+        var inputs = overNetwork()
+        var screen = Workspace.connect(inputs)
+        XCTAssertEqual(screen.id, "connect.offline")
+        XCTAssertEqual(screen.subtitle, "Check the network link and motor power before moving the pen.")
+        XCTAssertEqual(screen.checklist[0].title, "Network link")
+        XCTAssertEqual(screen.callout?.title, "A network link is not motor power")
+        XCTAssertEqual(screen.callout?.body, "This iPhone can reach a plotter even when the motors have no power.")
+        XCTAssertEqual(screen.deviceRows.map(\.label), ["Bed travel", "Network link", "12 V motor power"])
+        XCTAssertEqual(screen.deviceRows[1].value, "No address set")
+        XCTAssertEqual(titles(screen.bar), ["Connect"])
+        XCTAssertEqual(screen.bar.button(.connect)?.enabled, false, "there is nothing to connect to yet")
+        XCTAssertNil(screen.bar.button(.refreshCables), "there are no cables to scan for")
+
+        inputs.portLabel = "192.168.4.1:23"
+        screen = Workspace.connect(inputs)
+        XCTAssertEqual(screen.id, "connect.found")
+        XCTAssertEqual(screen.bar.title, "Bridge address set")
+        XCTAssertEqual(screen.bar.detail, "192.168.4.1:23 · Connect to check the controller.")
+        XCTAssertEqual(screen.bar.button(.connect)?.enabled, true)
+        XCTAssertEqual(screen.deviceRows[1].value, "Not connected")
+
+        inputs.link = .fault("Could not connect to 192.168.4.1:23: Connection refused.")
+        screen = Workspace.connect(inputs)
+        XCTAssertEqual(screen.id, "connect.failed")
+        XCTAssertEqual(titles(screen.bar), ["Connect"])
+
+        XCTAssertEqual(Workspace.chrome(inputs, selected: .connect).rows[0].subtitle, "Network & motor power")
+        XCTAssertEqual(Workspace.chrome(WorkspaceInputs(), selected: .connect).rows[0].subtitle, "USB & motor power")
+    }
+
+    func testMotorPowerIsNeverInferredFromANetworkLink() {
+        var inputs = overNetwork(readyMachine(), host: .iPad)
+        inputs.motorPowerConfirmed = false
+        let screen = Workspace.connect(inputs)
+        XCTAssertEqual(screen.id, "connect.powerUnconfirmed")
+        XCTAssertEqual(
+            screen.subtitle,
+            "This iPad reaches the TA-4. Confirm the separate 12 V supply before moving the pen."
+        )
+        XCTAssertEqual(screen.checklist.map(\.marker), ["✓", "!", "✓"])
+        XCTAssertEqual(screen.checklist[0].detail, "This iPad reaches the plotter's bridge.")
+        XCTAssertEqual(
+            screen.callout?.body,
+            "A network link alone does not confirm motor power. Confirm only after checking the POWER light."
+        )
+        XCTAssertFalse(inputs.deviceReady)
+
+        inputs.artwork = artwork()
+        inputs.fit = .fits
+        XCTAssertFalse(Workspace.canFrame(inputs))
+        let check = Workspace.check(inputs)
+        XCTAssertEqual(check.id, "check.machineNotReady")
+        XCTAssertEqual(check.bar.detail, "A network link alone does not confirm motor power. Confirm it in Connect.")
+    }
+
+    func testNetworkCopyNeverMentionsUSBOrTheMac() {
+        var states: [WorkspaceInputs] = []
+        var inputs = overNetwork()
+        states.append(inputs)
+        inputs.portLabel = "plotter.local:23"
+        states.append(inputs)
+        for link in [LinkState.connecting, .notResponding, .fault("The network link to the plotter closed."), .connected] {
+            inputs.link = link
+            states.append(inputs)
+        }
+        inputs.controllerResponded = true
+        states.append(inputs)
+        inputs.alarm = true
+        states.append(inputs)
+        inputs.alarm = false
+        inputs.motorPowerConfirmed = true
+        states.append(inputs)
+
+        for state in states {
+            let screen = Workspace.connect(state)
+            var text = [screen.title, screen.subtitle, screen.bar.title, screen.bar.detail]
+            text += screen.bar.buttons.map(\.title)
+            text += screen.checklist.flatMap { [$0.title, $0.detail] }
+            text += screen.deviceRows.flatMap { [$0.label, $0.value] }
+            text += [screen.callout?.title ?? "", screen.callout?.body ?? ""]
+            for line in text {
+                XCTAssertFalse(line.contains("USB"), "\(screen.id): \(line)")
+                XCTAssertFalse(line.contains("Mac"), "\(screen.id): \(line)")
+                XCTAssertFalse(line.lowercased().contains("cable"), "\(screen.id): \(line)")
+            }
+        }
+    }
+
     func test03ArtworkLoaded() {
         let screen = Workspace.prepare(readyJob(), tool: .overview)
         XCTAssertEqual(screen.id, "prepare.artworkLoaded")
