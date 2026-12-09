@@ -341,8 +341,10 @@ private struct StudioTextPanel: View {
                 .font(WS.font(12, selected ? .semibold : .regular))
                 .foregroundColor(selected ? WS.accent : WS.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .padding(.horizontal, 4)
+                // Each name keeps its full size; the longest one takes the room it needs
+                // and the others share what is left.
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 5)
                 .frame(maxWidth: .infinity)
                 .frame(height: WS.touch ? 36 : 26)
                 .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Color(hex: 0xEBEFFF) : Color.white))
