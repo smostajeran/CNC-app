@@ -180,7 +180,7 @@ extension AppModel {
         }
     }
 
-    func open(tool: DeviceTool) {
+    func openTool(_ tool: DeviceTool) {
         guard Workspace.lockedStage(workspaceInputs) == nil else { return }
         if tool == .inkCanvas {
             inkDocument.travelX = machine.travelX
@@ -220,7 +220,7 @@ extension AppModel {
         case .openArtwork, .chooseFile, .replaceArtwork:
             chooseArtworkFile()
         case .checkMovement, .openMoveCalibrate:
-            open(tool: .moveCalibrate)
+            openTool(.moveCalibrate)
         case .runPreflight, .goToCheck:
             openCheck()
         case .adjustPlacement:
@@ -303,7 +303,7 @@ extension AppModel {
         let ext = url.pathExtension.lowercased()
         if ext == "ta4ink" || (ext == "json" && url.lastPathComponent.contains("ink")) {
             loadInkDocument(url: url)
-            open(tool: .inkCanvas)
+            openTool(.inkCanvas)
             return
         }
         let accessed = url.startAccessingSecurityScopedResource()

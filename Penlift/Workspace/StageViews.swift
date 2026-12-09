@@ -307,12 +307,12 @@ private struct CreateArtworkInspector: View {
             "Sketch by hand",
             "Draw directly on the ink canvas.",
             "Open ink canvas"
-        ) { model.open(tool: .inkCanvas) }
+        ) { model.openTool(.inkCanvas) }
         option(
             "Build a page",
             "Combine artwork, text, and shapes.",
             "Open Compose"
-        ) { model.open(tool: .compose) }
+        ) { model.openTool(.compose) }
     }
 
     private func option(
@@ -403,6 +403,11 @@ private struct PaperAndPenInspector: View {
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
             Button("Pen settings") { model.perform(.penSettings) }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
+        }
+        if inputs.artwork?.isGCodeFile == false {
+            Button("Edit in Compose") { model.openTool(.compose) }
+                .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
+                .help("Add text, shapes or more artwork to this page")
         }
     }
 }
@@ -597,7 +602,7 @@ private struct PenLayerInspector: View {
         }
         Button("Add pen layer") {
             model.addPenLayer()
-            model.open(tool: .compose)
+            model.openTool(.compose)
         }
         .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
         .disabled(model.isGCodeArtwork)

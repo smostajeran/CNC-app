@@ -82,7 +82,7 @@ struct WorkspaceBody: View {
                     chrome: chrome,
                     activeTool: tool,
                     select: { model.select(stage: $0) },
-                    openTool: { model.open(tool: $0) }
+                    openTool: { model.openTool($0) }
                 )
             }
             ZStack {
