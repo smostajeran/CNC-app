@@ -122,15 +122,16 @@ enum WorkspaceSnapshots {
         Fixture(name: "rE-stopped") {
             let model = paused()
             mutateRun(model) {
-                $0.stopRequested(now: 500)
-                $0.stopResolved(.acknowledged(alarm: false), now: 502)
+                $0.stopRequested(now: AppModel.now())
+                $0.stopResolved(.acknowledged(alarm: false), now: AppModel.now() + 2)
             }
             model.frameGate.invalidate()
             return model
         },
         Fixture(name: "m08-complete") {
             let model = plotting(progress: 0.42)
-            mutateRun(model) { $0.streamerReported(.completed, progress: 1, now: 1_000) }
+            let remaining = model.run?.remaining ?? 0
+            mutateRun(model) { $0.streamerReported(.completed, progress: 1, now: AppModel.now() + remaining) }
             model.status.state = "Idle"
             return model
         },
@@ -159,6 +160,10 @@ enum WorkspaceSnapshots {
         status.state = "Idle"
         status.wpos.z = model.machine.penUpZ
         status.mpos.z = model.machine.penUpZ
+        // A real controller reports its work offset; without it preflight refuses the job.
+        status.sawMPos = true
+        status.sawWPos = true
+        status.sawWCO = true
         model.status = status
         if powered {
             model.motorsPowerConfirmed = true
@@ -193,8 +198,11 @@ enum WorkspaceSnapshots {
         model.runParse = parse
         model.runPreviewJob = parse.plotJob.simplified()
         model.runLineCount = GCodeStreamer.normalize(gcode).count
-        var run = PlotRun(kind: .plot, estimatedTotal: parse.estimatedSeconds, now: 0)
-        run.streamerReported(.running, progress: progress, now: parse.estimatedSeconds * progress)
+        // The run uses the app's own clock, started far enough back to match the progress.
+        let now = AppModel.now()
+        var run = PlotRun(kind: .plot, estimatedTotal: parse.estimatedSeconds, now: now - parse.estimatedSeconds * progress)
+        run.streamerReported(.running, progress: progress, now: now)
+        run.tick(now: now)
         model.run = run
         model.stage = .plot
         model.status.state = "Run"
@@ -210,7 +218,7 @@ enum WorkspaceSnapshots {
     private static func paused() -> AppModel {
         let model = plotting(progress: 0.42)
         mutateRun(model) {
-            $0.streamerReported(.paused, progress: 0.42, now: 400)
+            $0.streamerReported(.paused, progress: 0.42, now: AppModel.now())
             $0.controllerReported(state: "Hold:0")
         }
         model.status.state = "Hold:0"
