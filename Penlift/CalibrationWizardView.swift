@@ -630,7 +630,24 @@ struct CalibrationWizardView: View {
             .buttonStyle(.borderedProminent)
             .tint(Theme.steel)
             .disabled(!canAct || !homingStarted)
-            if model.machine.softLimitsEnabled {
+            if model.machine.softLimitsBlockPenLift {
+                HelpCard(
+                    title: "Soft limits stop the pen on this plotter",
+                    message: model.machine.softLimitsEnabled
+                        ? "The plotter refused a pen lift as beyond its travel. Its soft limits cover the pen axis, which is never homed, so nothing can be drawn while they are on. Turn them off; Penlift still checks every job against the bed before sending it."
+                        : "The plotter refused a pen lift while soft limits were on, so they stay off for plotting. Penlift checks every job against the bed before sending it. A jog by hand is not stopped by the plotter at the end of its travel.",
+                    tone: .caution
+                )
+                if model.machine.softLimitsEnabled {
+                    Button("Turn soft limits off ($20=0)") {
+                        enableSoftLimits = false
+                        model.turnSoftLimitsOff()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.steel)
+                    .disabled(!canAct)
+                }
+            } else if model.machine.softLimitsEnabled {
                 HelpCard(
                     title: "Soft limits on",
                     message: "Home X/Y after every power cycle before plotting. If the machine locks, Unlock and turn $20 off in Advanced until homing is solid.",
@@ -816,8 +833,9 @@ struct CalibrationWizardView: View {
             } else {
                 Text(String(format: "Pen angles up %.0f° · down %.0f°", model.machine.penUpAngle, model.machine.penDownAngle))
             }
-            Text("Firmware: \(model.machine.buildInfo ?? model.firmwareAssessment.versionLabel)")
+            Text("Firmware: \(model.firmwareSummary ?? FirmwareReport(buildInfo: model.machine.buildInfo, profile: model.machine).summary)")
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .font(Theme.captionFont)
         .foregroundStyle(Theme.inkMuted)

@@ -66,6 +66,9 @@ final class AppModel: ObservableObject {
     @Published var confirmFactoryReset = false
     @Published var firmwareAssessment = FirmwareAssessment.assess(buildInfo: "")
     @Published var lastProbeBanner: String = ""
+    /// What the plotter's `$I` and `$$` said about its travel, as last read on this
+    /// connection. Nil until they have been read.
+    @Published var firmwareSummary: String?
     /// Session flag: user confirmed regulated 12 V + controller POWER LED for calibration.
     @Published var motorsPowerConfirmed = false
     /// True while Unlock recovery is in flight (soft-reset briefly reports Alarm — suppress nag).
@@ -277,8 +280,18 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 // A running job reports its own faults.
                 guard !self.coordinator.isJobActive, !(self.run?.isActive ?? false) else { return }
+                if let height = GRBLClient.refusedPenHeight(sent: sent, reply: reply) {
+                    self.penLiftWasRefused(height: height)
+                    return
+                }
                 let what = sent.map { "“\($0)”" } ?? "a command"
                 self.lastError = "The plotter refused \(what). \(GRBLCodes.describe(reply))"
+            }
+        }
+        client.onManualLineDropped = { [weak self] line, reason in
+            Task { @MainActor in
+                guard let self else { return }
+                self.lastError = "“\(line)” was not sent. \(reason)"
             }
         }
         client.onConnectionChange = { [weak self] state in
@@ -290,11 +303,13 @@ final class AppModel: ObservableObject {
                     self.xyHomedThisSession = false
                     self.awaitingHomeCompletion = false
                     self.controllerSettingsRead = false
+                    self.firmwareSummary = nil
                 }
                 if case .disconnected = state {
                     self.xyHomedThisSession = false
                     self.awaitingHomeCompletion = false
                     self.controllerSettingsRead = false
+                    self.firmwareSummary = nil
                 }
                 self.workspaceConnectionChanged(state)
                 self.updateStatusPolling()
@@ -326,6 +341,52 @@ final class AppModel: ObservableObject {
             }
         }
         refreshPorts()
+    }
+
+    /// The plotter answered a pen lift with "beyond travel" (`error:15`).
+    ///
+    /// GRBL's soft limits cover the pen axis, which is never homed: on a build that lets
+    /// nothing rise above the height the pen had at power-up, the pen cannot be used
+    /// while they are on. The profile remembers it, and plotting then asks for soft
+    /// limits to be off instead of on.
+    func penLiftWasRefused(height: Double) {
+        if !machine.softLimitsBlockPenLift {
+            machine.softLimitsBlockPenLift = true
+            persistMachine()
+        }
+        var message = String(
+            format: "The plotter's soft limits ($20) do not let the pen rise to Z %.1f mm, so it was not lifted. The plotter is not locked.",
+            height
+        )
+        if let range = machine.travelRangeZ {
+            message += String(
+                format: " This firmware allows the pen machine Z %.0f to %.0f mm, counted from the height it had when the plotter was switched on.",
+                range.lowerBound, range.upperBound
+            )
+        }
+        message += " To use the pen, turn soft limits off in Calibrate (Safe travel). Penlift still checks every job against the bed before sending it."
+        lastError = message
+        console.append("--- \(message) ---")
+    }
+
+    /// Switches the plotter's soft limits off (`$20=0`) and reads the settings back.
+    /// Only ever called from a button the user presses.
+    func turnSoftLimitsOff() {
+        guard isConnected else {
+            lastError = "Connect first"
+            return
+        }
+        let coordinator = self.coordinator
+        runOnController("Turning soft limits off") {
+            try coordinator.writeSettings([(key: "$20", value: 0)])
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            self.console.append("--- Soft limits off ($20=0), read back ---")
+            self.calibrationNote = "Soft limits are off. Penlift checks every job against the bed before sending it; a jog by hand is no longer stopped by the plotter at the end of its travel."
+        } failed: { failure in
+            self.lastError = "Soft limits were not switched off. \(failure.message)"
+            self.refreshControllerSettingsLight()
+        }
     }
 
     func persistMachine() {
@@ -825,8 +886,15 @@ final class AppModel: ObservableObject {
                     if let info, let forcesOrigin = GRBLProbeResult(buildInfo: info).homingForcesOrigin {
                         self.machine.homingForcesOrigin = forcesOrigin
                     }
+                    if let info, !info.isEmpty { self.machine.buildInfo = info }
                     self.controllerSettingsConfirmed(settings)
                     self.console.append("--- Settings refreshed (no soft-reset) ---")
+                    // The plotter's own word on where it lets the head go, once per change.
+                    let firmware = FirmwareReport(buildInfo: info, profile: self.machine).summary
+                    if firmware != self.firmwareSummary {
+                        self.firmwareSummary = firmware
+                        self.console.append("--- Firmware: \(firmware) ---")
+                    }
                 } else {
                     // Non-fatal during wizard — avoid modal spam.
                     self.console.append("--- Settings refresh failed: \(problem ?? "") ---")
@@ -878,7 +946,9 @@ final class AppModel: ObservableObject {
                     self.console.append("--- \(label) failed: \(failure.message) ---")
                     // A closed link is already reported as such.
                     guard self.isConnected else { return }
-                    if let failed {
+                    if let height = failure.refusedPenHeight {
+                        self.penLiftWasRefused(height: height)
+                    } else if let failed {
                         failed(failure)
                     } else {
                         self.lastError = failure.message
@@ -1100,6 +1170,9 @@ final class AppModel: ObservableObject {
                 (key: "$21", value: enableHardLimits ? 1 : 0),
             ])
         } done: { settings in
+            // Switching them on asks the plotter again: the next pen lift shows whether
+            // it allows the pen with them.
+            if enableSoftLimits { self.machine.softLimitsBlockPenLift = false }
             self.controllerSettingsConfirmed(settings)
             self.console.append(String(
                 format: "--- Safe travel $130=%.1f $131=%.1f · $20=%d $21=%d ---",
@@ -2414,7 +2487,9 @@ final class AppModel: ObservableObject {
         let machine = self.machine
         Task.detached(priority: .userInitiated) {
             do {
-                try coordinator.penUp(machine)
+                // Each lift waits for the moves before it and for itself, so the drawing
+                // moves are never sent into a lift and the pen is up when this returns.
+                try coordinator.liftPen(machine)
                 try coordinator.sendManualLine("G90 G0 X10 Y10")
                 for i in 0...steps {
                     let t = Double(i) / Double(steps)
@@ -2423,7 +2498,7 @@ final class AppModel: ObservableObject {
                     try coordinator.sendManualLine(String(format: "G1 X%.3f Y10 F%.3f", 10 + Double(i) * 8, machine.drawFeed))
                     Thread.sleep(forTimeInterval: 0.15)
                 }
-                try coordinator.penUp(machine)
+                try coordinator.liftPen(machine)
                 await MainActor.run {
                     self.console.append(String(
                         format: "--- Pressure sweep Z %.2f → %.2f complete ---",
@@ -2431,7 +2506,14 @@ final class AppModel: ObservableObject {
                     ))
                 }
             } catch {
-                await MainActor.run { self.lastError = error.localizedDescription }
+                let failure = ControllerFailure(error)
+                await MainActor.run {
+                    if let height = failure.refusedPenHeight {
+                        self.penLiftWasRefused(height: height)
+                    } else {
+                        self.lastError = failure.message
+                    }
+                }
             }
         }
     }
@@ -2535,11 +2617,20 @@ final class AppModel: ObservableObject {
         // Soft preflight warnings may be allowed; text overflow never is.
         penChangeMessage = nil
         runner.loadGCode(gcode)
+        runner.penLiftFeed = machine.penLiftFeed
         do {
+            // Before the first line the plotter is put in the state the job was checked
+            // against and the pen is raised as a test move (`GRBLClient.prepareForJob`).
             try runner.start()
             return true
         } catch {
-            lastError = error.localizedDescription
+            let failure = ControllerFailure(error)
+            if let height = failure.refusedPenHeight {
+                penLiftWasRefused(height: height)
+                refreshJobCheck()
+            } else {
+                lastError = failure.message
+            }
             return false
         }
     }
@@ -2621,9 +2712,16 @@ struct ControllerFailure: Sendable {
     let code: Int?
     /// A reset ended the command: Emergency Stop, or the plotter restarting.
     let stoppedByReset: Bool
+    /// The height of a pen lift the plotter's soft limits refused.
+    let refusedPenHeight: Double?
 
     init(_ error: Error) {
         message = error.localizedDescription
+        if case .penLiftRefused(let height)? = error as? GRBLClientError {
+            refusedPenHeight = height
+        } else {
+            refusedPenHeight = nil
+        }
         if let client = error as? GRBLClientError {
             code = client.code
             switch client {

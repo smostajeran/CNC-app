@@ -122,6 +122,8 @@ enum CalibrationRehearsal {
         check(!client.consoleLines.contains("error:8"), "the jog was sent before the pen lift had finished")
         model.lastError = nil
 
+        failures += await penAndJobChecks(model: model, plotter: plotter)
+
         // A cycle that finds no switch must not leave the app trusting the position.
         plotter.homingOutcome = .findsNoSwitch
         model.homeXY()
@@ -133,6 +135,100 @@ enum CalibrationRehearsal {
         )
 
         model.disconnect()
+        return failures
+    }
+
+    /// The pen, soft limits and the start of a job, on a homed stock-build plotter.
+    ///
+    /// GRBL's soft limits cover the pen axis, which is never homed. A stock build lets
+    /// nothing rise above the height the pen had at power-up, so with soft limits on the
+    /// pen cannot be lifted. The app has to find that out without locking the plotter,
+    /// say so, and plot once they are off.
+    private static func penAndJobChecks(model: AppModel, plotter: SimulatedPlotter) async -> [String] {
+        var failures: [String] = []
+        func check(_ condition: Bool, _ message: String) {
+            if !condition { failures.append(message) }
+        }
+        let client = model.client
+        func alarmed() -> Bool { client.consoleLines.contains { $0.hasPrefix("ALARM") } }
+
+        // The firmware's own word on its travel is read at every connection.
+        check(
+            model.firmwareSummary?.contains("Standard build") == true,
+            "the firmware's travel rule was not read: \(model.firmwareSummary ?? "nothing shown")"
+        )
+
+        // A pen move by hand and a jog straight after it are both jogs, and queue.
+        let startX = plotter.machinePosition.x
+        model.penDown()
+        model.penUp()
+        model.jog(dx: 5, dy: 0)
+        check(
+            await settled { plotter.machinePosition.z == 5 && abs(plotter.machinePosition.x - startX - 5) < 0.001 },
+            "a jog straight after a pen lift did not reach the plotter"
+        )
+        check(!client.consoleLines.contains("error:8"), "a jog straight after a pen lift was refused")
+        check(model.lastError == nil, "a jog straight after a pen lift reported: \(model.lastError ?? "")")
+        model.penDown()
+        check(await settled { plotter.machinePosition.z == 0 }, "the pen did not come down")
+
+        // Soft limits on. The job is inside the bed, so only the pen lift is at stake.
+        model.applySafeTravelAndLimits(travelX: 195, travelY: 185, enableSoftLimits: true)
+        check(await settled { model.controllerTask == nil }, "switching soft limits on never finished")
+        check(plotter.setting("$20") == 1 && model.machine.softLimitsEnabled, "soft limits were not switched on")
+        model.page.format = .placeCard
+        let job = "G0 Z5\nG0 X20 Y20\nG1 Z0 F1500\nG1 X30 Y20\nG0 Z5\n"
+        let linesBefore = plotter.lines.count
+        _ = await settled(within: 2) { model.status.state == "Idle" && model.status.hasReliableWorkOffset }
+        check(!model.startStream(gcode: job), "a job whose pen lift the soft limits forbid was started")
+        check(model.machine.softLimitsBlockPenLift, "the refused pen lift was not remembered")
+        check(
+            model.lastError?.contains("do not let the pen rise") == true,
+            "the refused pen lift was not explained: \(model.lastError ?? "nothing shown")"
+        )
+        check(!alarmed(), "the refused pen lift locked the plotter")
+        check(
+            !plotter.lines.dropFirst(linesBefore).contains("G0 X20 Y20"),
+            "part of the job was sent although its pen lift was refused"
+        )
+        check(model.coordinator.busyReason == nil, "the refused start left the plotter marked as busy")
+        check(plotter.machinePosition.z == 0, "the pen moved although its lift was refused")
+
+        // The same lift by hand is refused the same way.
+        model.lastError = nil
+        model.penUp()
+        check(
+            await settled { model.lastError?.contains("do not let the pen rise") == true },
+            "a pen lift by hand that the soft limits forbid was not explained"
+        )
+        check(!alarmed(), "a pen lift by hand locked the plotter")
+
+        // With soft limits on, the app asks for them to be off; once they are, it plots.
+        model.lastError = nil
+        check(!model.startStream(gcode: job), "a job was started while the soft limits still stop the pen")
+        check(model.lastError == JobPreflight.softLimitsBlockPenMessage, "the way forward was not shown: \(model.lastError ?? "nothing shown")")
+        model.lastError = nil
+        model.turnSoftLimitsOff()
+        check(await settled { model.controllerTask == nil }, "switching soft limits off never finished")
+        check(plotter.setting("$20") == 0 && !model.machine.softLimitsEnabled, "soft limits were not switched off")
+        check(model.machine.softLimitsSetForPlotting, "the app still asks for soft limits it knows stop the pen")
+
+        // An imported job that names neither G90 nor G91, after the console left the
+        // plotter in G91: it must run as it was checked, in absolute positions.
+        model.sendConsole("G91")
+        _ = await settled(within: 2) { model.status.state == "Idle" && model.status.hasReliableWorkOffset }
+        check(model.startStream(gcode: job), "the job did not start: \(model.lastError ?? "")")
+        check(await settled { model.streamState == .completed }, "the job never finished")
+        check(plotter.lines.contains(GRBLClient.jobModalState), "the plotter's modal state was not set before the job")
+        let offset = plotter.workOffset
+        let end = plotter.machinePosition
+        check(
+            abs(end.x - offset.x - 30) < 0.001 && abs(end.y - offset.y - 20) < 0.001 && end.z == 5,
+            String(format: "the job ended at %.1f, %.1f instead of 30, 20", end.x - offset.x, end.y - offset.y)
+        )
+        check(!alarmed(), "the job locked the plotter")
+        check(model.lastError == nil, "the job reported: \(model.lastError ?? "")")
+        model.lastError = nil
         return failures
     }
 

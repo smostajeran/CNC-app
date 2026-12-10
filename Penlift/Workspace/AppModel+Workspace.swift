@@ -104,7 +104,7 @@ extension AppModel {
 
     private var machineReadyForMotion: Bool {
         isConnected && !controllerQuiet && controllerResponded && !isAlarm && motorsPowerConfirmed
-            && xyHomedThisSession && machine.softLimitsEnabled && !busyElsewhere
+            && xyHomedThisSession && machine.softLimitsSetForPlotting && !busyElsewhere
     }
 
     var workspaceInputs: WorkspaceInputs {
@@ -121,6 +121,7 @@ extension AppModel {
         inputs.unlocking = isUnlocking
         inputs.homed = xyHomedThisSession
         inputs.softLimitsEnabled = machine.softLimitsEnabled
+        inputs.softLimitsBlockPen = machine.softLimitsBlockPenLift
         inputs.busyElsewhere = busyElsewhere
         if isConnected, controllerResponded {
             inputs.penRaised = status.wpos.z >= (machine.penUpZ + machine.penDownZ) / 2
