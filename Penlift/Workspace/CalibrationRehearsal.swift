@@ -4,8 +4,10 @@ import Foundation
 /// Runs the calibration commands through the app model against a simulated plotter,
 /// and checks what the app shows against what the plotter then holds.
 ///
-/// The simulated plotter keeps a real controller's rules: it refuses settings while it
-/// moves, answers homing only when the cycle ends, and can refuse or fail on request.
+/// The simulated plotter keeps the rules of the GRBL 1.1 source: it refuses settings and
+/// jogs while a move runs, answers homing only when the cycle ends, leaves the work offset
+/// out of most status reports, and homes to a negative machine position as a stock build
+/// does. It can refuse or fail on request.
 /// Nothing here opens a port or the network, and the saved machine profile is not touched.
 @MainActor
 enum CalibrationRehearsal {
@@ -21,6 +23,9 @@ enum CalibrationRehearsal {
 
         let plotter = SimulatedPlotter()
         plotter.homingSeconds = 0.4
+        // Y homes to its low end. X does too once it has been reversed below, which
+        // flips its homing bit along with its direction.
+        plotter.set("$23", 2)
         let model = AppModel(transport: plotter)
         model.savesMachineProfile = false
         model.machine = .ta4
@@ -86,6 +91,36 @@ enum CalibrationRehearsal {
         check(model.workZeroKnown, "work zero was not set after homing")
         check(plotter.homingCycles == 1, "the plotter ran \(plotter.homingCycles) homing cycles, not one")
         check(!plotter.homingBeganDuringMove, "homing was sent while the head was still moving")
+
+        // A stock GRBL build homes to a negative machine position. The app must still
+        // place the head at the homed corner and accept a job drawn forward from it.
+        check(plotter.machinePosition.x < -100, "the simulated plotter did not home as a stock GRBL build does")
+        check(model.machine.homingForcesOrigin == false, "the app did not learn where this plotter's machine zero is")
+        check(await settled { model.liveHeadPosition != nil }, "the head position is not shown after homing")
+        if let head = model.liveHeadPosition {
+            check(
+                abs(head.x) < 0.01 && abs(head.y) < 0.01,
+                String(format: "the head is shown at %.1f, %.1f instead of the homed corner", head.x, head.y)
+            )
+        }
+        let travelFindings = model
+            .assessJobPreflight(gcode: "G21\nG90\nG0 Z5\nG0 X10 Y10\nG1 Z0 F1500\nG1 X100 Y100\nG0 Z5\n")
+            .issues
+            .filter { $0.message.contains("machine position") || $0.message.contains("work offset") || $0.message.contains("machine zero") }
+        check(
+            travelFindings.isEmpty,
+            "a job inside the bed was refused: \(travelFindings.map { $0.message }.joined(separator: " "))"
+        )
+
+        // The ruler move lifts the pen and then jogs. GRBL refuses a jog sent while the
+        // lift is still running, so the jog has to wait for it.
+        let beforeMove = plotter.machinePosition.x
+        model.runCalibrationMove(axis: .x, distanceMm: 10)
+        check(await settled { model.controllerTask == nil }, "the ruler move never finished")
+        check(model.lastError == nil, "the ruler move reported: \(model.lastError ?? "")")
+        check(abs(plotter.machinePosition.x - beforeMove - 10) < 0.001, "the ruler move did not reach the plotter")
+        check(!client.consoleLines.contains("error:8"), "the jog was sent before the pen lift had finished")
+        model.lastError = nil
 
         // A cycle that finds no switch must not leave the app trusting the position.
         plotter.homingOutcome = .findsNoSwitch

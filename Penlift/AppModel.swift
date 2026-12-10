@@ -157,6 +157,8 @@ final class AppModel: ObservableObject {
     /// When the link watchdog started tolerating an expected silence (homing, unlock, probe).
     var quietAllowedSince: TimeInterval?
     var lastMachineReady = false
+    /// Preflight warnings already written to the console, so each is noted once.
+    var notedJobWarnings: [String] = []
 
     let client: GRBLClient
     let coordinator: CommandCoordinator
@@ -676,8 +678,12 @@ final class AppModel: ObservableObject {
             lastError = "Home X/Y first. Paper corner is measured from the trusted homed bed origin."
             return
         }
-        let x = status.mpos.x
-        let y = status.mpos.y
+        guard let bed = bedPosition else {
+            lastError = "The plotter has not reported where the head is yet. Wait a moment, then try again."
+            return
+        }
+        let x = bed.x
+        let y = bed.y
         let maxX = max(0, machine.travelX - page.format.widthMm)
         let maxY = max(0, machine.travelY - page.format.heightMm)
         if x < -0.5 || y < -0.5 || x > machine.travelX + 0.5 || y > machine.travelY + 0.5 {
@@ -802,16 +808,23 @@ final class AppModel: ObservableObject {
         Task.detached(priority: .userInitiated) {
             let settings: [String: Double]?
             let problem: String?
+            var buildInfo: String?
             do {
                 settings = try coordinator.readSettings()
                 problem = nil
+                // The build options say where the plotter's machine zero is.
+                buildInfo = try? coordinator.readBuildInfo()
             } catch {
                 settings = nil
                 problem = error.localizedDescription
             }
+            let info = buildInfo
             await MainActor.run {
                 if shown, self.controllerTask == label { self.controllerTask = nil }
                 if let settings {
+                    if let info, let forcesOrigin = GRBLProbeResult(buildInfo: info).homingForcesOrigin {
+                        self.machine.homingForcesOrigin = forcesOrigin
+                    }
                     self.controllerSettingsConfirmed(settings)
                     self.console.append("--- Settings refreshed (no soft-reset) ---")
                 } else {
@@ -922,7 +935,17 @@ final class AppModel: ObservableObject {
         do {
             try coordinator.sendManualLine("$RST=*")
             console.append("--- Sent $RST=* (firmware defaults). Soft-reset and Probe to reload. ---")
+            // Every setting may have changed, and the plotter restarts itself: what is
+            // shown must be read from it again, and its position is no longer trusted.
+            controllerSettingsRead = false
+            xyHomedThisSession = false
+            workZeroKnown = false
+            frameGate.invalidate()
             softReset()
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                self.refreshControllerSettingsLight()
+            }
         } catch {
             lastError = error.localizedDescription
         }
@@ -979,6 +1002,12 @@ final class AppModel: ObservableObject {
             self.console.append("--- Homing complete — machine position trusted for Start ---")
             if let fresh = result.status {
                 self.status = fresh
+                if fresh.sawMPos {
+                    // Where the plotter puts the head after homing shows which machine
+                    // positions its soft limits allow.
+                    self.machine.homingForcesOrigin = MotionSafety.homingForcesOrigin(homedMachinePosition: fresh.mpos)
+                    self.persistMachine()
+                }
                 self.workZeroKnown = true
                 self.console.append("--- Work zero synced to homed corner (G10 L20) ---")
                 self.calibrationNote = "Homed. Work zero is at the switch corner. Jog to the paper corner and tap “Paper corner is here” — do not shift G54 for Compose."
@@ -1127,6 +1156,9 @@ final class AppModel: ObservableObject {
                     if !result.buildInfo.isEmpty {
                         self.machine.buildInfo = result.buildInfo
                     }
+                    if let forcesOrigin = result.homingForcesOrigin {
+                        self.machine.homingForcesOrigin = forcesOrigin
+                    }
                     self.lastProbeBanner = result.banner
                     self.firmwareAssessment = FirmwareAssessment.assess(
                         buildInfo: result.buildInfo,
@@ -1220,31 +1252,33 @@ final class AppModel: ObservableObject {
             lastError = "Choose a move of at least 1 mm."
             return
         }
-        // Prefer work coordinates after Set Zero; otherwise machine position.
-        let pos = workZeroKnown ? status.wpos : status.mpos
-        let remaining: Double
-        switch axis {
-        case .x: remaining = machine.travelX - pos.x
-        case .y: remaining = machine.travelY - pos.y
-        }
-        if distanceMm > remaining - 1 {
-            lastError = String(
-                format: "Move %.1f mm would leave less than 1 mm of travel (%.1f mm remaining on %@).",
-                distanceMm, max(0, remaining), axis.shortLabel
-            )
-            return
-        }
-        do {
-            try coordinator.penUp(machine)
+        // Only a homed plotter knows how far it is from the end of its travel.
+        if xyHomedThisSession, status.sawMPos, let envelope = machine.travelEnvelope {
+            let remaining: Double
             switch axis {
-            case .x:
-                try coordinator.jog(dx: distanceMm, dy: 0, feed: machine.jogFeed, machine: machine)
-            case .y:
-                try coordinator.jog(dx: 0, dy: distanceMm, feed: machine.jogFeed, machine: machine)
+            case .x: remaining = envelope.maxX - status.mpos.x
+            case .y: remaining = envelope.maxY - status.mpos.y
             }
-            console.append(String(format: "--- Calibration move %@ %.1f mm ---", axis.shortLabel, distanceMm))
-        } catch {
-            lastError = error.localizedDescription
+            if distanceMm > remaining - 1 {
+                lastError = String(
+                    format: "Move %.1f mm would leave less than 1 mm of travel (%.1f mm remaining on %@).",
+                    distanceMm, max(0, remaining), axis.shortLabel
+                )
+                return
+            }
+        }
+        let coordinator = self.coordinator
+        let machine = self.machine
+        let dx = axis == .x ? distanceMm : 0
+        let dy = axis == .y ? distanceMm : 0
+        let label = axis.shortLabel
+        // The plotter takes a jog only once the pen lift has finished, so the two are
+        // sent as one command that waits in between.
+        runOnController("Moving \(label) for the ruler check") { () throws -> Bool in
+            try coordinator.liftPenThenJog(dx: dx, dy: dy, feed: machine.jogFeed, machine: machine)
+            return true
+        } done: { (_: Bool) in
+            self.console.append(String(format: "--- Calibration move %@ %.1f mm ---", label, distanceMm))
         }
     }
 

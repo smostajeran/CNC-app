@@ -591,8 +591,8 @@ struct CalibrationWizardView: View {
                 .font(Theme.captionFont)
             }
             Text(String(
-                format: "Machine position X %.1f · Y %.1f — enter the distance from home to your stop point as safe travel.",
-                model.status.mpos.x, model.status.mpos.y
+                format: "Head is X %.1f · Y %.1f mm from home — enter the distance from home to your stop point as safe travel.",
+                model.bedPosition?.x ?? 0, model.bedPosition?.y ?? 0
             ))
             .font(Theme.captionFont)
             .foregroundStyle(Theme.inkMuted)
