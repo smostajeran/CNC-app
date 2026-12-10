@@ -58,15 +58,39 @@ public final class JobRunner: @unchecked Sendable {
         }
     }
 
+    /// The speed asked of the pen lift that precedes a job. GRBL caps it at the pen
+    /// axis's own top rate.
+    public var penLiftFeed: Double = 3_000
+
+    /// The highest pen height the loaded job asks for, which `start()` raises the pen to.
+    private var highestZ: Double?
+
     public func loadGCode(_ text: String) {
+        let highest = GCodeParser.parse(text).highestCommandedZ
         queue.sync {
             streamer.load(text: text)
+            highestZ = highest
             emit(force: true)
         }
     }
 
+    /// Starts sending the loaded job.
+    ///
+    /// The plotter is first made ready (`GRBLClient.prepareForJob`): at rest, in the modal
+    /// state the job was checked against, and with the pen raised to the highest point the
+    /// job reaches. Throws, with nothing of the job sent, when it cannot be made ready.
     public func start() throws {
         if let coordinator {
+            let fresh = queue.sync { () -> Bool in
+                switch streamer.state {
+                case .paused, .waitingForPenChange, .running: return false
+                default: return true
+                }
+            }
+            if fresh {
+                let lift = queue.sync { highestZ }
+                try coordinator.prepareForJob(highestZ: lift, liftFeed: penLiftFeed)
+            }
             try coordinator.beginStreaming()
         }
         queue.sync {

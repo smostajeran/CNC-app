@@ -69,25 +69,24 @@ final class GRBLConformanceTests: XCTestCase {
 
     // MARK: Moves
 
-    /// GRBL refuses a jog while a G-code move runs. Sent back to back, the jog that
-    /// follows a pen lift is lost.
-    func testAJogSentStraightAfterAPenLiftIsRefusedByGRBL() throws {
+    /// GRBL refuses a jog while a G-code move runs (`error:8`). A pen lift made by hand
+    /// is itself a jog, so the jog that follows it queues behind it.
+    func testAJogSentStraightAfterAPenLiftIsAccepted() throws {
         let grbl = SimulatedPlotter()
         grbl.moveSeconds = 0.3
         let client = try connect(grbl)
         defer { client.disconnect() }
-        let reported = expectation(description: "refusal reported")
-        var refusal: String?
-        client.onCommandRejected = { _, reply in
-            refusal = reply
-            reported.fulfill()
-        }
+        var refused: [String] = []
+        client.onCommandRejected = { _, reply in refused.append(reply) }
 
         try client.penUp(.ta4)
         try client.jog(dx: 10, dy: 0, feed: 2_000, machine: .ta4)
-        wait(for: [reported], timeout: 2)
-        XCTAssertEqual(refusal, "error:8")
-        XCTAssertEqual(grbl.physicalX, 0)
+        Thread.sleep(forTimeInterval: 0.9)
+
+        XCTAssertTrue(refused.isEmpty, "\(refused)")
+        XCTAssertEqual(grbl.physicalX, 10)
+        XCTAssertEqual(grbl.machinePosition.z, 5)
+        XCTAssertEqual(grbl.lines.first, "$J=G90 G21 Z5.000 F2000.000")
     }
 
     func testLiftThenJogWaitsForTheLiftSoTheJogIsAccepted() throws {
@@ -105,7 +104,7 @@ final class GRBLConformanceTests: XCTestCase {
         XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("error:") })
         let sent = grbl.lines
         XCTAssertEqual(sent.last?.hasPrefix("$J=G91 G21 X10.000"), true)
-        XCTAssertEqual(sent.dropLast().last, "G90 G0 Z5.000")
+        XCTAssertEqual(sent.dropLast().last, "$J=G90 G21 Z5.000 F2000.000")
     }
 
     func testLiftThenJogIsNotAttemptedWhileLocked() throws {

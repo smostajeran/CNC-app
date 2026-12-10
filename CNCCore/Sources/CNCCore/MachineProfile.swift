@@ -172,6 +172,9 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         MotionSafety.axisRange(travel: travelZ, homesLow: homingDirInvertZ, forcesOrigin: homingForcesOrigin)
     }
 
+    /// The speed asked of a pen lift. GRBL caps it at the pen axis's own top rate.
+    public var penLiftFeed: Double { max(jogFeed, drawFeed) }
+
     public var homingDirInvertX: Bool { (homingDirInvertMask & 1) != 0 }
     public var homingDirInvertY: Bool { (homingDirInvertMask & 2) != 0 }
     public var homingDirInvertZ: Bool { (homingDirInvertMask & 4) != 0 }

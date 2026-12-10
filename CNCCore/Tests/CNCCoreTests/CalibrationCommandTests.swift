@@ -286,7 +286,7 @@ final class CalibrationCommandTests: XCTestCase {
             grbl.homingBeganDuringMove,
             "the pen lift must finish before $H, which clears queued moves"
         )
-        let lift = try XCTUnwrap(grbl.lines.firstIndex { $0.hasPrefix("G90 G0 Z") })
+        let lift = try XCTUnwrap(grbl.lines.firstIndex { $0.hasPrefix("$J=G90 G21 Z") })
         let home = try XCTUnwrap(grbl.lines.firstIndex(of: "$H"))
         XCTAssertLessThan(lift, home)
     }

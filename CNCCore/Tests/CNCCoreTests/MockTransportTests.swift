@@ -68,7 +68,7 @@ final class GRBLClientProbeTests: XCTestCase {
         transport.written.removeAll()
         try client.homeXY(machine: .ta4)
         let lines = transport.written.compactMap { String(data: $0, encoding: .utf8) }
-        XCTAssertTrue(lines.contains { $0.hasPrefix("G90 G0 Z") }, "pen should lift before seeking switches")
+        XCTAssertTrue(lines.contains { $0.hasPrefix("$J=G90 G21 Z") }, "pen should lift before seeking switches")
         XCTAssertTrue(lines.contains { $0 == "$H\n" || $0.hasPrefix("$H") }, "GRBL homing cycle")
         client.disconnect()
     }
