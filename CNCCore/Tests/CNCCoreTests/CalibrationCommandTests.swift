@@ -209,7 +209,8 @@ final class CalibrationCommandTests: XCTestCase {
         }
         try client.jog(dx: 5, dy: 0, feed: 2_000, machine: .ta4)
         wait(for: [reported], timeout: 2)
-        XCTAssertEqual(refusal?.reply, "error:9")
+        // GRBL takes a jog only while idle or jogging; in Alarm that is error:8, not 9.
+        XCTAssertEqual(refusal?.reply, "error:8")
         XCTAssertEqual(refusal?.sent?.hasPrefix("$J="), true)
     }
 
@@ -432,7 +433,7 @@ final class GRBLCodesTests: XCTestCase {
         XCTAssertEqual(GRBLCodes.number(in: "error:8"), 8)
         XCTAssertEqual(GRBLCodes.number(in: "ALARM:9"), 9)
         XCTAssertNil(GRBLCodes.number(in: "ok"))
-        XCTAssertTrue(GRBLCodes.describe("error:8").contains("standing still"))
+        XCTAssertTrue(GRBLCodes.describe("error:8").contains("moving, paused, or locked"))
         XCTAssertTrue(GRBLCodes.describe("error:8").hasSuffix("(error:8)"))
         XCTAssertTrue(GRBLCodes.describe("ALARM:9").contains("end switch"))
         XCTAssertEqual(GRBLCodes.describe("ok"), "ok")
@@ -442,7 +443,7 @@ final class GRBLCodesTests: XCTestCase {
         let error = GRBLClientError.rejected(command: "$3=1.000", reply: "error:8")
         XCTAssertEqual(
             error.localizedDescription,
-            "The plotter refused “$3=1.000”. The plotter only accepts this while it is standing still. (error:8)"
+            "The plotter refused “$3=1.000”. The plotter is not ready for this: it is moving, paused, or locked (Alarm). (error:8)"
         )
         XCTAssertEqual(error.code, 8)
     }

@@ -90,6 +90,8 @@ public final class GRBLClient: @unchecked Sendable {
     private let stateLock = NSLock()
     private var _connectionState: GRBLConnectionState = .disconnected
     private var _lastStatus = GRBLStatus()
+    /// The work offset from the last report that carried one. GRBL leaves it out of most.
+    private var lastWorkOffset: SIMD3<Double>?
     private var _consoleLines: [String] = []
     /// Lines sent with `sendLine` whose `ok` or `error:N` has not arrived yet, oldest first.
     private var awaitingReply: [String] = []
@@ -134,6 +136,8 @@ public final class GRBLClient: @unchecked Sendable {
         stateLock.lock()
         closing = false
         awaitingReply.removeAll()
+        lastWorkOffset = nil
+        _lastStatus = GRBLStatus()
         stateLock.unlock()
         do {
             try transport.open(path: path, baudRate: baudRate)
@@ -218,11 +222,18 @@ public final class GRBLClient: @unchecked Sendable {
     ///
     /// If the controller is already in Alarm (typical after E-Stop → ALARM:3), send `$X`
     /// first — another soft-reset only re-locks the machine. Soft-reset then `$X` is used
-    /// when the buffer may be stuck and Alarm is not already reported.
+    /// when the buffer may be stuck and Alarm is not already reported, and when `$X` gets
+    /// no answer: after a hard or soft limit alarm GRBL reads nothing until it is reset.
     public func unlock() throws {
         try conversation("unlocking", wait: 4.0) {
             if lastStatus.activity == .alarm {
-                if try sendUnlockAndConfirm() { return }
+                do {
+                    if try sendUnlockAndConfirm() { return }
+                } catch GRBLClientError.commandTimeout {
+                    appendConsole("--- No answer to $X: resetting the plotter, then unlocking ---")
+                } catch GRBLClientError.alarm {
+                    appendConsole("--- The plotter raised an alarm: resetting it, then unlocking ---")
+                }
             }
 
             try softReset()
@@ -319,6 +330,29 @@ public final class GRBLClient: @unchecked Sendable {
         parts.append("F\(fmt(feed))")
         try sendLine(parts.joined(separator: " "))
         _ = machine
+    }
+
+    /// Lifts the pen, waits for the lift to finish, then jogs.
+    ///
+    /// GRBL accepts a jog only while it is idle or already jogging (`error:8` otherwise),
+    /// so a jog sent straight after the lift is refused whenever the lift is still running.
+    public func liftPenThenJog(dx: Double, dy: Double, feed: Double, machine: MachineProfile) throws {
+        try conversation("moving") {
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Home X/Y or unlock it, then try again."
+                )
+            }
+            try ask("G90 G0 Z\(fmt(machine.penUpZ))", timeout: 5)
+            if try waitUntilStill(timeout: max(standstillTimeout, 20)) == nil {
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+            var parts = ["$J=G91 G21"]
+            if dx != 0 { parts.append("X\(fmt(dx))") }
+            if dy != 0 { parts.append("Y\(fmt(dy))") }
+            parts.append("F\(fmt(feed))")
+            try ask(parts.joined(separator: " "), timeout: 5)
+        }
     }
 
     public func penUp(_ machine: MachineProfile) throws {
@@ -494,6 +528,8 @@ public final class GRBLClient: @unchecked Sendable {
 
     public func probe() throws -> GRBLProbeResult {
         try conversation("reading the firmware", wait: 4.0) { () throws -> GRBLProbeResult in
+            // A reset while the head moves raises ALARM:3 and loses the position.
+            _ = try waitUntilStill(timeout: standstillTimeout)
             try softReset()
             Thread.sleep(forTimeInterval: 0.5)
             let banner = try drain(timeout: 0.8)
@@ -690,7 +726,8 @@ public final class GRBLClient: @unchecked Sendable {
                     "The plotter reports “\(status.state)” and cannot take this command now."
                 )
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            // GRBL's own guidance is to ask for status no more than about ten times a second.
+            Thread.sleep(forTimeInterval: 0.1)
         }
         throw GRBLClientError.notReady(
             "The plotter is still moving. Wait for it to stop, then try again."
@@ -806,10 +843,12 @@ public final class GRBLClient: @unchecked Sendable {
 
         var refused: (sent: String?, reply: String)?
         if line.hasPrefix("Grbl ") {
-            // The plotter restarted: nothing sent before this will be answered.
+            // The plotter restarted: nothing sent before this will be answered. Its first
+            // report after a restart carries the work offset again.
             stateLock.lock()
             awaitingReply.removeAll()
             resetCount += 1
+            lastWorkOffset = nil
             stateLock.unlock()
         } else if !mine, line == "ok" || line.hasPrefix("error:") {
             stateLock.lock()
@@ -822,8 +861,10 @@ public final class GRBLClient: @unchecked Sendable {
         if let refused {
             onCommandRejected?(refused.sent, refused.reply)
         }
-        if let status = GRBLStatus.parse(line) {
+        if let parsed = GRBLStatus.parse(line) {
             stateLock.lock()
+            if parsed.sawWCO { lastWorkOffset = parsed.wco }
+            let status = parsed.filling(workOffset: lastWorkOffset)
             _lastStatus = status
             stateLock.unlock()
             onStatus?(status)

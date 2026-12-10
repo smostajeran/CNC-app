@@ -42,7 +42,7 @@ public enum GRBLCodes {
         case 4: return "The value must not be negative."
         case 5: return "Homing is switched off on the plotter ($22=0)."
         case 7: return "The plotter's saved settings were damaged and have been reset to defaults."
-        case 8: return "The plotter only accepts this while it is standing still."
+        case 8: return "The plotter is not ready for this: it is moving, paused, or locked (Alarm)."
         case 9: return "The plotter is locked (Alarm) or still jogging, so it refused to move."
         case 10: return "Soft limits need homing to be switched on first."
         case 11: return "The command was too long for the plotter."
@@ -73,7 +73,7 @@ public enum GRBLCodes {
         }
     }
 
-    /// A reply with its meaning, for example "The plotter only accepts this while it is standing still. (error:8)".
+    /// A reply with its meaning, for example "No feed rate has been set. (error:22)".
     public static func describe(_ reply: String) -> String {
         let trimmed = reply.trimmingCharacters(in: .whitespaces)
         guard let code = number(in: trimmed) else { return trimmed }
