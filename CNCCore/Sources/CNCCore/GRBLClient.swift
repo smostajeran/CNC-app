@@ -489,6 +489,191 @@ public final class GRBLClient: @unchecked Sendable {
         }
     }
 
+    /// Gets the plotter ready to find home, changing only what is not already so.
+    ///
+    /// Homing is switched on (`$22=1`) and both axes are set to seek their low end
+    /// (`$23` bits 0 and 1). Bed positions count up from the home corner, so once an axis
+    /// moves away from its switch on a positive move, the switch is at its low end.
+    /// Returns the settings as the plotter reports them afterwards.
+    public func prepareHoming() throws -> [String: Double] {
+        try conversation("getting ready to find home") { () throws -> [String: Double] in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            let before = try askSettings()
+            guard let oldHoming = before["$23"].map({ Int($0) }) else {
+                throw GRBLClientError.notApplied(
+                    "The plotter did not report its homing settings, so nothing was changed."
+                )
+            }
+            let wantedHoming = oldHoming | 0b11
+            let homingOn = (before["$22"] ?? 0) >= 1
+            if homingOn, wantedHoming == oldHoming { return before }
+            if !homingOn { try write(setting: "$22", value: 1) }
+            if wantedHoming != oldHoming { try write(setting: "$23", value: Double(wantedHoming)) }
+            let after = try askSettings()
+            try verify(after, "$22", equals: 1)
+            try verify(after, "$23", equals: Double(wantedHoming))
+            return after
+        }
+    }
+
+    /// Saves the size of the bed on the plotter, finds home again and settles the
+    /// plotter's own travel guard.
+    ///
+    /// GRBL's soft limits (`$20`) stop a move beyond the saved travel, but they cover the
+    /// pen axis too, which is never homed. Whether a plotter can use them is found out
+    /// here by trying, so nobody has to know: they are switched on, the pen is raised as
+    /// a jog, and if the plotter refuses that (`error:15`, no alarm) they are switched off
+    /// again. Either way the plotter is left able to draw.
+    ///
+    /// Home is found again in between, with the guard off. A stock build counts its
+    /// positions back from the saved travel, so a position kept from before the size
+    /// changed would put the bed in the wrong place; and the head may stand beyond the
+    /// new size, as it does right after the far corner was measured. Work zero is set at
+    /// the home corner afterwards, as after every homing.
+    ///
+    /// Homing (`$22`) is switched on with the size: the plotter refuses soft limits
+    /// without it.
+    public func saveBedSize(
+        travelX: Double,
+        travelY: Double,
+        machine: MachineProfile,
+        homingTimeout: TimeInterval = 240
+    ) throws -> BedSizeResult {
+        try conversation("saving the bed size") { () throws -> BedSizeResult in
+            let activity = try waitUntilStill(timeout: max(standstillTimeout, 20))
+            // Off first, so that nothing below is judged by the size being replaced.
+            try write(setting: "$20", value: 0)
+            try write(setting: "$22", value: 1)
+            try write(setting: "$130", value: travelX)
+            try write(setting: "$131", value: travelY)
+            var settings = try askSettings()
+            try verify(settings, "$20", equals: 0)
+            try verify(settings, "$22", equals: 1)
+            try verify(settings, "$130", equals: travelX)
+            try verify(settings, "$131", equals: travelY)
+
+            // A locked plotter refuses every move but homing.
+            if activity != .alarm {
+                _ = try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed)
+            }
+            appendConsole("--- Finding home again with the new bed size ($H) ---")
+            do {
+                try ask("$H", timeout: homingTimeout)
+            } catch GRBLClientError.commandTimeout {
+                throw GRBLClientError.commandTimeout(
+                    "Finding home did not finish within \(Int(homingTimeout)) seconds. If the head is still moving, press Emergency Stop."
+                )
+            }
+            try ask("G10 L20 P1 X0 Y0", timeout: 3.0)
+            try requestStatus()
+            _ = try nextStatus(within: 0.5)
+            let homed = lastStatus
+
+            try write(setting: "$20", value: 1)
+            settings = try askSettings()
+            try verify(settings, "$20", equals: 1)
+            if try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) {
+                return BedSizeResult(settings: settings, guardOn: true, guardStopsPen: false, homed: homed)
+            }
+            appendConsole("--- The plotter's soft limits refuse the pen: switching them off again ---")
+            try write(setting: "$20", value: 0)
+            settings = try askSettings()
+            try verify(settings, "$20", equals: 0)
+            return BedSizeResult(settings: settings, guardOn: false, guardStopsPen: true, homed: homed)
+        }
+    }
+
+    /// Moves the raised pen once around the edge of the saved bed size and returns when
+    /// it is back at the home corner.
+    ///
+    /// The corners are sent as jogs in machine positions, so a corner the plotter does
+    /// not allow is refused without an alarm, and a work offset left somewhere else does
+    /// not move the rectangle. Needs a homed plotter whose machine zero is known.
+    public func traceBedEdge(machine: MachineProfile, inset: Double = 1, timeout: TimeInterval = 300) throws {
+        try conversation("tracing the edge of the bed") {
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Find home, then try again."
+                )
+            }
+            guard let envelope = machine.travelEnvelope,
+                  envelope.maxX - envelope.minX > 2 * inset,
+                  envelope.maxY - envelope.minY > 2 * inset
+            else {
+                throw GRBLClientError.notReady(
+                    "The plotter has not shown where its home corner is. Find home, then try again."
+                )
+            }
+            guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+            }
+            for corner in Self.edgeCorners(of: envelope, machine: machine, inset: inset) {
+                try ask(
+                    String(format: "$J=G53 G90 G21 X%.3f Y%.3f F%.3f", corner.x, corner.y, machine.jogFeed),
+                    timeout: 5
+                )
+            }
+            if try waitUntilStill(timeout: timeout) == nil {
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+        }
+    }
+
+    /// The corners of the bed in machine positions, starting and ending at the home
+    /// corner. An axis that homes to its low end has home at the low edge of its range.
+    static func edgeCorners(of envelope: PlotBounds, machine: MachineProfile, inset: Double) -> [PlotPoint] {
+        let low = (x: envelope.minX + inset, y: envelope.minY + inset)
+        let high = (x: envelope.maxX - inset, y: envelope.maxY - inset)
+        let homeX = machine.homingDirInvertX ? low.x : high.x
+        let farX = machine.homingDirInvertX ? high.x : low.x
+        let homeY = machine.homingDirInvertY ? low.y : high.y
+        let farY = machine.homingDirInvertY ? high.y : low.y
+        return [
+            PlotPoint(x: homeX, y: homeY),
+            PlotPoint(x: farX, y: homeY),
+            PlotPoint(x: farX, y: farY),
+            PlotPoint(x: homeX, y: farY),
+            PlotPoint(x: homeX, y: homeY),
+        ]
+    }
+
+    /// Draws two lines of a known length from near the home corner, one along each
+    /// axis, for measuring with a ruler. Returns when the pen is up again.
+    ///
+    /// Every move is a jog: jogs queue behind one another, and one the plotter does not
+    /// allow is refused without an alarm. If a line is refused after the pen went down,
+    /// the pen is raised before the reason is passed on.
+    public func drawRulerLines(
+        machine: MachineProfile,
+        length: Double,
+        start: Double = 10,
+        timeout: TimeInterval = 180
+    ) throws {
+        try conversation("drawing the test lines") {
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Find home, then try again."
+                )
+            }
+            guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+            }
+            try ask(String(format: "$J=G90 G21 X%.3f Y%.3f F%.3f", start, start, machine.jogFeed), timeout: 5)
+            try ask(Self.penJog(to: machine.penDownZ, feed: machine.drawFeed), timeout: 5)
+            do {
+                try ask(String(format: "$J=G91 G21 X%.3f F%.3f", length, machine.drawFeed), timeout: 5)
+                try ask(String(format: "$J=G91 G21 Y%.3f F%.3f", length, machine.drawFeed), timeout: 5)
+            } catch {
+                _ = try? ask(Self.penJog(to: machine.penUpZ, feed: machine.penLiftFeed), timeout: 5)
+                throw error
+            }
+            try ask(Self.penJog(to: machine.penUpZ, feed: machine.penLiftFeed), timeout: 5)
+            if try waitUntilStill(timeout: timeout) == nil {
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+        }
+    }
+
     /// A jog of the pen to a work height.
     static func penJog(to z: Double, feed: Double) -> String {
         String(format: "$J=G90 G21 Z%.3f F%.3f", z, feed)

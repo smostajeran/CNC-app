@@ -199,9 +199,47 @@ public final class CommandCoordinator: @unchecked Sendable {
     }
 
     /// Reverses or sets one axis's direction on the plotter, keeping Home at the same end.
-    public func setDirectionInverted(axisBit: Int, inverted: Bool? = nil) throws -> GRBLDirectionChange {
+    ///
+    /// `keepHomeEnd` off leaves the homing direction as it is, so Home then runs the
+    /// other way: the fix when Home went away from the switch.
+    public func setDirectionInverted(
+        axisBit: Int,
+        inverted: Bool? = nil,
+        keepHomeEnd: Bool = true
+    ) throws -> GRBLDirectionChange {
         try requireManual()
-        return try client.setDirectionInverted(axisBit: axisBit, inverted: inverted)
+        return try client.setDirectionInverted(axisBit: axisBit, inverted: inverted, keepHomeEnd: keepHomeEnd)
+    }
+
+    /// Saves the bed size and settles the plotter's own travel guard.
+    public func saveBedSize(
+        travelX: Double,
+        travelY: Double,
+        machine: MachineProfile,
+        homingTimeout: TimeInterval = 240
+    ) throws -> BedSizeResult {
+        try requireManual()
+        return try client.saveBedSize(
+            travelX: travelX, travelY: travelY, machine: machine, homingTimeout: homingTimeout
+        )
+    }
+
+    /// Switches homing on and sets both axes to seek their low end, where needed.
+    public func prepareHoming() throws -> [String: Double] {
+        try requireManual()
+        return try client.prepareHoming()
+    }
+
+    /// Draws one line of `length` along each axis, for measuring with a ruler.
+    public func drawRulerLines(machine: MachineProfile, length: Double) throws {
+        try requireManual()
+        try client.drawRulerLines(machine: machine, length: length)
+    }
+
+    /// Moves the raised pen once around the edge of the saved bed size.
+    public func traceBedEdge(machine: MachineProfile) throws {
+        try requireManual()
+        try client.traceBedEdge(machine: machine)
     }
 
     /// Reverses which end Home seeks on one axis.
