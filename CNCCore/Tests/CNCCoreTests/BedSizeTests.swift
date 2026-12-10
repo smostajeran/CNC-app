@@ -60,6 +60,36 @@ final class BedSizeTests: XCTestCase {
         }
     }
 
+    /// Home ran away from the switch and found nothing. The rail is turned around while
+    /// the plotter is still locked, its homing direction stays, and home then runs the
+    /// other way.
+    func testAfterHomeRanTheWrongWayTheRailIsTurnedAroundAndHomeIsFound() throws {
+        let grbl = SimulatedPlotter()
+        grbl.set("$22", 0)
+        grbl.homingOutcome = .findsNoSwitch
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+        _ = try client.prepareHoming()
+        let machine = profile(grbl, forcesOrigin: false)
+        XCTAssertThrowsError(try client.homeXY(machine: machine)) { error in
+            guard case GRBLClientError.alarm = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(grbl.homeSoughtPositiveX, false)
+
+        let change = try client.setDirectionInverted(axisBit: 0, inverted: nil, keepHomeEnd: false)
+        XCTAssertTrue(change.changed)
+        XCTAssertFalse(change.homingDirectionFollowed)
+        XCTAssertEqual(grbl.setting("$3"), 1)
+        XCTAssertEqual(grbl.setting("$23"), 3, "home still seeks the low end of the rail")
+
+        grbl.homingOutcome = .succeeds
+        try client.homeXY(machine: profile(grbl, forcesOrigin: false))
+        try client.setWorkZero()
+        XCTAssertEqual(grbl.homeSoughtPositiveX, true, "the motor now turns the other way")
+        XCTAssertEqual(grbl.machinePosition.x, -389, accuracy: 0.001)
+        XCTAssertEqual(grbl.workOffset.x, -389, accuracy: 0.001)
+    }
+
     // MARK: Saving the bed size
 
     /// A stock build lets nothing rise above the height the pen had at power-up, so its

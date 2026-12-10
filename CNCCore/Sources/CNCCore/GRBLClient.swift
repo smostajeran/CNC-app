@@ -990,6 +990,9 @@ public final class GRBLClient: @unchecked Sendable {
             conversationLabel = nil
             writeLock.unlock()
         }
+        // A restart that arrived since the last conversation, as after a home that found
+        // no switch, belongs to that one and must not end this one.
+        try absorbArrivedLines()
         conversationResetCount = currentResetCount
         try settle()
         if sendingWaitingLines {
@@ -1100,6 +1103,24 @@ public final class GRBLClient: @unchecked Sendable {
         conversationResetCount = currentResetCount
     }
 
+    /// Handles the lines that have already arrived, without waiting for more.
+    private func absorbArrivedLines() throws {
+        let chunk = try transport.read(maxLength: 4096, timeout: 0.0)
+        if !chunk.isEmpty { readBuffer.append(chunk) }
+        while let line = popLine() {
+            handleIncoming(line, mine: false)
+        }
+    }
+
+    /// GRBL restarts itself after a home that failed, and says so just after the `ok`.
+    /// Reading that here keeps it out of the next command's answer.
+    private func absorbRestartAfterAlarm() {
+        let deadline = Date().addingTimeInterval(0.25)
+        while let line = try? nextLine(until: deadline, mine: false) {
+            if line.hasPrefix("Grbl ") { return }
+        }
+    }
+
     /// Collects the replies owed to lines sent before the conversation began.
     private func settle(timeout: TimeInterval = 1.0) throws {
         let deadline = Date().addingTimeInterval(timeout)
@@ -1128,7 +1149,10 @@ public final class GRBLClient: @unchecked Sendable {
         var alarm: String?
         while let reply = try nextLine(until: deadline, mine: true) {
             if reply == "ok" {
-                if let alarm { throw GRBLClientError.alarm(command: line, reply: alarm) }
+                if let alarm {
+                    absorbRestartAfterAlarm()
+                    throw GRBLClientError.alarm(command: line, reply: alarm)
+                }
                 return lines
             }
             if reply.hasPrefix("error:") {

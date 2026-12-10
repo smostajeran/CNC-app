@@ -300,6 +300,18 @@ public enum PlotterSetup {
         return .ready(x: x.rounded(.down), y: y.rounded(.down))
     }
 
+    /// An arrow press while measuring, cut short so that the pen does not go back past
+    /// the home corner, where the switches are. Nothing moves until the plotter has
+    /// said where the pen is.
+    public static func measuringMove(dx: Double, dy: Double, facts: SetupFacts) -> (dx: Double, dy: Double) {
+        guard let x = facts.headX, let y = facts.headY else { return (0, 0) }
+        func trimmed(_ delta: Double, from position: Double) -> Double {
+            if delta < 0 { return -min(-delta, max(0, position)) }
+            return min(delta, max(0, largestBed - position))
+        }
+        return (trimmed(dx, from: x), trimmed(dy, from: y))
+    }
+
     public static func sizeText(_ x: Double, _ y: Double) -> String {
         String(format: "%.0f × %.0f mm", x, y)
     }

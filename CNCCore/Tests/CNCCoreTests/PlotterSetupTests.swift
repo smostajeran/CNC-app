@@ -188,6 +188,26 @@ final class PlotterSetupTests: XCTestCase {
         }
     }
 
+    /// While measuring, the plotter's own guard is off: the app must not send the pen
+    /// back into the switches.
+    func testMeasuringNeverMovesThePenBackPastHome() {
+        var facts = connected()
+        XCTAssertEqual(PlotterSetup.measuringMove(dx: 10, dy: 0, facts: facts).dx, 0, "position not known yet")
+
+        facts.headX = 4
+        facts.headY = 120
+        var move = PlotterSetup.measuringMove(dx: -10, dy: -50, facts: facts)
+        XCTAssertEqual(move.dx, -4)
+        XCTAssertEqual(move.dy, -50)
+
+        move = PlotterSetup.measuringMove(dx: 50, dy: 1, facts: facts)
+        XCTAssertEqual(move.dx, 50)
+        XCTAssertEqual(move.dy, 1)
+
+        facts.headX = -0.2
+        XCTAssertEqual(PlotterSetup.measuringMove(dx: -1, dy: 0, facts: facts).dx, 0)
+    }
+
     func testTheBedStepIsOpenWhileMeasuringAndUntilTheGuardIsSettled() {
         var facts = finished()
         var progress = SetupProgress()
