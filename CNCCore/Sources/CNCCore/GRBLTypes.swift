@@ -142,6 +142,28 @@ public struct GRBLStatus: Equatable, Sendable {
         return status
     }
 
+    /// This report completed with a work offset the plotter sent earlier.
+    ///
+    /// GRBL puts `WCO` in a report only right after the offset changes and then on every
+    /// 10th report (every 30th while moving). In between, a report holds one position
+    /// only, so the other one has to be worked out from the last offset received.
+    public func filling(workOffset: SIMD3<Double>?) -> GRBLStatus {
+        guard !sawWCO, let workOffset else { return self }
+        var status = self
+        if sawMPos, !sawWPos {
+            status.wco = workOffset
+            status.wpos = mpos - workOffset
+            status.sawWPos = true
+            status.sawWCO = true
+        } else if sawWPos, !sawMPos {
+            status.wco = workOffset
+            status.mpos = wpos + workOffset
+            status.sawMPos = true
+            status.sawWCO = true
+        }
+        return status
+    }
+
     private static func parseVec3(_ text: String) -> SIMD3<Double>? {
         let comps = text.split(separator: ",").compactMap { Double($0) }
         guard comps.count >= 3 else { return nil }
@@ -165,6 +187,24 @@ public struct GRBLProbeResult: Equatable, Sendable {
         self.settingsText = settingsText
         self.settings = settings
         self.banner = banner
+    }
+
+    /// The compile-time option letters from the `[OPT:…]` line of `$I`, or nil when the
+    /// firmware did not send one (GRBL before 1.1).
+    public static func options(inBuildInfo text: String) -> String? {
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("[OPT:") else { continue }
+            let body = trimmed.dropFirst(5).prefix { $0 != "]" }
+            return String(body.split(separator: ",", omittingEmptySubsequences: false).first ?? "")
+        }
+        return nil
+    }
+
+    /// Whether the firmware makes the homed corner machine zero (`HOMING_FORCE_SET_ORIGIN`,
+    /// option letter `Z`). Nil when the firmware did not list its options.
+    public var homingForcesOrigin: Bool? {
+        Self.options(inBuildInfo: buildInfo).map { $0.contains("Z") }
     }
 
     public static func parseSettings(_ text: String) -> [String: Double] {

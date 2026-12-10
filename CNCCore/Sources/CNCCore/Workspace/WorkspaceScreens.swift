@@ -596,7 +596,16 @@ public enum Workspace {
                 BarButton(.openMoveCalibrate, "Move & calibrate", role: .primary)
             )
         }
-        if !inputs.softLimitsEnabled {
+        if inputs.softLimitsBlockPen {
+            if inputs.softLimitsEnabled {
+                return blocked(
+                    "Travel limits",
+                    "The plotter's soft limits do not let the pen rise.",
+                    "Turn soft limits off in Move & calibrate before framing.",
+                    BarButton(.openMoveCalibrate, "Move & calibrate", role: .primary)
+                )
+            }
+        } else if !inputs.softLimitsEnabled {
             return blocked(
                 "Travel limits",
                 "Soft limits are off, so the plotter cannot protect its travel.",

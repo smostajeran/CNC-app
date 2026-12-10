@@ -161,6 +161,8 @@ public struct WorkspaceInputs: Equatable, Sendable {
     public var unlocking = false
     public var homed = false
     public var softLimitsEnabled = false
+    /// The plotter refused a pen lift because of its soft limits: they must be off to plot.
+    public var softLimitsBlockPen = false
     /// Calibration or a probe owns the port.
     public var busyElsewhere = false
     public var penRaised: Bool?

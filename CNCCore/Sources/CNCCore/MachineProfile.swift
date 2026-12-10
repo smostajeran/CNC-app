@@ -36,6 +36,15 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     /// GRBL `$23` homing direction invert mask (bit0=X, bit1=Y, bit2=Z).
     /// Independent of `$3` jog/motion invert — wrong `$23` sends `$H` away from the switches.
     public var homingDirInvertMask: Int
+    /// Whether the firmware makes the homed corner machine zero (`HOMING_FORCE_SET_ORIGIN`,
+    /// option `Z` in `$I`). Nil until the plotter has shown it, by its build options or
+    /// by where it reports the head after homing. It decides which machine positions
+    /// GRBL's soft limits allow.
+    public var homingForcesOrigin: Bool?
+    /// The plotter refused a pen lift as beyond its soft limits (`error:15`). GRBL's soft
+    /// limits cover the pen axis too, and it is never homed, so on such a plotter the pen
+    /// cannot be used while they are on. Cleared when the user switches them on again.
+    public var softLimitsBlockPenLift: Bool
     /// True after the controlled commissioning wizard completes successfully.
     public var commissioningComplete: Bool
 
@@ -72,6 +81,8 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         hardLimitsEnabled: Bool = false,
         homingEnabled: Bool = false,
         homingDirInvertMask: Int = 0,
+        homingForcesOrigin: Bool? = nil,
+        softLimitsBlockPenLift: Bool = false,
         commissioningComplete: Bool = false
     ) {
         self.name = name
@@ -100,6 +111,8 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         self.hardLimitsEnabled = hardLimitsEnabled
         self.homingEnabled = homingEnabled
         self.homingDirInvertMask = homingDirInvertMask & 0b111
+        self.homingForcesOrigin = homingForcesOrigin
+        self.softLimitsBlockPenLift = softLimitsBlockPenLift
         self.commissioningComplete = commissioningComplete
         clampPressureRange()
     }
@@ -148,6 +161,33 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         }
         clampPressureRange()
     }
+
+    /// The machine positions the plotter's soft limits allow on X and Y. Nil when that
+    /// depends on a firmware option the plotter has not shown yet.
+    public var travelEnvelope: PlotBounds? {
+        MotionSafety.travelEnvelope(
+            travelX: travelX,
+            travelY: travelY,
+            homingDirInvertMask: homingDirInvertMask,
+            homingForcesOrigin: homingForcesOrigin
+        )
+    }
+
+    /// The machine Z positions the plotter's soft limits allow.
+    public var travelRangeZ: ClosedRange<Double>? {
+        MotionSafety.axisRange(travel: travelZ, homesLow: homingDirInvertZ, forcesOrigin: homingForcesOrigin)
+    }
+
+    /// Whether the plotter's soft limits are set the way a plot needs them: on, so the
+    /// plotter itself stops a move beyond its travel, unless it has shown that they do
+    /// not let the pen rise. They must then be off, and the check every job gets
+    /// against the bed before it is sent is the only one.
+    public var softLimitsSetForPlotting: Bool {
+        softLimitsBlockPenLift ? !softLimitsEnabled : softLimitsEnabled
+    }
+
+    /// The speed asked of a pen lift. GRBL caps it at the pen axis's own top rate.
+    public var penLiftFeed: Double { max(jogFeed, drawFeed) }
 
     public var homingDirInvertX: Bool { (homingDirInvertMask & 1) != 0 }
     public var homingDirInvertY: Bool { (homingDirInvertMask & 2) != 0 }
@@ -206,6 +246,7 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         case stepsPerMmX, stepsPerMmY, stepsPerMmZ, buildInfo
         case penHeadType, penUpAngle, penDownAngle
         case softLimitsEnabled, hardLimitsEnabled, homingEnabled, homingDirInvertMask, commissioningComplete
+        case homingForcesOrigin, softLimitsBlockPenLift
     }
 
     public init(from decoder: Decoder) throws {
@@ -235,6 +276,8 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         hardLimitsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hardLimitsEnabled) ?? false
         homingEnabled = try c.decodeIfPresent(Bool.self, forKey: .homingEnabled) ?? false
         homingDirInvertMask = (try c.decodeIfPresent(Int.self, forKey: .homingDirInvertMask) ?? 0) & 0b111
+        homingForcesOrigin = try c.decodeIfPresent(Bool.self, forKey: .homingForcesOrigin)
+        softLimitsBlockPenLift = try c.decodeIfPresent(Bool.self, forKey: .softLimitsBlockPenLift) ?? false
         commissioningComplete = try c.decodeIfPresent(Bool.self, forKey: .commissioningComplete) ?? false
         clampPressureRange()
     }

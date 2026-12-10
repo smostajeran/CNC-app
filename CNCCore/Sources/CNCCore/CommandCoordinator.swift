@@ -112,7 +112,14 @@ public final class CommandCoordinator: @unchecked Sendable {
 
     public func sendManualLine(_ line: String) throws {
         try requireManual()
-        try client.sendLine(line)
+        try client.sendManualLine(line)
+    }
+
+    /// Gets the plotter ready for a job: at rest, in the modal state the job was checked
+    /// against, and with the pen raised to the highest point the job reaches.
+    public func prepareForJob(penHeights: ClosedRange<Double>?, liftFeed: Double) throws {
+        try requireManual()
+        try client.prepareForJob(penHeights: penHeights, liftFeed: liftFeed)
     }
 
     public func sendJobLine(_ line: String) throws {
@@ -126,6 +133,16 @@ public final class CommandCoordinator: @unchecked Sendable {
     public func jog(dx: Double, dy: Double, dz: Double = 0, feed: Double, machine: MachineProfile) throws {
         try requireManual()
         try client.jog(dx: dx, dy: dy, dz: dz, feed: feed, machine: machine)
+    }
+
+    public func liftPenThenJog(dx: Double, dy: Double, feed: Double, machine: MachineProfile) throws {
+        try requireManual()
+        try client.liftPenThenJog(dx: dx, dy: dy, feed: feed, machine: machine)
+    }
+
+    public func liftPen(_ machine: MachineProfile, wait: TimeInterval = 60) throws {
+        try requireManual()
+        try client.liftPen(machine, wait: wait)
     }
 
     public func penUp(_ machine: MachineProfile) throws {
@@ -239,6 +256,12 @@ public final class CommandCoordinator: @unchecked Sendable {
     public func readSettings() throws -> [String: Double] {
         try requireManual()
         return try client.readSettings()
+    }
+
+    /// Build info (`$I`) without soft-reset or busy-state change.
+    public func readBuildInfo() throws -> String {
+        try requireManual()
+        return try client.readBuildInfo()
     }
 
     // MARK: - Internals

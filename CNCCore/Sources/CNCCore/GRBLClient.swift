@@ -15,9 +15,17 @@ public enum GRBLClientError: Error, LocalizedError, Equatable {
     case interrupted(String)
     /// The plotter accepted a setting but reads back a different value.
     case notApplied(String)
+    /// The plotter's soft limits do not allow the pen to rise to this work height. It
+    /// answered the lift with `error:15`: nothing moved and it is not locked.
+    case penLiftRefused(height: Double)
 
     public var errorDescription: String? {
         switch self {
+        case .penLiftRefused(let height):
+            return String(
+                format: "The plotter's soft limits do not let the pen rise to Z %.1f mm, so it was not lifted and nothing else was sent. The plotter is not locked.",
+                height
+            )
         case .unlockFailed(let detail): return detail
         case .commandTimeout(let detail): return detail
         case .busy(let detail): return detail
@@ -35,6 +43,7 @@ public enum GRBLClientError: Error, LocalizedError, Equatable {
     public var code: Int? {
         switch self {
         case .rejected(_, let reply), .alarm(_, let reply): return GRBLCodes.number(in: reply)
+        case .penLiftRefused: return 15
         default: return nil
         }
     }
@@ -63,8 +72,10 @@ public struct GRBLDirectionChange: Equatable, Sendable {
 ///
 /// Two kinds of traffic share the link:
 ///
-/// - Lines sent with `sendLine` (jog, pen moves, a job's G-code). They return at once and
-///   their replies arrive later, on the poll timer.
+/// - Lines sent with `sendLine` (a job's G-code) and `sendManualLine` (jog, pen moves,
+///   the console). They return at once and their replies arrive later, on the poll timer.
+///   A manual line the plotter would refuse because of the move it is making is held
+///   back until that move has ended, so manual moves run in the order they were asked for.
 /// - Conversations: a command whose reply decides what happens next (a setting, `$$`,
 ///   homing, unlock). A conversation owns the incoming data from start to finish, first
 ///   waits for the replies still owed to earlier lines, and where the plotter would
@@ -90,6 +101,8 @@ public final class GRBLClient: @unchecked Sendable {
     private let stateLock = NSLock()
     private var _connectionState: GRBLConnectionState = .disconnected
     private var _lastStatus = GRBLStatus()
+    /// The work offset from the last report that carried one. GRBL leaves it out of most.
+    private var lastWorkOffset: SIMD3<Double>?
     private var _consoleLines: [String] = []
     /// Lines sent with `sendLine` whose `ok` or `error:N` has not arrived yet, oldest first.
     private var awaitingReply: [String] = []
@@ -98,6 +111,27 @@ public final class GRBLClient: @unchecked Sendable {
     private var resetCount = 0
     /// `resetCount` when the running conversation began. Only its holder touches it.
     private var conversationResetCount = 0
+
+    /// The two kinds of motion GRBL will not mix: it refuses a jog while a G-code move
+    /// runs (`error:8`) and G-code while a jog runs (`error:9`).
+    enum MotionKind: Equatable { case jog, program }
+
+    private struct WaitingLine {
+        var line: String
+        var kind: MotionKind
+        var expires: Date
+    }
+
+    /// Manual lines held back until the plotter can take them, oldest first.
+    private var waitingLines: [WaitingLine] = []
+    /// The kind of the last motion line sent, until the plotter has been seen at rest
+    /// after it.
+    private var motionInFlight: MotionKind?
+    private var lastMotionSentAt = Date.distantPast
+    private var restReportsSinceMotion = 0
+    private var lastWaitingStatusRequest = Date.distantPast
+    private var unansweredWaitingRequests = 0
+    private static let maxWaitingLines = 64
 
     public var connectionState: GRBLConnectionState {
         stateLock.lock(); defer { stateLock.unlock() }
@@ -121,6 +155,9 @@ public final class GRBLClient: @unchecked Sendable {
     /// The plotter answered `error:N` to a line sent with `sendLine`. The first argument
     /// is the line it refused, when that is known.
     public var onCommandRejected: ((String?, String) -> Void)?
+    /// A manual line was held back for a move to end and then given up on. The arguments
+    /// are the line and the reason.
+    public var onManualLineDropped: ((String, String) -> Void)?
 
     /// How long a command that needs the plotter at rest waits for it to stop moving.
     public var standstillTimeout: TimeInterval = 15
@@ -134,6 +171,9 @@ public final class GRBLClient: @unchecked Sendable {
         stateLock.lock()
         closing = false
         awaitingReply.removeAll()
+        forgetMotionUnlocked()
+        lastWorkOffset = nil
+        _lastStatus = GRBLStatus()
         stateLock.unlock()
         do {
             try transport.open(path: path, baudRate: baudRate)
@@ -166,6 +206,7 @@ public final class GRBLClient: @unchecked Sendable {
         stateLock.lock()
         closing = true
         awaitingReply.removeAll()
+        forgetMotionUnlocked()
         stateLock.unlock()
         transport.close()
         setConnection(.disconnected)
@@ -185,6 +226,70 @@ public final class GRBLClient: @unchecked Sendable {
         try writeLine(line, awaitReply: true)
     }
 
+    /// Sends a manual line (a jog, a pen move, a console line) without waiting for its
+    /// reply, in an order GRBL accepts.
+    ///
+    /// GRBL takes a jog only while idle or jogging, and G-code only while not jogging. A
+    /// line of one kind sent while a move of the other kind is still running is held back
+    /// and sent once the plotter reports that it has come to rest. Lines behind it wait
+    /// their turn. A reset, a feed hold, an alarm or a closed link drops what is waiting.
+    public func sendManualLine(_ line: String) throws {
+        guard transport.isOpen else { throw SerialPortError.notOpen }
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        if let label = conversationLabel {
+            throw GRBLClientError.busy(Self.busyMessage(label))
+        }
+        guard let kind = Self.motionKind(of: line) else {
+            try writeLine(line, awaitReply: true)
+            return
+        }
+        stateLock.lock()
+        if !waitingLines.isEmpty || mustWaitUnlocked(kind) {
+            guard waitingLines.count < Self.maxWaitingLines else {
+                stateLock.unlock()
+                throw GRBLClientError.busy(
+                    "The plotter is still finishing earlier moves. Try again when it has stopped."
+                )
+            }
+            waitingLines.append(WaitingLine(
+                line: line,
+                kind: kind,
+                expires: Date().addingTimeInterval(standstillTimeout)
+            ))
+            stateLock.unlock()
+            return
+        }
+        stateLock.unlock()
+        try writeLine(line, awaitReply: true)
+    }
+
+    /// Whether a line is a jog, G-code, or neither (a `$` command, which moves nothing).
+    static func motionKind(of line: String) -> MotionKind? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces).uppercased()
+        if trimmed.hasPrefix("$J=") { return .jog }
+        if trimmed.isEmpty || trimmed.hasPrefix("$") { return nil }
+        return .program
+    }
+
+    /// True when the plotter would refuse a line of this kind because of the move it is
+    /// making, or may still be making. Call with `stateLock` held.
+    private func mustWaitUnlocked(_ kind: MotionKind) -> Bool {
+        let state = _lastStatus.state.lowercased()
+        switch kind {
+        case .jog: return motionInFlight == .program || state.hasPrefix("run")
+        case .program: return motionInFlight == .jog || state.hasPrefix("jog")
+        }
+    }
+
+    /// Call with `stateLock` held.
+    private func forgetMotionUnlocked() {
+        waitingLines.removeAll()
+        motionInFlight = nil
+        restReportsSinceMotion = 0
+        unansweredWaitingRequests = 0
+    }
+
     public func sendRealtime(_ byte: UInt8) throws {
         guard transport.isOpen else { throw SerialPortError.notOpen }
         try transport.write(Data([byte]))
@@ -195,6 +300,7 @@ public final class GRBLClient: @unchecked Sendable {
         // A reset empties the plotter's buffers: nothing sent before it will be answered.
         stateLock.lock()
         awaitingReply.removeAll()
+        forgetMotionUnlocked()
         resetCount += 1
         stateLock.unlock()
         appendConsole("> <soft-reset>")
@@ -202,6 +308,10 @@ public final class GRBLClient: @unchecked Sendable {
 
     public func feedHold() throws {
         try sendRealtime(GRBLRealtime.feedHold)
+        // A hold is a request to stop: a move that was waiting its turn must not follow it.
+        stateLock.lock()
+        waitingLines.removeAll()
+        stateLock.unlock()
         appendConsole("> !")
     }
 
@@ -218,11 +328,18 @@ public final class GRBLClient: @unchecked Sendable {
     ///
     /// If the controller is already in Alarm (typical after E-Stop → ALARM:3), send `$X`
     /// first — another soft-reset only re-locks the machine. Soft-reset then `$X` is used
-    /// when the buffer may be stuck and Alarm is not already reported.
+    /// when the buffer may be stuck and Alarm is not already reported, and when `$X` gets
+    /// no answer: after a hard or soft limit alarm GRBL reads nothing until it is reset.
     public func unlock() throws {
-        try conversation("unlocking", wait: 4.0) {
+        try conversation("unlocking", wait: 4.0, sendingWaitingLines: false) {
             if lastStatus.activity == .alarm {
-                if try sendUnlockAndConfirm() { return }
+                do {
+                    if try sendUnlockAndConfirm() { return }
+                } catch GRBLClientError.commandTimeout {
+                    appendConsole("--- No answer to $X: resetting the plotter, then unlocking ---")
+                } catch GRBLClientError.alarm {
+                    appendConsole("--- The plotter raised an alarm: resetting it, then unlocking ---")
+                }
             }
 
             try softReset()
@@ -283,12 +400,11 @@ public final class GRBLClient: @unchecked Sendable {
     public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240) throws {
         try conversation("homing") {
             let activity = try waitUntilStill(timeout: max(standstillTimeout, 20))
-            if activity != .alarm {
-                try ask("G90 G0 Z\(fmt(machine.penUpZ))", timeout: 5)
-                if try waitUntilStill(timeout: max(standstillTimeout, 20)) == nil {
-                    // No status reports to go by: give the lift time to finish.
-                    Thread.sleep(forTimeInterval: 1.0)
-                }
+            if activity != .alarm, try !raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) {
+                appendConsole(String(
+                    format: "--- The plotter's soft limits do not let the pen rise to Z %.1f mm: homing without lifting it ---",
+                    machine.penUpZ
+                ))
             }
             appendConsole("--- Homing X/Y ($H) — seeking end switches ---")
             do {
@@ -317,16 +433,143 @@ public final class GRBLClient: @unchecked Sendable {
         if dy != 0 { parts.append("Y\(fmt(dy))") }
         if dz != 0 { parts.append("Z\(fmt(dz))") }
         parts.append("F\(fmt(feed))")
-        try sendLine(parts.joined(separator: " "))
+        try sendManualLine(parts.joined(separator: " "))
         _ = machine
     }
 
+    /// Lifts the pen, waits for the lift to finish, then jogs.
+    ///
+    /// GRBL accepts a jog only while it is idle or already jogging (`error:8` otherwise),
+    /// so a jog sent straight after the lift is refused whenever the lift is still running.
+    public func liftPenThenJog(dx: Double, dy: Double, feed: Double, machine: MachineProfile) throws {
+        try conversation("moving") {
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Home X/Y or unlock it, then try again."
+                )
+            }
+            guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+            }
+            var parts = ["$J=G91 G21"]
+            if dx != 0 { parts.append("X\(fmt(dx))") }
+            if dy != 0 { parts.append("Y\(fmt(dy))") }
+            parts.append("F\(fmt(feed))")
+            try ask(parts.joined(separator: " "), timeout: 5)
+        }
+    }
+
+    /// Pen moves made by hand are jogs. A height beyond the plotter's soft limits is then
+    /// answered with `error:15` and nothing else happens; as G-code the same move raises
+    /// `ALARM:2` and locks the plotter. Jogs also queue behind one another, so a jog sent
+    /// straight after a pen lift is not refused.
     public func penUp(_ machine: MachineProfile) throws {
-        try sendLine("G90 G0 Z\(fmt(machine.penUpZ))")
+        try sendManualLine(Self.penJog(to: machine.penUpZ, feed: machine.penLiftFeed))
     }
 
     public func penDown(_ machine: MachineProfile) throws {
-        try sendLine("G90 G1 Z\(fmt(machine.penDownZ)) F\(fmt(machine.drawFeed))")
+        try sendManualLine(Self.penJog(to: machine.penDownZ, feed: machine.drawFeed))
+    }
+
+    /// Raises the pen and returns once it is up.
+    ///
+    /// Waits first, for up to `wait` seconds, for whatever the plotter is doing to end,
+    /// so it can follow a sequence of moves. Throws `penLiftRefused`, with the plotter
+    /// still unlocked, when its soft limits do not allow the height.
+    public func liftPen(_ machine: MachineProfile, wait: TimeInterval = 60) throws {
+        try conversation("lifting the pen") {
+            if try waitUntilStill(timeout: max(wait, standstillTimeout)) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Home X/Y or unlock it, then try again."
+                )
+            }
+            guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+            }
+        }
+    }
+
+    /// A jog of the pen to a work height.
+    static func penJog(to z: Double, feed: Double) -> String {
+        String(format: "$J=G90 G21 Z%.3f F%.3f", z, feed)
+    }
+
+    /// The height a refused pen jog asked for, when `sent` is one and `reply` is GRBL's
+    /// "beyond travel" answer (`error:15`). Nil for anything else.
+    public static func refusedPenHeight(sent: String?, reply: String) -> Double? {
+        guard let sent, GRBLCodes.number(in: reply) == 15, reply.hasPrefix("error") else { return nil }
+        let upper = sent.uppercased()
+        guard upper.hasPrefix("$J="), let words = GCodeParser.words(in: String(upper.dropFirst(3))) else {
+            return nil
+        }
+        guard !words.contains(where: { $0.letter == "X" || $0.letter == "Y" }) else { return nil }
+        return words.first { $0.letter == "Z" }?.value
+    }
+
+    /// Raises the pen inside a conversation and waits for the lift to end. Returns false,
+    /// with nothing moved and the plotter still unlocked, when its soft limits do not
+    /// allow that height.
+    private func raisePen(to z: Double, feed: Double) throws -> Bool {
+        do {
+            try ask(Self.penJog(to: z, feed: feed), timeout: 5)
+        } catch GRBLClientError.rejected(_, let reply) where GRBLCodes.number(in: reply) == 15 {
+            return false
+        }
+        if try waitUntilStill(timeout: max(standstillTimeout, 20)) == nil {
+            // No status reports to go by: give the lift time to finish.
+            Thread.sleep(forTimeInterval: 1.0)
+        }
+        return true
+    }
+
+    /// The modal state every job is checked against, which is also GRBL's own after a
+    /// reset: rapid motion, the first work coordinate system, the XY plane, millimetres,
+    /// absolute distances and feed per minute.
+    public static let jobModalState = "G0 G54 G17 G21 G90 G94"
+
+    /// Gets the plotter ready for a job and returns once it is.
+    ///
+    /// The plotter must be at rest: a job line sent during a jog is refused (`error:9`).
+    /// Its modal state is then set to the one the job was checked against, so a job that
+    /// does not say `G90` or `G21` itself cannot inherit `G91` or inches from an earlier
+    /// command. Last, the pen is moved to the highest point the job reaches, as a jog:
+    /// soft limits that do not allow that height answer `error:15` here, before the job,
+    /// where the same move inside the job would raise `ALARM:2` and lock the plotter.
+    ///
+    /// `penHeights` are the heights the job names, lowest to highest. A job that names a
+    /// single height never lifts the pen, and that height may be the one it draws at:
+    /// the pen is then not lowered to it from above, or the job's first travel would
+    /// draw a line.
+    ///
+    /// Throws, with nothing of the job sent, when the plotter is moving, held or locked,
+    /// or when the pen lift is refused (`penLiftRefused`).
+    public func prepareForJob(
+        penHeights: ClosedRange<Double>?,
+        liftFeed: Double,
+        timeout: TimeInterval = 3
+    ) throws {
+        try conversation("starting the job") {
+            switch try waitUntilStill(timeout: timeout) {
+            case .alarm?:
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Home X/Y or unlock it, then start again."
+                )
+            default:
+                break
+            }
+            try ask(Self.jobModalState, timeout: 3)
+            guard let penHeights else { return }
+            let top = penHeights.upperBound
+            if penHeights.lowerBound == top {
+                let status = lastStatus
+                if status.hasReliableWorkOffset, status.wpos.z > top + 0.001 { return }
+            }
+            // From a pen already at that height the jog goes nowhere, and GRBL still
+            // checks its target against the soft limits.
+            if try !raisePen(to: top, feed: liftFeed) {
+                throw GRBLClientError.penLiftRefused(height: top)
+            }
+        }
     }
 
     /// Set current XY as work coordinate zero (G54 via G10 L20).
@@ -341,10 +584,11 @@ public final class GRBLClient: @unchecked Sendable {
         }
     }
 
-    /// Pen up, then rapid to work origin.
+    /// Pen up, then to the work origin. Both are jogs, so the second queues behind the
+    /// first and a target beyond the soft limits is refused rather than raising an alarm.
     public func goToOrigin(machine: MachineProfile) throws {
         try penUp(machine)
-        try sendLine("G90 G0 X0 Y0")
+        try sendManualLine("$J=G90 G21 X0 Y0 F\(fmt(machine.jogFeed))")
     }
 
     /// Write a GRBL `$` setting (e.g. `$100=80`) and wait for `ok`.
@@ -494,6 +738,8 @@ public final class GRBLClient: @unchecked Sendable {
 
     public func probe() throws -> GRBLProbeResult {
         try conversation("reading the firmware", wait: 4.0) { () throws -> GRBLProbeResult in
+            // A reset while the head moves raises ALARM:3 and loses the position.
+            _ = try waitUntilStill(timeout: standstillTimeout)
             try softReset()
             Thread.sleep(forTimeInterval: 0.5)
             let banner = try drain(timeout: 0.8)
@@ -520,6 +766,15 @@ public final class GRBLClient: @unchecked Sendable {
         }
     }
 
+    /// Read the firmware's build info (`$I`) — no soft-reset. Its `[OPT:…]` line lists
+    /// the options the firmware was built with.
+    public func readBuildInfo() throws -> String {
+        try conversation("reading the firmware") { () throws -> String in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            return try ask("$I", timeout: 2.0).joined(separator: "\n")
+        }
+    }
+
     // MARK: - Conversations
 
     private static func busyMessage(_ label: String) -> String {
@@ -531,6 +786,7 @@ public final class GRBLClient: @unchecked Sendable {
     private func conversation<T>(
         _ label: String,
         wait: TimeInterval = 1.5,
+        sendingWaitingLines: Bool = true,
         _ body: () throws -> T
     ) throws -> T {
         guard transport.isOpen else { throw SerialPortError.notOpen }
@@ -551,7 +807,94 @@ public final class GRBLClient: @unchecked Sendable {
         }
         conversationResetCount = currentResetCount
         try settle()
+        if sendingWaitingLines {
+            try sendWaitingLinesFirst()
+        } else {
+            stateLock.lock()
+            waitingLines.removeAll()
+            stateLock.unlock()
+        }
         return try body()
+    }
+
+    /// Manual moves still waiting their turn were asked for before this conversation, so
+    /// they go first, each once the plotter has come to rest.
+    private func sendWaitingLinesFirst() throws {
+        while true {
+            stateLock.lock()
+            guard !waitingLines.isEmpty else {
+                stateLock.unlock()
+                return
+            }
+            let item = waitingLines.removeFirst()
+            stateLock.unlock()
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                stateLock.lock()
+                waitingLines.removeAll()
+                stateLock.unlock()
+                return
+            }
+            do {
+                try ask(item.line, timeout: 5)
+            } catch GRBLClientError.rejected(let command, let reply) {
+                onCommandRejected?(command, reply)
+            }
+        }
+    }
+
+    /// Sends the manual lines that were held back, as far as the plotter can now take
+    /// them. Called from the poll timer, which holds `readLock`, so no conversation runs.
+    private func serveWaitingLines() {
+        var dropped: [(line: String, reason: String)] = []
+        writeLock.lock()
+        while conversationLabel == nil {
+            let now = Date()
+            stateLock.lock()
+            guard let first = waitingLines.first else {
+                stateLock.unlock()
+                break
+            }
+            let activity = _lastStatus.activity
+            if activity == .alarm || activity == .held {
+                let reason = activity == .alarm
+                    ? "The plotter is locked (Alarm), so the move was not sent."
+                    : "The plotter is paused, so the move was not sent."
+                dropped += waitingLines.map { ($0.line, reason) }
+                waitingLines.removeAll()
+                stateLock.unlock()
+                break
+            }
+            if first.expires <= now {
+                waitingLines.removeFirst()
+                stateLock.unlock()
+                dropped.append((first.line, "The plotter was still moving, so the move was not sent."))
+                continue
+            }
+            // A plotter that does not answer status requests cannot be waited for: the
+            // reply to the line itself then decides.
+            if mustWaitUnlocked(first.kind), unansweredWaitingRequests < 5 {
+                let ask = now.timeIntervalSince(lastWaitingStatusRequest) >= 0.1
+                if ask {
+                    lastWaitingStatusRequest = now
+                    unansweredWaitingRequests += 1
+                }
+                stateLock.unlock()
+                if ask { try? requestStatus() }
+                break
+            }
+            waitingLines.removeFirst()
+            stateLock.unlock()
+            do {
+                try writeLine(first.line, awaitReply: true)
+            } catch {
+                dropped.append((first.line, error.localizedDescription))
+            }
+        }
+        writeLock.unlock()
+        for item in dropped {
+            appendConsole("--- Not sent: \(item.line). \(item.reason) ---")
+            onManualLineDropped?(item.line, item.reason)
+        }
     }
 
     private var currentResetCount: Int {
@@ -690,7 +1033,8 @@ public final class GRBLClient: @unchecked Sendable {
                     "The plotter reports “\(status.state)” and cannot take this command now."
                 )
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            // GRBL's own guidance is to ask for status no more than about ten times a second.
+            Thread.sleep(forTimeInterval: 0.1)
         }
         throw GRBLClientError.notReady(
             "The plotter is still moving. Wait for it to stop, then try again."
@@ -752,6 +1096,13 @@ public final class GRBLClient: @unchecked Sendable {
             stateLock.unlock()
         }
         try transport.write(data)
+        if let kind = Self.motionKind(of: line) {
+            stateLock.lock()
+            motionInFlight = kind
+            lastMotionSentAt = Date()
+            restReportsSinceMotion = 0
+            stateLock.unlock()
+        }
     }
 
     private func startPolling() {
@@ -780,6 +1131,7 @@ public final class GRBLClient: @unchecked Sendable {
             while let line = popLine() {
                 handleIncoming(line, mine: false)
             }
+            serveWaitingLines()
         } catch {
             stateLock.lock()
             let wasClosing = closing
@@ -806,10 +1158,18 @@ public final class GRBLClient: @unchecked Sendable {
 
         var refused: (sent: String?, reply: String)?
         if line.hasPrefix("Grbl ") {
-            // The plotter restarted: nothing sent before this will be answered.
+            // The plotter restarted: nothing sent before this will be answered. Its first
+            // report after a restart carries the work offset again.
             stateLock.lock()
             awaitingReply.removeAll()
+            forgetMotionUnlocked()
             resetCount += 1
+            lastWorkOffset = nil
+            stateLock.unlock()
+        } else if line.hasPrefix("ALARM:") {
+            // An alarm ends every move, and nothing may follow it by itself.
+            stateLock.lock()
+            forgetMotionUnlocked()
             stateLock.unlock()
         } else if !mine, line == "ok" || line.hasPrefix("error:") {
             stateLock.lock()
@@ -822,9 +1182,26 @@ public final class GRBLClient: @unchecked Sendable {
         if let refused {
             onCommandRejected?(refused.sent, refused.reply)
         }
-        if let status = GRBLStatus.parse(line) {
+        if let parsed = GRBLStatus.parse(line) {
             stateLock.lock()
+            if parsed.sawWCO { lastWorkOffset = parsed.wco }
+            let status = parsed.filling(workOffset: lastWorkOffset)
             _lastStatus = status
+            unansweredWaitingRequests = 0
+            switch status.activity {
+            case .idle:
+                // A report can cross the line it follows, and GRBL reports Idle until a
+                // queued move has started: only two reports at rest, both made after the
+                // line had time to arrive, show that its move is over.
+                if Date().timeIntervalSince(lastMotionSentAt) >= 0.08 {
+                    restReportsSinceMotion += 1
+                    if restReportsSinceMotion >= 2 { motionInFlight = nil }
+                }
+            case .alarm:
+                motionInFlight = nil
+            default:
+                restReportsSinceMotion = 0
+            }
             stateLock.unlock()
             onStatus?(status)
         }

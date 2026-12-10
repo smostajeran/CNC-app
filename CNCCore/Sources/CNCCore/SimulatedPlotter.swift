@@ -1,45 +1,86 @@
 import Foundation
 
 /// A stand-in for a GRBL 1.1 controller, for tests and rehearsals without a plotter.
-/// It keeps the rules a real one keeps:
 ///
-/// - `$` settings, `$$` and `$H` are refused with `error:8` unless it is Idle or in Alarm.
-/// - Moves are refused with `error:9` in Alarm.
-/// - `$H` is refused with `error:5` while homing is switched off, answers `ok` only when
-///   the cycle ends, sends no status reports meanwhile, and clears queued motion.
-/// - A motor turns in the commanded direction combined with the `$3` bit of its axis,
-///   and Home seeks the end chosen by `$23`.
-/// - A reset during motion ends in Alarm; every reset is followed by the banner.
+/// Its rules are taken from the GRBL 1.1h source (`protocol.c`, `system.c`, `limits.c`,
+/// `motion_control.c`, `report.c`, `gcode.c`), not from how this app expects a plotter
+/// to behave:
+///
+/// - A line is answered with exactly one `ok` or `error:N`, in the order received.
+/// - `$n=v`, `$H`, `$I` and `$RST` need Idle or Alarm (`error:8`). `$$` is refused only
+///   while a job runs or is held. `$J=` needs Idle or Jog (`error:8`), so it is refused
+///   in Alarm and while a G-code move runs.
+/// - G-code is refused in Alarm and while jogging (`error:9`).
+/// - `$H` with homing off is `error:5`. It answers `ok` only when the cycle ends, sends
+///   no status reports meanwhile, and a failed cycle is `ALARM:N`, `ok`, then a restart.
+/// - A motor turns in the commanded direction combined with the `$3` bit of its axis.
+///   Home seeks the end chosen by `$23`, and leaves the machine position negative
+///   unless the firmware was built to make home the origin (`homingForcesOrigin`).
+/// - Feed hold pauses a job (`Hold:1`, then `Hold:0`), cancels a jog, and holds an idle
+///   plotter. While held, lines wait unread until cycle start.
+/// - `M0` finishes the queued moves, holds, and answers `ok` only after cycle start.
+///   `G4`, `M2` and `G10` also answer only once the queued moves have finished.
+/// - A reset during motion is `ALARM:3`, during homing `ALARM:6`; at rest or in
+///   `Hold:0` it raises none. A hard or soft limit alarm ignores everything but a reset.
+/// - Status reports carry `WCO` on the first report after a reset or an offset change
+///   and then only on every 10th (30th while moving).
 ///
 /// Moves take real time (`moveSeconds`), and replies can be delayed (`replyDelay`).
 public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
-    private enum Motion { case none, jog, run, homing }
     public enum HomingOutcome: Sendable { case succeeds, findsNoSwitch }
+
+    private enum State { case idle, run, jog, hold, homing, alarm }
+
+    /// A line that answers only once the queued moves have finished.
+    private enum Sync {
+        case pause
+        case dwell(Double)
+        case programEnd
+        case workOffset(x: Double?, y: Double?, z: Double?)
+    }
 
     private let lock = NSLock()
     private var outbox: [(due: Date, data: Data)] = []
-    private var motion: Motion = .none
+    private var rx: [String] = []
+    private var state: State = .idle
     private var motionEnds = Date.distantPast
-    private var alarm = false
-    private var held = false
+    private var heldRemaining: TimeInterval = 0
+    private var holdSettles = Date.distantPast
+    private var sync: Sync?
+    private var syncReadyAt: Date?
+    private var pausedByProgram = false
+    private var critical = false
     private var owedReplies = 0
+    private var absolute = true
+    private var feedSet = false
+    /// The modal motion: true while it is `G1`, false for `G0`.
+    private var drawing = false
+    private var position = SIMD3<Double>(0, 0, 0)
+    private var offset = SIMD3<Double>(0, 0, 0)
+    private var wcoCounter = 0
     private var _lines: [String] = []
-    private var _settings: [String: Double] = [
-        "$3": 0, "$20": 0, "$21": 0, "$22": 1, "$23": 0, "$27": 1,
-        "$100": 80, "$101": 80, "$130": 390, "$131": 200,
-    ]
+    private var _settings: [String: Double] = SimulatedPlotter.defaultSettings
     private var _physicalX = 0.0
     private var _homeSoughtPositiveX: Bool?
     private var _homingBeganDuringMove = false
     private var _lineSentBeforeEarlierReply = false
     private var _homingCycles = 0
+    private var _realtime: [UInt8] = []
     private var _moveSeconds = 0.25
     private var _homingSeconds = 0.3
+    private var _holdSeconds = 0.05
     private var _replyDelay = 0.0
     private var _homingOutcome = HomingOutcome.succeeds
+    private var _homingForcesOrigin = false
     private var _forgets: Set<String> = []
     private var _refuses: Set<String> = []
+    private var _limitPins = ""
     public var isOpen = false
+
+    private static let defaultSettings: [String: Double] = [
+        "$3": 0, "$10": 1, "$20": 0, "$21": 0, "$22": 1, "$23": 0, "$27": 1,
+        "$100": 80, "$101": 80, "$130": 390, "$131": 200, "$132": 50,
+    ]
 
     public init() {}
 
@@ -52,6 +93,11 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         get { locked { _homingSeconds } }
         set { locked { _homingSeconds = newValue } }
     }
+    /// How long a feed hold takes to bring a running move to rest (`Hold:1`).
+    public var holdSeconds: Double {
+        get { locked { _holdSeconds } }
+        set { locked { _holdSeconds = newValue } }
+    }
     public var replyDelay: Double {
         get { locked { _replyDelay } }
         set { locked { _replyDelay = newValue } }
@@ -59,6 +105,12 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     public var homingOutcome: HomingOutcome {
         get { locked { _homingOutcome } }
         set { locked { _homingOutcome = newValue } }
+    }
+    /// The firmware was built with `HOMING_FORCE_SET_ORIGIN`: home is machine zero and
+    /// `$I` lists option `Z`. Off, as in a stock build, home leaves a negative position.
+    public var homingForcesOrigin: Bool {
+        get { locked { _homingForcesOrigin } }
+        set { locked { _homingForcesOrigin = newValue } }
     }
     /// Settings the controller answers `ok` to but does not store.
     public var forgets: Set<String> {
@@ -70,34 +122,42 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         get { locked { _refuses } }
         set { locked { _refuses = newValue } }
     }
-
-    private func locked<T>(_ body: () -> T) -> T {
-        lock.lock(); defer { lock.unlock() }
-        return body()
+    /// The letters of the `Pn:` field, for example "XY" while both end switches are pressed.
+    public var limitPins: String {
+        get { locked { _limitPins } }
+        set { locked { _limitPins = newValue } }
     }
 
-    public var lines: [String] { lock.lock(); defer { lock.unlock() }; return _lines }
-    public var physicalX: Double { lock.lock(); defer { lock.unlock() }; return _physicalX }
-    public var homeSoughtPositiveX: Bool? { lock.lock(); defer { lock.unlock() }; return _homeSoughtPositiveX }
-    public var homingBeganDuringMove: Bool { lock.lock(); defer { lock.unlock() }; return _homingBeganDuringMove }
-    public var lineSentBeforeEarlierReply: Bool { lock.lock(); defer { lock.unlock() }; return _lineSentBeforeEarlierReply }
-    public var homingCycles: Int { lock.lock(); defer { lock.unlock() }; return _homingCycles }
+    public var lines: [String] { locked { _lines } }
+    public var physicalX: Double { locked { _physicalX } }
+    public var homeSoughtPositiveX: Bool? { locked { _homeSoughtPositiveX } }
+    public var homingBeganDuringMove: Bool { locked { _homingBeganDuringMove } }
+    public var lineSentBeforeEarlierReply: Bool { locked { _lineSentBeforeEarlierReply } }
+    public var homingCycles: Int { locked { _homingCycles } }
+    /// The realtime commands received, in order, without the status requests.
+    public var realtimeCommands: [UInt8] { locked { _realtime } }
+    /// Where the plotter holds the head, in its own machine coordinates.
+    public var machinePosition: SIMD3<Double> { locked { position } }
+    /// The work offset: machine position minus work position.
+    public var workOffset: SIMD3<Double> { locked { offset } }
+    /// Lines received but not yet read by the plotter, as while it is held.
+    public var unreadLines: [String] { locked { rx } }
 
-    public func setting(_ name: String) -> Double? {
-        lock.lock(); defer { lock.unlock() }
-        return _settings[name]
-    }
+    public func setting(_ name: String) -> Double? { locked { _settings[name] } }
+    public func set(_ name: String, _ value: Double) { locked { _settings[name] = value } }
+    public func putInAlarm() { locked { state = .alarm } }
 
-    public func set(_ name: String, _ value: Double) {
-        lock.lock(); _settings[name] = value; lock.unlock()
-    }
+    /// Holds the plotter as a feed hold would.
+    public func hold() { locked { feedHold() } }
 
-    public func putInAlarm() {
-        lock.lock(); alarm = true; lock.unlock()
-    }
-
-    public func hold() {
-        lock.lock(); held = true; lock.unlock()
+    /// An end switch was hit with hard limits on: `ALARM:1`, then silence until a reset.
+    public func tripHardLimit() {
+        locked {
+            advance()
+            say("ALARM:1")
+            say("[MSG:Reset to continue]")
+            enterCriticalAlarm()
+        }
     }
 
     public func open(path: String, baudRate: Int) throws { isOpen = true }
@@ -106,150 +166,466 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     public func write(_ data: Data) throws {
         lock.lock(); defer { lock.unlock() }
         advance()
-        if data == Data([GRBLRealtime.softReset]) { reset(); return }
-        if data == Data([GRBLRealtime.status]) { reportStatus(); return }
-        if data == Data([GRBLRealtime.feedHold]) || data == Data([GRBLRealtime.cycleStart]) { return }
+        if data.count == 1, let byte = data.first {
+            if byte != GRBLRealtime.status, byte < 0x20 || byte == GRBLRealtime.feedHold || byte == GRBLRealtime.cycleStart {
+                _realtime.append(byte)
+            }
+            switch byte {
+            case GRBLRealtime.softReset: reset(); return
+            case GRBLRealtime.status: reportStatus(); return
+            case GRBLRealtime.feedHold: feedHold(); return
+            case GRBLRealtime.cycleStart: cycleStart(); advance(); return
+            default: break
+            }
+        }
         guard let text = String(data: data, encoding: .utf8), text.hasSuffix("\n") else { return }
         let line = String(text.dropLast())
         _lines.append(line)
         if owedReplies > 0 { _lineSentBeforeEarlierReply = true }
         owedReplies += 1
-        execute(line)
+        // A plotter in a limit alarm reads nothing until it is reset.
+        guard !critical else { return }
+        rx.append(line)
+        advance()
     }
 
     public func read(maxLength: Int, timeout: TimeInterval) throws -> Data {
         lock.lock(); defer { lock.unlock() }
         advance()
+        // Replies leave in the order they were queued, as many as are due.
+        var data = Data()
         let now = Date()
-        guard let index = outbox.firstIndex(where: { $0.due <= now }) else { return Data() }
-        // Replies leave in the order they were queued.
-        guard index == 0 else { return Data() }
-        let item = outbox.removeFirst()
-        if item.data == Data("ok\n".utf8) || item.data.starts(with: Data("error:".utf8)) {
-            owedReplies = max(0, owedReplies - 1)
+        while let first = outbox.first, first.due <= now, data.count + first.data.count <= max(maxLength, first.data.count) {
+            outbox.removeFirst()
+            if first.data == Data("ok\n".utf8) || first.data.starts(with: Data("error:".utf8)) {
+                owedReplies = max(0, owedReplies - 1)
+            }
+            data.append(first.data)
+            if data.count >= maxLength { break }
         }
-        return item.data
+        return data
     }
 
     // MARK: - Controller behaviour (lock held)
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        return body()
+    }
 
     private func say(_ text: String, after delay: TimeInterval = 0) {
         outbox.append((Date().addingTimeInterval(_replyDelay + delay), Data((text + "\n").utf8)))
     }
 
-    private var moving: Bool { motion != .none }
+    private var moving: Bool { state == .run || state == .jog || state == .homing }
 
+    /// Brings the plotter up to the present: ends finished moves, then reads lines for
+    /// as long as nothing makes it wait.
     private func advance() {
-        guard moving, Date() >= motionEnds else { return }
-        motion = .none
+        while true {
+            let now = Date()
+            if moving, now >= motionEnds {
+                if state == .homing { finishHoming() } else { state = .idle }
+                continue
+            }
+            if let waiting = sync, state == .idle {
+                if case .dwell(let seconds) = waiting, syncReadyAt == nil {
+                    syncReadyAt = now.addingTimeInterval(seconds)
+                }
+                if let ready = syncReadyAt, now < ready { return }
+                sync = nil
+                syncReadyAt = nil
+                finish(waiting)
+                continue
+            }
+            guard sync == nil, !critical, state != .hold, state != .homing, !rx.isEmpty else { return }
+            execute(rx.removeFirst())
+        }
+    }
+
+    private func finish(_ waiting: Sync) {
+        switch waiting {
+        case .pause:
+            // The program pause is a feed hold; its `ok` follows the cycle start.
+            state = .hold
+            holdSettles = Date()
+            heldRemaining = 0
+            pausedByProgram = true
+        case .dwell:
+            say("ok")
+        case .programEnd:
+            absolute = true
+            drawing = true
+            say("[MSG:Pgm End]")
+            say("ok")
+        case .workOffset(let x, let y, let z):
+            if let x { offset.x = position.x - x }
+            if let y { offset.y = position.y - y }
+            if let z { offset.z = position.z - z }
+            wcoCounter = 0
+            say("ok")
+        }
     }
 
     private func reportStatus() {
-        // A real controller sends no reports while it homes.
-        guard motion != .homing else { return }
-        let state: String
-        if alarm { state = "Alarm" }
-        else if held { state = "Hold:0" }
-        else {
-            switch motion {
-            case .none: state = "Idle"
-            case .jog: state = "Jog"
-            case .run: state = "Run"
-            case .homing: state = "Home"
-            }
+        // A real controller sends no reports while it homes, or in a limit alarm.
+        guard state != .homing, !critical else { return }
+        let word: String
+        switch state {
+        case .idle: word = "Idle"
+        case .run: word = "Run"
+        case .jog: word = "Jog"
+        case .hold: word = Date() >= holdSettles ? "Hold:0" : "Hold:1"
+        case .alarm: word = "Alarm"
+        case .homing: word = "Home"
         }
-        say("<\(state)|MPos:0.000,0.000,0.000|FS:0,0|WCO:0.000,0.000,0.000>")
+        var report = "<\(word)|MPos:\(triple(position))|FS:0,0"
+        if !_limitPins.isEmpty { report += "|Pn:\(_limitPins)" }
+        if wcoCounter > 0 {
+            wcoCounter -= 1
+        } else {
+            wcoCounter = (state == .idle || state == .alarm) ? 9 : 29
+            report += "|WCO:\(triple(offset))"
+        }
+        say(report + ">")
+    }
+
+    private func triple(_ v: SIMD3<Double>) -> String {
+        String(format: "%.3f,%.3f,%.3f", v.x, v.y, v.z)
+    }
+
+    private func feedHold() {
+        switch state {
+        case .run:
+            heldRemaining = max(0, motionEnds.timeIntervalSinceNow)
+            state = .hold
+            holdSettles = Date().addingTimeInterval(_holdSeconds)
+        case .jog:
+            // A hold cancels a jog: the rest of it is dropped and the plotter goes idle.
+            motionEnds = min(motionEnds, Date().addingTimeInterval(_holdSeconds))
+        case .idle:
+            heldRemaining = 0
+            state = .hold
+            holdSettles = Date()
+        case .hold, .homing, .alarm:
+            break
+        }
+    }
+
+    private func cycleStart() {
+        guard state == .hold, Date() >= holdSettles else { return }
+        if pausedByProgram {
+            pausedByProgram = false
+            say("ok")
+        }
+        if heldRemaining > 0 {
+            state = .run
+            motionEnds = Date().addingTimeInterval(heldRemaining)
+            heldRemaining = 0
+        } else {
+            state = .idle
+        }
+    }
+
+    private func enterCriticalAlarm() {
+        state = .alarm
+        critical = true
+        rx.removeAll()
+        sync = nil
+        syncReadyAt = nil
     }
 
     private func reset() {
-        let wasHoming = motion == .homing
-        let wasMoving = moving
-        // Whatever was queued, including a pending homing result, is gone.
+        let wasHoming = state == .homing
+        let inMotion = state == .run || state == .jog
+            || (state == .hold && Date() < holdSettles)
+        // Whatever was queued or unread, including a pending homing result, is gone.
         outbox.removeAll()
+        rx.removeAll()
         owedReplies = 0
-        motion = .none
-        held = false
+        sync = nil
+        syncReadyAt = nil
+        pausedByProgram = false
+        critical = false
+        heldRemaining = 0
+        absolute = true
+        feedSet = false
+        drawing = false
+        wcoCounter = 0
         if wasHoming {
             say("ALARM:6")
             say("ok")
-            alarm = true
-        } else if wasMoving {
+            state = .alarm
+        } else if inMotion {
             say("ALARM:3")
-            alarm = true
+            state = .alarm
+        } else if state != .alarm {
+            state = .idle
         }
         say("Grbl 1.1h ['$' for help]")
-        if alarm { say("[MSG:'$H'|'$X' to unlock]") }
+        if state == .alarm { say("[MSG:'$H'|'$X' to unlock]") }
     }
 
-    private func execute(_ line: String) {
-        if line == "$$" {
-            guard !moving, !held else { say("error:8"); return }
+    private func execute(_ raw: String) {
+        let line = raw.uppercased().filter { $0 > " " }
+        if line.isEmpty {
+            say("ok")
+        } else if line.hasPrefix("$") {
+            systemCommand(line)
+        } else if state == .alarm || state == .jog {
+            say("error:9")
+        } else {
+            gcode(line)
+        }
+    }
+
+    private var idleOrAlarm: Bool { state == .idle || state == .alarm }
+
+    private func systemCommand(_ line: String) {
+        if line.hasPrefix("$J=") {
+            guard state == .idle || state == .jog else { say("error:8"); return }
+            jog(String(line.dropFirst(3)))
+        } else if line == "$$" {
+            guard state != .run, state != .hold else { say("error:8"); return }
             for key in _settings.keys.sorted(by: { Int($0.dropFirst())! < Int($1.dropFirst())! }) {
                 say("\(key)=" + String(format: "%.3f", _settings[key]!))
             }
             say("ok")
         } else if line == "$X" {
-            alarm = false
-            say("[MSG:Caution: Unlocked]")
+            if state == .alarm {
+                state = .idle
+                say("[MSG:Caution: Unlocked]")
+            }
             say("ok")
         } else if line == "$H" {
+            // The state is checked before the setting, as in `system_execute_line`.
+            if moving { _homingBeganDuringMove = true }
+            guard idleOrAlarm else { say("error:8"); return }
+            guard (_settings["$22"] ?? 0) >= 1 else { say("error:5"); return }
             home()
-        } else if line.hasPrefix("$J=") {
-            guard !alarm else { say("error:9"); return }
-            let dx = word("X", in: line) ?? 0
-            let inverted = Int(_settings["$3"] ?? 0) & 1 != 0
-            _physicalX += inverted ? -dx : dx
-            motion = .jog
-            motionEnds = Date().addingTimeInterval(_moveSeconds)
+        } else if line == "$I" {
+            guard idleOrAlarm else { say("error:8"); return }
+            say("[VER:1.1h.20190825:]")
+            say("[OPT:V\(_homingForcesOrigin ? "Z" : ""),15,128]")
             say("ok")
-        } else if line.hasPrefix("$"), let eq = line.firstIndex(of: "=") {
-            guard !moving, !held else { say("error:8"); return }
+        } else if line == "$RST=*" || line == "$RST=$" {
+            guard idleOrAlarm else { say("error:8"); return }
+            _settings = Self.defaultSettings
+            _settings["$22"] = 0
+            say("[MSG:Restoring defaults]")
+            say("ok")
+            let held = outbox
+            reset()
+            outbox = held + outbox
+        } else if let eq = line.firstIndex(of: "="), Int(line[line.index(after: line.startIndex)..<eq]) != nil {
+            guard idleOrAlarm else { say("error:8"); return }
             let name = String(line[..<eq])
             guard !_refuses.contains(name), let value = Double(line[line.index(after: eq)...]) else {
                 say("error:3")
                 return
             }
-            if !_forgets.contains(name) { _settings[name] = value }
-            say("ok")
-        } else if line.hasPrefix("G10") {
-            guard !alarm else { say("error:9"); return }
+            guard value >= 0 else { say("error:4"); return }
+            if name == "$20", value >= 1, (_settings["$22"] ?? 0) < 1 { say("error:10"); return }
+            if !_forgets.contains(name) {
+                _settings[name] = value
+                // Soft limits cannot stay on without homing.
+                if name == "$22", value < 1 { _settings["$20"] = 0 }
+            }
             say("ok")
         } else {
-            guard !alarm else { say("error:9"); return }
-            motion = .run
-            motionEnds = Date().addingTimeInterval(_moveSeconds)
-            say("ok")
+            say("error:3")
         }
     }
 
+    private func words(_ text: String) -> [(letter: Character, value: Double)]? {
+        var result: [(Character, Double)] = []
+        var index = text.startIndex
+        while index < text.endIndex {
+            let letter = text[index]
+            guard letter.isLetter else { return nil }
+            index = text.index(after: index)
+            let start = index
+            while index < text.endIndex, text[index].isNumber || "+-.".contains(text[index]) {
+                index = text.index(after: index)
+            }
+            guard let value = Double(text[start..<index]) else { return nil }
+            result.append((letter, value))
+        }
+        return result
+    }
+
+    private func jog(_ body: String) {
+        guard let parsed = words(body) else { say("error:2"); return }
+        var relative = false
+        var delta = SIMD3<Double>(0, 0, 0)
+        var hasFeed = false
+        for word in parsed {
+            switch word.letter {
+            case "G":
+                if word.value == 91 { relative = true }
+                else if word.value == 90 { relative = false }
+                else if word.value != 21, word.value != 20, word.value != 53 { say("error:16"); return }
+            case "X": delta.x = word.value
+            case "Y": delta.y = word.value
+            case "Z": delta.z = word.value
+            case "F": hasFeed = true
+            default: say("error:16"); return
+            }
+        }
+        guard hasFeed else { say("error:22"); return }
+        var target = position + delta
+        if !relative {
+            target = position
+            for word in parsed {
+                switch word.letter {
+                case "X": target.x = word.value + offset.x
+                case "Y": target.y = word.value + offset.y
+                case "Z": target.z = word.value + offset.z
+                default: break
+                }
+            }
+        }
+        if (_settings["$20"] ?? 0) >= 1, outsideTravel(target) { say("error:15"); return }
+        plan(to: target, as: .jog)
+        say("ok")
+    }
+
+    private func gcode(_ line: String) {
+        guard let parsed = words(line) else { say("error:1"); return }
+        var x: Double?
+        var y: Double?
+        var z: Double?
+        var pending: Sync?
+        var l: Double?
+        var p: Double?
+        var isOffset = false
+        for word in parsed {
+            switch word.letter {
+            case "G":
+                switch word.value {
+                case 0: drawing = false
+                case 1: drawing = true
+                case 4: pending = .dwell(0)
+                case 10: isOffset = true
+                case 90: absolute = true
+                case 91: absolute = false
+                case 17, 20, 21, 54, 94: break
+                default: say("error:20"); return
+                }
+            case "M":
+                switch word.value {
+                case 0: pending = .pause
+                case 2, 30: pending = .programEnd
+                case 3, 4, 5, 8, 9: break
+                default: say("error:20"); return
+                }
+            case "X": x = word.value
+            case "Y": y = word.value
+            case "Z": z = word.value
+            case "F": feedSet = true
+            case "L": l = word.value
+            case "P": p = word.value
+            case "S", "N", "T": break
+            default: say("error:20"); return
+            }
+        }
+        if isOffset {
+            guard l == 20, p == 1 else { say("error:20"); return }
+            sync = .workOffset(x: x, y: y, z: z)
+            return
+        }
+        if case .dwell = pending {
+            sync = .dwell(p ?? 0)
+            return
+        }
+        // A motion word without an axis word only sets the mode: nothing moves, and the
+        // travel is not checked (`gc_execute_line`, `axis_command`).
+        if x != nil || y != nil || z != nil {
+            if drawing, !feedSet {
+                say("error:22")
+                return
+            }
+            var machine = position
+            if let x { machine.x = absolute ? x + offset.x : position.x + x }
+            if let y { machine.y = absolute ? y + offset.y : position.y + y }
+            if let z { machine.z = absolute ? z + offset.z : position.z + z }
+            if (_settings["$20"] ?? 0) >= 1, outsideTravel(machine) {
+                say("ALARM:2")
+                say("[MSG:Reset to continue]")
+                enterCriticalAlarm()
+                return
+            }
+            plan(to: machine, as: .run)
+        }
+        if let pending {
+            sync = pending
+            return
+        }
+        say("ok")
+    }
+
+    /// GRBL's own soft-limit rule (`system_check_travel_limits`).
+    private func outsideTravel(_ target: SIMD3<Double>) -> Bool {
+        let homing = Int(_settings["$23"] ?? 0)
+        let travel: [Double] = [_settings["$130"] ?? 0, _settings["$131"] ?? 0, _settings["$132"] ?? 0]
+        for axis in 0..<3 {
+            let value = target[axis]
+            if _homingForcesOrigin, homing & (1 << axis) != 0 {
+                if value < 0 || value > travel[axis] { return true }
+            } else if value > 0 || value < -travel[axis] {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func plan(to target: SIMD3<Double>, as kind: State) {
+        // A move that goes nowhere is dropped, as the planner drops it.
+        guard target != position else { return }
+        let inverted = Int(_settings["$3"] ?? 0) & 1 != 0
+        let dx = target.x - position.x
+        _physicalX += inverted ? -dx : dx
+        position = target
+        let start = moving ? max(Date(), motionEnds) : Date()
+        motionEnds = start.addingTimeInterval(_moveSeconds)
+        state = kind
+    }
+
     private func home() {
-        guard (_settings["$22"] ?? 0) >= 1 else { say("error:5"); return }
-        if moving { _homingBeganDuringMove = true }
-        guard !moving, !held else { say("error:8"); return }
         _homingCycles += 1
         // `$23` bit set: seek the negative end. `$3` bit set: the motor turns the other way.
         let seeksNegative = Int(_settings["$23"] ?? 0) & 1 != 0
         let inverted = Int(_settings["$3"] ?? 0) & 1 != 0
         _homeSoughtPositiveX = seeksNegative == inverted
-        motion = .homing
+        state = .homing
         motionEnds = Date().addingTimeInterval(_homingSeconds)
-        switch _homingOutcome {
-        case .succeeds:
-            alarm = false
-            say("ok", after: _homingSeconds)
-        case .findsNoSwitch:
-            alarm = true
-            say("ALARM:9", after: _homingSeconds)
-            say("ok", after: _homingSeconds)
-            say("Grbl 1.1h ['$' for help]", after: _homingSeconds)
-            say("[MSG:'$H'|'$X' to unlock]", after: _homingSeconds)
-        }
     }
 
-    private func word(_ letter: Character, in line: String) -> Double? {
-        for token in line.split(separator: " ") where token.first == letter {
-            return Double(token.dropFirst())
+    private func finishHoming() {
+        switch _homingOutcome {
+        case .succeeds:
+            let homing = Int(_settings["$23"] ?? 0)
+            let pulloff = _settings["$27"] ?? 0
+            let travel: [Double] = [_settings["$130"] ?? 0, _settings["$131"] ?? 0]
+            // X and Y only: this plotter has no Z switch.
+            for axis in 0..<2 {
+                if _homingForcesOrigin {
+                    position[axis] = 0
+                } else if homing & (1 << axis) != 0 {
+                    position[axis] = -travel[axis] + pulloff
+                } else {
+                    position[axis] = -pulloff
+                }
+            }
+            state = .idle
+            say("ok")
+        case .findsNoSwitch:
+            state = .alarm
+            say("ALARM:9")
+            say("ok")
+            say("Grbl 1.1h ['$' for help]")
+            say("[MSG:'$H'|'$X' to unlock]")
+            rx.removeAll()
         }
-        return nil
     }
 }

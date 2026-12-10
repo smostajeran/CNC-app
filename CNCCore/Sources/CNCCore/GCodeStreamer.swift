@@ -12,6 +12,11 @@ public enum StreamerState: Equatable, Sendable {
 
 /// GRBL character-window streamer with host-side M0 pen-change pause.
 ///
+/// GRBL answers `M0` only after the pause has been resumed: it finishes the moves it
+/// has queued, holds (`Hold:0`), and sends the `ok` once it gets a cycle start. So the
+/// pause is recognised from the hold (`noteControllerHeld`), not from the `ok`. A
+/// controller that answers `M0` at once is still handled, from its `ok`.
+///
 /// All mutable state is guarded by `lock` so UI (main) and `JobRunner`’s serial
 /// queue can touch the streamer without racing Array storage.
 public final class GCodeStreamer: @unchecked Sendable {
@@ -29,6 +34,9 @@ public final class GCodeStreamer: @unchecked Sendable {
     private var _penChangePending: Bool = false
     private var _inFlightCosts: [Int] = []
     private var _inFlightIsPenChange: [Bool] = []
+    /// The pause in flight was already shown from the controller's hold; its `ok`, which
+    /// comes after the resume, must not start a second wait.
+    private var _pauseSeenAsHold: Bool = false
     private var _requireIdleForCompletion: Bool = true
     private var _awaitingIdleForCompletion: Bool = false
 
@@ -96,6 +104,25 @@ public final class GCodeStreamer: @unchecked Sendable {
         return _inFlightCosts.count
     }
 
+    /// True while a pause line has been sent and its `ok` has not arrived: the controller
+    /// is finishing the moves before it, or holding for the pen change.
+    public var pauseInFlight: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _inFlightIsPenChange.first == true
+    }
+
+    /// The controller reports a completed hold. If that is the pause line taking effect,
+    /// the job now waits for the pen change. Returns true when it started that wait.
+    @discardableResult
+    public func noteControllerHeld() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard _state == .running, _inFlightIsPenChange.first == true, !_pauseSeenAsHold else { return false }
+        _pauseSeenAsHold = true
+        _penChangePending = true
+        _state = .waitingForPenChange
+        return true
+    }
+
     public init() {}
 
     public func load(text: String) {
@@ -153,6 +180,7 @@ public final class GCodeStreamer: @unchecked Sendable {
         _state = .cancelled
         _awaitingOk = false
         _penChangePending = false
+        _pauseSeenAsHold = false
         _awaitingIdleForCompletion = false
         _inFlightCosts.removeAll()
         _inFlightIsPenChange.removeAll()
@@ -204,6 +232,11 @@ public final class GCodeStreamer: @unchecked Sendable {
         }
 
         let cost = Self.byteCost(line)
+        guard GCodeParser.lengthForController(line) <= GCodeParser.maxLineLength else {
+            // GRBL would answer error:11; a line that can never fit must not stall the job.
+            failUnlocked("error:11")
+            return nil
+        }
         guard _bytesInFlight + cost <= Self.rxBufferSize else { return nil }
 
         _index += 1
@@ -222,13 +255,7 @@ public final class GCodeStreamer: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
 
         if trimmed.hasPrefix("error") || trimmed.hasPrefix("ALARM") {
-            _state = .fault(trimmed)
-            _awaitingOk = false
-            _penChangePending = false
-            _awaitingIdleForCompletion = false
-            _inFlightCosts.removeAll()
-            _inFlightIsPenChange.removeAll()
-            _bytesInFlight = 0
+            failUnlocked(trimmed)
             return
         }
 
@@ -241,9 +268,14 @@ public final class GCodeStreamer: @unchecked Sendable {
             _awaitingOk = !_inFlightCosts.isEmpty
 
             if wasPen {
-                _penChangePending = true
-                _state = .waitingForPenChange
-                return
+                if _pauseSeenAsHold {
+                    // The wait is over: this `ok` is the controller confirming the resume.
+                    _pauseSeenAsHold = false
+                } else {
+                    _penChangePending = true
+                    _state = .waitingForPenChange
+                    return
+                }
             }
 
             if _index >= _lines.count && _inFlightCosts.isEmpty {
@@ -259,17 +291,59 @@ public final class GCodeStreamer: @unchecked Sendable {
             .filter { !$0.isEmpty }
     }
 
+    /// The line as it is safe to send: without comments and without any character GRBL
+    /// acts on the moment it arrives.
+    ///
+    /// GRBL picks its realtime commands out of the incoming bytes before it looks for
+    /// comments: `!` holds the job, `~` resumes it, `?` asks for a report, and every
+    /// byte from 0x80 up is reserved for overrides and jog cancel. A comment such as
+    /// `(Done!)`, or a dash or arrow typed into one, would otherwise pause the plot or
+    /// change its speed. None of these characters can be part of a G-code word.
     public static func sanitizeLine(_ line: String) -> String {
-        var s = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let idx = s.firstIndex(of: ";") {
-            s = String(s[..<idx]).trimmingCharacters(in: .whitespaces)
+        var kept = String.UnicodeScalarView()
+        var inParentheses = false
+        var lastWasSpace = true
+        scan: for scalar in line.unicodeScalars {
+            if inParentheses {
+                if scalar == ")" { inParentheses = false }
+                continue
+            }
+            switch scalar {
+            case "(": inParentheses = true
+            case ";": break scan
+            // `/` is block delete, which GRBL ignores; `%` marks a tape's start and end.
+            case "?", "!", "~", "/", "%": continue
+            default:
+                if scalar.value <= 32 {
+                    if !lastWasSpace { kept.append(" ") }
+                    lastWasSpace = true
+                } else if scalar.value < 127 {
+                    kept.append(scalar)
+                    lastWasSpace = false
+                }
+            }
         }
-        if s.hasPrefix("("), s.hasSuffix(")") { return "" }
+        var s = String(kept).trimmingCharacters(in: .whitespaces)
+        // Spaces cost room in the plotter's receive buffer and mean nothing to it.
+        if s.utf8.count > GCodeParser.maxLineLength {
+            s = s.filter { $0 != " " }
+        }
         return s
     }
 
     public static func byteCost(_ line: String) -> Int {
         line.utf8.count + 1 // trailing newline
+    }
+
+    private func failUnlocked(_ reason: String) {
+        _state = .fault(reason)
+        _awaitingOk = false
+        _penChangePending = false
+        _pauseSeenAsHold = false
+        _awaitingIdleForCompletion = false
+        _inFlightCosts.removeAll()
+        _inFlightIsPenChange.removeAll()
+        _bytesInFlight = 0
     }
 
     private func maybeFinishSendingUnlocked() {
@@ -287,6 +361,7 @@ public final class GCodeStreamer: @unchecked Sendable {
         _ackedCount = 0
         _awaitingOk = false
         _penChangePending = false
+        _pauseSeenAsHold = false
         _awaitingIdleForCompletion = false
         _bytesInFlight = 0
         _inFlightCosts.removeAll()

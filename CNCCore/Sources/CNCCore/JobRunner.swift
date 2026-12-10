@@ -22,6 +22,11 @@ public final class JobRunner: @unchecked Sendable {
     private var statusPollCount = 0
     private var stopSequence = ControlledStop()
     private var stopTickCount = 0
+    /// Completed-hold reports in a row while a pause line is in flight.
+    private var holdReportsDuringPause = 0
+    /// The stop sequence is running because the controller refused a line, not because
+    /// the user asked for a stop.
+    private var haltingAfterRefusal = false
 
     /// Reports the result of `stop()`. Delivered on the main queue.
     public var onStopOutcome: ((StopOutcome) -> Void)?
@@ -53,15 +58,39 @@ public final class JobRunner: @unchecked Sendable {
         }
     }
 
+    /// The speed asked of the pen lift that precedes a job. GRBL caps it at the pen
+    /// axis's own top rate.
+    public var penLiftFeed: Double = 3_000
+
+    /// The pen heights the loaded job names. `start()` moves the pen to the highest.
+    private var penHeights: ClosedRange<Double>?
+
     public func loadGCode(_ text: String) {
+        let heights = GCodeParser.parse(text).commandedPenHeights
         queue.sync {
             streamer.load(text: text)
+            penHeights = heights
             emit(force: true)
         }
     }
 
+    /// Starts sending the loaded job.
+    ///
+    /// The plotter is first made ready (`GRBLClient.prepareForJob`): at rest, in the modal
+    /// state the job was checked against, and with the pen raised to the highest point the
+    /// job reaches. Throws, with nothing of the job sent, when it cannot be made ready.
     public func start() throws {
         if let coordinator {
+            let fresh = queue.sync { () -> Bool in
+                switch streamer.state {
+                case .paused, .waitingForPenChange, .running: return false
+                default: return true
+                }
+            }
+            if fresh {
+                let heights = queue.sync { penHeights }
+                try coordinator.prepareForJob(penHeights: heights, liftFeed: penLiftFeed)
+            }
             try coordinator.beginStreaming()
         }
         queue.sync {
@@ -139,6 +168,7 @@ public final class JobRunner: @unchecked Sendable {
     /// acknowledged progress for the UI.
     public func abandonKeepingProgress() {
         queue.sync {
+            haltingAfterRefusal = false
             stopSequence.cancel()
             streamer.cancel()
             coordinator?.endStreaming()
@@ -150,6 +180,7 @@ public final class JobRunner: @unchecked Sendable {
     /// Emergency path: feed hold and reset at once, even mid-motion.
     public func cancel() {
         queue.sync {
+            haltingAfterRefusal = false
             stopSequence.cancel()
             streamer.cancel()
             try? halt()
@@ -163,6 +194,7 @@ public final class JobRunner: @unchecked Sendable {
     /// Use before Unlock — `cancel()` calls halt/soft-reset and re-triggers GRBL ALARM:3.
     public func abandonWithoutReset() {
         queue.sync {
+            haltingAfterRefusal = false
             stopSequence.cancel()
             streamer.reset()
             coordinator?.endStreaming()
@@ -202,6 +234,32 @@ public final class JobRunner: @unchecked Sendable {
         }
         let previous = streamer.state
         streamer.handleResponse(line)
+        let status = GRBLStatus.parse(line)
+        if let status {
+            // GRBL holds for `M0` and answers it only after the resume, so the hold is
+            // the sign that the pen change has begun. Two reports in a row: one could be
+            // left over from a pause the user has just resumed.
+            if streamer.pauseInFlight, status.state.lowercased() == "hold:0" {
+                holdReportsDuringPause += 1
+                if holdReportsDuringPause >= 2 { streamer.noteControllerHeld() }
+            } else {
+                holdReportsDuringPause = 0
+            }
+        }
+        // Only a job that was being sent has lines queued in the plotter. A refused manual
+        // command reaches this handler too and must not be answered with a hold and reset.
+        let jobWasBeingSent = previous == .running || previous == .paused || previous == .waitingForPenChange
+        if jobWasBeingSent, case .fault(let reason) = streamer.state, reason.hasPrefix("error:") {
+            // GRBL skips the line it refused and carries on with the ones already in its
+            // buffer: a lost pen lift would be followed by a move with the pen down. Hold,
+            // let the head come to rest, then reset to drop what is still queued.
+            haltingAfterRefusal = true
+            stopTickCount = 0
+            perform(stopSequence.begin(now: Self.now()))
+            if pumpTimer == nil { startPump() }
+            emit(force: true)
+            return
+        }
         if streamer.state == .waitingForPenChange, previous != .waitingForPenChange {
             try? coordinator?.enterPenChangeWait()
             // Pen-change UI callback — hop to main so SwiftUI updates are safe.
@@ -210,7 +268,7 @@ public final class JobRunner: @unchecked Sendable {
         }
         // Status reports also arrive on the line stream — finalize Idle-gated completion
         // even when AppModel has not wired `noteStatus`.
-        if let status = GRBLStatus.parse(line),
+        if let status,
            streamer.awaitingIdleForCompletion,
            status.state.lowercased().contains("idle") {
             streamer.noteMachineIdle()
@@ -249,7 +307,11 @@ public final class JobRunner: @unchecked Sendable {
             return
         }
         statusPollCount += 1
-        if streamer.awaitingIdleForCompletion, statusPollCount % 10 == 0 {
+        // Five reports a second while waiting for the plotter to go idle at the end, or
+        // to hold at a pause line. Otherwise the app's own, slower polling is enough.
+        let watching = streamer.awaitingIdleForCompletion
+            || (streamer.pauseInFlight && streamer.state == .running)
+        if watching, statusPollCount % 10 == 0 {
             try? requestStatus()
         }
 
@@ -312,6 +374,20 @@ public final class JobRunner: @unchecked Sendable {
     }
 
     private func resolveStopIfFinished() {
+        if haltingAfterRefusal {
+            switch stopSequence.phase {
+            case .acknowledged, .unconfirmed:
+                // The run already ended as a fault; nothing more to report.
+                haltingAfterRefusal = false
+                stopSequence.cancel()
+                coordinator?.endStreaming()
+                stopPump()
+                emit(force: true)
+            case .idle, .awaitingHold, .awaitingReset:
+                break
+            }
+            return
+        }
         let outcome: StopOutcome
         switch stopSequence.phase {
         case .acknowledged(let alarm):

@@ -48,6 +48,10 @@ public struct JobPreflightReport: Equatable, Sendable {
 
 /// Validates a job against the live machine profile before Start.
 public enum JobPreflight {
+    /// Shown wherever a plot is blocked because the plotter's soft limits refuse the pen.
+    public static let softLimitsBlockPenMessage =
+        "The plotter's soft limits ($20) do not let the pen rise, so nothing can be drawn while they are on. Turn soft limits off in Calibrate (Safe travel). Every job is still checked against the bed before it is sent."
+
     public static func assess(
         gcode: String,
         profile: MachineProfile,
@@ -66,7 +70,34 @@ public enum JobPreflight {
         requireSoftLimits: Bool = false
     ) -> JobPreflightReport {
         var issues: [PreflightIssue] = []
-        let parse = GCodeParser.parse(gcode, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed)
+        var parse = GCodeParser.parse(gcode, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed)
+        if parse.dependsOnStartPosition {
+            // The job begins with relative moves: it draws from wherever the head is.
+            let head: SIMD3<Double>?
+            if let status {
+                head = status.hasReliableWorkOffset ? status.wpos : nil
+            } else {
+                head = workPosition
+            }
+            if let head {
+                parse = GCodeParser.parse(
+                    gcode, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed, start: head
+                )
+                issues.append(.init(
+                    severity: .info,
+                    message: String(
+                        format: "The job starts with relative moves (G91), so it is checked from where the head is now: X %.1f, Y %.1f mm.",
+                        head.x, head.y
+                    )
+                ))
+            } else {
+                issues.append(.init(
+                    severity: .error,
+                    message: "The job starts with relative moves (G91), so where it draws depends on where the head is. Connect and home the plotter, then check again.",
+                    scope: .machine
+                ))
+            }
+        }
 
         if gcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(.init(severity: .error, message: "No G-code loaded."))
@@ -84,7 +115,13 @@ public enum JobPreflight {
             ))
         }
 
-        if requireSoftLimits && !profile.softLimitsEnabled {
+        if profile.softLimitsBlockPenLift {
+            // The plotter has refused a pen lift because of them: no job can run while
+            // they are on, whatever the caller requires.
+            if profile.softLimitsEnabled {
+                issues.append(.init(severity: .error, message: Self.softLimitsBlockPenMessage, scope: .machine))
+            }
+        } else if requireSoftLimits && !profile.softLimitsEnabled {
             issues.append(.init(
                 severity: .error,
                 message: "Soft limits ($20) are off. Home X/Y, then enable soft limits in Calibrate before Start so travel cannot exceed $130/$131.",
@@ -116,7 +153,7 @@ public enum JobPreflight {
         if parse.usedInches {
             issues.append(.init(severity: .warning, message: "Job uses inches (G20). Penlift assumes mm workspace."))
         }
-        if parse.usedRelative {
+        if parse.usedRelative, !parse.dependsOnStartPosition {
             issues.append(.init(
                 severity: .info,
                 message: "Job uses relative mode (G91) in places — preview interprets modally."
@@ -129,8 +166,10 @@ public enum JobPreflight {
         // Resolve WCS offset before envelope checks. When a live status is supplied it must
         // include WCO (or both MPos and WPos) — never assume the missing vector is zero.
         let offset: (x: Double, y: Double)?
+        var offsetZ: Double?
         if let status {
             offset = MotionSafety.workOffset(from: status)
+            if offset != nil { offsetZ = status.sawWCO ? status.wco.z : status.mpos.z - status.wpos.z }
             if offset == nil {
                 issues.append(.init(
                     severity: .error,
@@ -140,6 +179,7 @@ public enum JobPreflight {
             }
         } else if let mpos = machinePosition, let wpos = workPosition {
             offset = MotionSafety.workOffset(machinePosition: mpos, workPosition: wpos)
+            offsetZ = mpos.z - wpos.z
         } else {
             offset = nil
         }
@@ -165,23 +205,49 @@ public enum JobPreflight {
                     offsetX: offset.x,
                     offsetY: offset.y
                 )
-                if !MotionSafety.fitsTravel(
-                    machineBounds,
-                    travelX: profile.travelX,
-                    travelY: profile.travelY,
-                    margin: margin
-                ) {
-                    issues.append(.init(
-                        severity: .error,
-                        message: String(
-                            format: "With current work offset (G54 ≈ %.1f, %.1f mm), machine path (%.1f, %.1f)–(%.1f, %.1f) exceeds travel %.0f×%.0f mm. Re-home and leave work zero at the homed origin, or move the page.",
+                if let envelope = profile.travelEnvelope {
+                    if !MotionSafety.fits(machineBounds, envelope: envelope, margin: margin) {
+                        var message = String(
+                            format: "With the current work offset (G54 ≈ %.1f, %.1f mm) the job reaches machine positions (%.1f, %.1f)–(%.1f, %.1f). The plotter allows X %.1f to %.1f and Y %.1f to %.1f mm.",
                             offset.x, offset.y,
                             machineBounds.minX, machineBounds.minY,
                             machineBounds.maxX, machineBounds.maxY,
-                            profile.travelX, profile.travelY
+                            envelope.minX, envelope.maxX, envelope.minY, envelope.maxY
                         )
+                        let highEnd = [(1, "X"), (2, "Y")]
+                            .filter { profile.homingDirInvertMask & $0.0 == 0 }
+                            .map { $0.1 }
+                        if highEnd.isEmpty {
+                            message += " Re-home and leave work zero at the homed corner, or move the page."
+                        } else {
+                            // GRBL only lets such an axis move in the negative direction from home.
+                            message += " The plotter homes \(highEnd.joined(separator: " and ")) to the high end of its travel ($23), so it can only move back from home on that axis, and Penlift draws forward from the homed corner. Reverse \(highEnd.joined(separator: " and ")) in Calibrate (Home keeps seeking the same end), then home again."
+                        }
+                        issues.append(.init(severity: .error, message: message, scope: .machine))
+                    }
+                } else {
+                    issues.append(.init(
+                        severity: .error,
+                        message: "The plotter has not yet shown where its machine zero is, so travel cannot be checked against the bed. Home X/Y, then check again.",
+                        scope: .machine
                     ))
                 }
+            }
+        }
+
+        // GRBL's soft limits cover Z as well, and Z is not homed on this plotter.
+        if profile.softLimitsEnabled, let offsetZ, let rangeZ = profile.travelRangeZ, parse.maxZ > parse.minZ || parse.maxZ != 0 {
+            let low = parse.minZ + offsetZ
+            let high = parse.maxZ + offsetZ
+            if low < rangeZ.lowerBound - margin || high > rangeZ.upperBound + margin {
+                issues.append(.init(
+                    severity: .warning,
+                    message: String(
+                        format: "Pen moves reach machine Z %.1f to %.1f mm. With soft limits on, standard GRBL allows Z %.1f to %.1f mm. The pen is raised as a test move before the job: if the plotter refuses it, the job is not sent and the plotter stays unlocked.",
+                        low, high, rangeZ.lowerBound, rangeZ.upperBound
+                    ),
+                    scope: .machine
+                ))
             }
         }
 

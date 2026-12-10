@@ -104,7 +104,7 @@ extension AppModel {
 
     private var machineReadyForMotion: Bool {
         isConnected && !controllerQuiet && controllerResponded && !isAlarm && motorsPowerConfirmed
-            && xyHomedThisSession && machine.softLimitsEnabled && !busyElsewhere
+            && xyHomedThisSession && machine.softLimitsSetForPlotting && !busyElsewhere
     }
 
     var workspaceInputs: WorkspaceInputs {
@@ -121,6 +121,7 @@ extension AppModel {
         inputs.unlocking = isUnlocking
         inputs.homed = xyHomedThisSession
         inputs.softLimitsEnabled = machine.softLimitsEnabled
+        inputs.softLimitsBlockPen = machine.softLimitsBlockPenLift
         inputs.busyElsewhere = busyElsewhere
         if isConnected, controllerResponded {
             inputs.penRaised = status.wpos.z >= (machine.penUpZ + machine.penDownZ) / 2
@@ -175,9 +176,17 @@ extension AppModel {
 
     /// Where the plotter last said the pen is, in bed millimetres. Nil when that is not live.
     var liveHeadPosition: PlotPoint? {
-        guard linkState == .connected, controllerResponded else { return nil }
-        // Bed millimetres are machine coordinates: the paper origin is stored the same way.
-        return PlotPoint(x: status.mpos.x, y: status.mpos.y)
+        guard linkState == .connected, controllerResponded, let bed = bedPosition else { return nil }
+        return PlotPoint(x: bed.x, y: bed.y)
+    }
+
+    /// Where the head is in bed millimetres, measured from the homed corner: the plotter's
+    /// work position, the coordinates jobs are sent in and the paper origin is stored in.
+    ///
+    /// Not the machine position. On a stock GRBL build that runs from minus the travel up
+    /// to zero, and only a build that makes home machine zero counts up from the corner.
+    var bedPosition: SIMD3<Double>? {
+        status.hasReliableWorkOffset ? status.wpos : nil
     }
 
     /// The running job split at the last acknowledged line.
@@ -572,6 +581,13 @@ extension AppModel {
             let errors = report.issues.filter { $0.severity == .error }
             issues += errors.filter { $0.scope == .job }.map(\.message)
             machineFindings = errors.filter { $0.scope == .machine }.map(\.message)
+            // Warnings do not block the job; they are kept in the console for whoever
+            // has to explain an alarm later.
+            let warnings = report.issues.filter { $0.severity == .warning }.map(\.message)
+            for warning in warnings where !notedJobWarnings.contains(warning) {
+                console.append("--- Note: \(warning) ---")
+                notedJobWarnings.append(warning)
+            }
         }
         if issues != jobIssues { jobIssues = issues }
         if machineFindings != machineIssues { machineIssues = machineFindings }
