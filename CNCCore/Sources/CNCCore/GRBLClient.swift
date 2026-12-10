@@ -512,9 +512,11 @@ public final class GRBLClient: @unchecked Sendable {
     }
 
     /// Read `$$` only — no soft-reset. Safe during an open calibration wizard.
+    /// Waits for the plotter to stand still first: it refuses `$$` while moving.
     public func readSettings() throws -> [String: Double] {
-        try conversation("reading settings") {
-            try askSettings()
+        try conversation("reading settings") { () throws -> [String: Double] in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            return try askSettings()
         }
     }
 

@@ -1,236 +1,15 @@
 import XCTest
 @testable import CNCCore
 
-/// A stand-in for a GRBL 1.1 controller that keeps the rules a real one keeps:
-///
-/// - `$` settings, `$$` and `$H` are refused with `error:8` unless it is Idle or in Alarm.
-/// - Moves are refused with `error:9` in Alarm.
-/// - `$H` is refused with `error:5` while homing is switched off, answers `ok` only when
-///   the cycle ends, sends no status reports meanwhile, and clears queued motion.
-/// - A motor turns in the commanded direction combined with the `$3` bit of its axis,
-///   and Home seeks the end chosen by `$23`.
-/// - A reset during motion ends in Alarm; every reset is followed by the banner.
-///
-/// Moves take real time (`moveSeconds`), and replies can be delayed (`replyDelay`).
-final class FakeGRBL: GRBLTransport {
-    enum Motion { case none, jog, run, homing }
-    enum HomingOutcome { case succeeds, findsNoSwitch }
-
-    private let lock = NSLock()
-    private var outbox: [(due: Date, data: Data)] = []
-    private var motion: Motion = .none
-    private var motionEnds = Date.distantPast
-    private var alarm = false
-    private var held = false
-    private var owedReplies = 0
-    private var _lines: [String] = []
-    private var _settings: [String: Double] = [
-        "$3": 0, "$20": 0, "$21": 0, "$22": 1, "$23": 0, "$27": 1,
-        "$100": 80, "$101": 80, "$130": 390, "$131": 200,
-    ]
-    private var _physicalX = 0.0
-    private var _homeSoughtPositiveX: Bool?
-    private var _homingBeganDuringMove = false
-    private var _lineSentBeforeEarlierReply = false
-    private var _homingCycles = 0
-    var isOpen = false
-
-    var moveSeconds = 0.25
-    var homingSeconds = 0.3
-    var replyDelay = 0.0
-    var homingOutcome = HomingOutcome.succeeds
-    /// Settings the controller answers `ok` to but does not store.
-    var forgets: Set<String> = []
-    /// Settings the controller refuses with `error:3`.
-    var refuses: Set<String> = []
-
-    var lines: [String] { lock.lock(); defer { lock.unlock() }; return _lines }
-    var physicalX: Double { lock.lock(); defer { lock.unlock() }; return _physicalX }
-    var homeSoughtPositiveX: Bool? { lock.lock(); defer { lock.unlock() }; return _homeSoughtPositiveX }
-    var homingBeganDuringMove: Bool { lock.lock(); defer { lock.unlock() }; return _homingBeganDuringMove }
-    var lineSentBeforeEarlierReply: Bool { lock.lock(); defer { lock.unlock() }; return _lineSentBeforeEarlierReply }
-    var homingCycles: Int { lock.lock(); defer { lock.unlock() }; return _homingCycles }
-
-    func setting(_ name: String) -> Double? {
-        lock.lock(); defer { lock.unlock() }
-        return _settings[name]
-    }
-
-    func set(_ name: String, _ value: Double) {
-        lock.lock(); _settings[name] = value; lock.unlock()
-    }
-
-    func putInAlarm() {
-        lock.lock(); alarm = true; lock.unlock()
-    }
-
-    func hold() {
-        lock.lock(); held = true; lock.unlock()
-    }
-
-    func open(path: String, baudRate: Int) throws { isOpen = true }
-    func close() { isOpen = false }
-
-    func write(_ data: Data) throws {
-        lock.lock(); defer { lock.unlock() }
-        advance()
-        if data == Data([GRBLRealtime.softReset]) { reset(); return }
-        if data == Data([GRBLRealtime.status]) { reportStatus(); return }
-        if data == Data([GRBLRealtime.feedHold]) || data == Data([GRBLRealtime.cycleStart]) { return }
-        guard let text = String(data: data, encoding: .utf8), text.hasSuffix("\n") else { return }
-        let line = String(text.dropLast())
-        _lines.append(line)
-        if owedReplies > 0 { _lineSentBeforeEarlierReply = true }
-        owedReplies += 1
-        execute(line)
-    }
-
-    func read(maxLength: Int, timeout: TimeInterval) throws -> Data {
-        lock.lock(); defer { lock.unlock() }
-        advance()
-        let now = Date()
-        guard let index = outbox.firstIndex(where: { $0.due <= now }) else { return Data() }
-        // Replies leave in the order they were queued.
-        guard index == 0 else { return Data() }
-        let item = outbox.removeFirst()
-        if item.data == Data("ok\n".utf8) || item.data.starts(with: Data("error:".utf8)) {
-            owedReplies = max(0, owedReplies - 1)
-        }
-        return item.data
-    }
-
-    // MARK: - Controller behaviour (lock held)
-
-    private func say(_ text: String, after delay: TimeInterval = 0) {
-        outbox.append((Date().addingTimeInterval(replyDelay + delay), Data((text + "\n").utf8)))
-    }
-
-    private var moving: Bool { motion != .none }
-
-    private func advance() {
-        guard moving, Date() >= motionEnds else { return }
-        motion = .none
-    }
-
-    private func reportStatus() {
-        // A real controller sends no reports while it homes.
-        guard motion != .homing else { return }
-        let state: String
-        if alarm { state = "Alarm" }
-        else if held { state = "Hold:0" }
-        else {
-            switch motion {
-            case .none: state = "Idle"
-            case .jog: state = "Jog"
-            case .run: state = "Run"
-            case .homing: state = "Home"
-            }
-        }
-        say("<\(state)|MPos:0.000,0.000,0.000|FS:0,0|WCO:0.000,0.000,0.000>")
-    }
-
-    private func reset() {
-        let wasHoming = motion == .homing
-        let wasMoving = moving
-        // Whatever was queued, including a pending homing result, is gone.
-        outbox.removeAll()
-        owedReplies = 0
-        motion = .none
-        held = false
-        if wasHoming {
-            say("ALARM:6")
-            say("ok")
-            alarm = true
-        } else if wasMoving {
-            say("ALARM:3")
-            alarm = true
-        }
-        say("Grbl 1.1h ['$' for help]")
-        if alarm { say("[MSG:'$H'|'$X' to unlock]") }
-    }
-
-    private func execute(_ line: String) {
-        if line == "$$" {
-            guard !moving, !held else { say("error:8"); return }
-            for key in _settings.keys.sorted(by: { Int($0.dropFirst())! < Int($1.dropFirst())! }) {
-                say("\(key)=" + String(format: "%.3f", _settings[key]!))
-            }
-            say("ok")
-        } else if line == "$X" {
-            alarm = false
-            say("[MSG:Caution: Unlocked]")
-            say("ok")
-        } else if line == "$H" {
-            home()
-        } else if line.hasPrefix("$J=") {
-            guard !alarm else { say("error:9"); return }
-            let dx = word("X", in: line) ?? 0
-            let inverted = Int(_settings["$3"] ?? 0) & 1 != 0
-            _physicalX += inverted ? -dx : dx
-            motion = .jog
-            motionEnds = Date().addingTimeInterval(moveSeconds)
-            say("ok")
-        } else if line.hasPrefix("$"), let eq = line.firstIndex(of: "=") {
-            guard !moving, !held else { say("error:8"); return }
-            let name = String(line[..<eq])
-            guard !refuses.contains(name), let value = Double(line[line.index(after: eq)...]) else {
-                say("error:3")
-                return
-            }
-            if !forgets.contains(name) { _settings[name] = value }
-            say("ok")
-        } else if line.hasPrefix("G10") {
-            guard !alarm else { say("error:9"); return }
-            say("ok")
-        } else {
-            guard !alarm else { say("error:9"); return }
-            motion = .run
-            motionEnds = Date().addingTimeInterval(moveSeconds)
-            say("ok")
-        }
-    }
-
-    private func home() {
-        guard (_settings["$22"] ?? 0) >= 1 else { say("error:5"); return }
-        if moving { _homingBeganDuringMove = true }
-        guard !moving, !held else { say("error:8"); return }
-        _homingCycles += 1
-        // `$23` bit set: seek the negative end. `$3` bit set: the motor turns the other way.
-        let seeksNegative = Int(_settings["$23"] ?? 0) & 1 != 0
-        let inverted = Int(_settings["$3"] ?? 0) & 1 != 0
-        _homeSoughtPositiveX = seeksNegative == inverted
-        motion = .homing
-        motionEnds = Date().addingTimeInterval(homingSeconds)
-        switch homingOutcome {
-        case .succeeds:
-            alarm = false
-            say("ok", after: homingSeconds)
-        case .findsNoSwitch:
-            alarm = true
-            say("ALARM:9", after: homingSeconds)
-            say("ok", after: homingSeconds)
-            say("Grbl 1.1h ['$' for help]", after: homingSeconds)
-            say("[MSG:'$H'|'$X' to unlock]", after: homingSeconds)
-        }
-    }
-
-    private func word(_ letter: Character, in line: String) -> Double? {
-        for token in line.split(separator: " ") where token.first == letter {
-            return Double(token.dropFirst())
-        }
-        return nil
-    }
-}
-
 final class CalibrationCommandTests: XCTestCase {
-    private func connect(_ grbl: FakeGRBL) throws -> GRBLClient {
+    private func connect(_ grbl: SimulatedPlotter) throws -> GRBLClient {
         let client = GRBLClient(transport: grbl)
         // A bridge-style address skips the two-second wait for a USB bootloader.
         try client.connect(path: PlotterEndpoint.scheme + "fake:23", baudRate: 115_200)
         return client
     }
 
-    private func settingWrites(_ grbl: FakeGRBL, _ name: String) -> [String] {
+    private func settingWrites(_ grbl: SimulatedPlotter, _ name: String) -> [String] {
         grbl.lines.filter { $0.hasPrefix("\(name)=") }
     }
 
@@ -239,7 +18,7 @@ final class CalibrationCommandTests: XCTestCase {
     /// The reported fault: "X reversed — flip" tapped while the test jog is still moving.
     /// A controller refuses the setting then; the flip has to wait and then take.
     func testReversingAnAxisRightAfterAJogWaitsForTheHeadToStop() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         let client = try connect(grbl)
         defer { client.disconnect() }
         var refused: [String] = []
@@ -255,8 +34,21 @@ final class CalibrationCommandTests: XCTestCase {
         XCTAssertTrue(refused.isEmpty)
     }
 
+    func testReadingSettingsRightAfterAJogWaitsForTheHeadToStop() throws {
+        let grbl = SimulatedPlotter()
+        grbl.set("$3", 2)
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+
+        try client.jog(dx: 5, dy: 0, feed: 2_000, machine: .ta4)
+        let settings = try client.readSettings()
+
+        XCTAssertEqual(settings["$3"], 2)
+        XCTAssertFalse(client.consoleLines.contains("error:8"), "settings must not be asked for while moving")
+    }
+
     func testAJogAfterTheFlipMovesTheOtherWay() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.moveSeconds = 0.05
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -269,7 +61,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testReversingOneAxisLeavesTheOthersAsThePlotterHasThem() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         // Y and the pen lift are reversed on the plotter; the app's memory plays no part.
         grbl.set("$3", 6)
         grbl.set("$23", 3)
@@ -287,7 +79,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testHomeStillSeeksTheSameEndAfterAnAxisIsReversed() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.moveSeconds = 0.05
         grbl.homingSeconds = 0.05
         let client = try connect(grbl)
@@ -301,7 +93,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testSettingADirectionThePlotterAlreadyHasWritesNothing() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.set("$3", 1)
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -317,7 +109,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testADirectionThePlotterDoesNotKeepIsReportedAndPutBack() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.forgets = ["$23"]
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -332,7 +124,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testARefusedHomeDirectionPutsTheAxisDirectionBack() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.refuses = ["$23"]
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -345,7 +137,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testReversingAnAxisWhilePausedIsRefusedWithAReason() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         let client = try connect(grbl)
         defer { client.disconnect() }
         grbl.hold()
@@ -359,7 +151,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testAMoveThatOutlastsTheWaitIsReportedNotSentAnyway() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.moveSeconds = 3
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -375,7 +167,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testFlipHomingDirectionChangesOnlyThatAxis() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.set("$23", 2)
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -388,7 +180,7 @@ final class CalibrationCommandTests: XCTestCase {
     // MARK: Replies
 
     func testASettingDoesNotTakeAnEarlierCommandsOkAsItsOwn() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.replyDelay = 0.12
         grbl.moveSeconds = 0.05
         let client = try connect(grbl)
@@ -404,7 +196,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testARefusedMoveIsReportedWithTheLineItAnswers() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         let client = try connect(grbl)
         defer { client.disconnect() }
         grbl.putInAlarm()
@@ -422,7 +214,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testWriteSettingsReturnsWhatThePlotterReadsBack() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         let client = try connect(grbl)
         defer { client.disconnect() }
 
@@ -440,7 +232,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testSettingsCanBeChangedWhileLocked() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         let client = try connect(grbl)
         defer { client.disconnect() }
         grbl.putInAlarm()
@@ -450,7 +242,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testOtherLinesAreRefusedWhileACommandAwaitsItsReply() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         // Longer than a second command is prepared to wait for its turn.
         grbl.homingSeconds = 3
         grbl.moveSeconds = 0.05
@@ -480,7 +272,7 @@ final class CalibrationCommandTests: XCTestCase {
     // MARK: Homing
 
     func testHomingReturnsOnlyWhenTheCycleEndsAndLiftsThePenFirst() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.homingSeconds = 0.4
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -499,7 +291,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testHomingAfterAJogWaitsForTheJogToEnd() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.homingSeconds = 0.05
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -511,7 +303,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testHomingSwitchedOffIsReportedAsSuch() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.set("$22", 0)
         grbl.moveSeconds = 0.05
         let client = try connect(grbl)
@@ -524,7 +316,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testHomingThatFindsNoSwitchFails() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.homingOutcome = .findsNoSwitch
         grbl.moveSeconds = 0.05
         let client = try connect(grbl)
@@ -539,7 +331,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testHomingWhileLockedSkipsThePenLiftAThePlotterWouldRefuse() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.homingSeconds = 0.05
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -550,7 +342,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testEmergencyStopDuringHomingEndsItAndSendsNothingMore() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.homingSeconds = 8
         grbl.moveSeconds = 0.05
         let client = try connect(grbl)
@@ -571,7 +363,7 @@ final class CalibrationCommandTests: XCTestCase {
     }
 
     func testEmergencyStopBeforeHomingBeginsMeansHomeIsNeverSent() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.moveSeconds = 2
         let client = try connect(grbl)
         defer { client.disconnect() }
@@ -592,7 +384,7 @@ final class CalibrationCommandTests: XCTestCase {
     // MARK: Under load
 
     func testFlipsHoldUpWhileStatusIsRequestedFromAnotherThread() throws {
-        let grbl = FakeGRBL()
+        let grbl = SimulatedPlotter()
         grbl.moveSeconds = 0.02
         let client = try connect(grbl)
         defer { client.disconnect() }
