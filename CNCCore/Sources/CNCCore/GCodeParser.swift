@@ -44,6 +44,12 @@ public struct GCodeParseResult: Equatable, Sendable {
     public var plotJob: PlotJob
     /// For each command in `plotJob`, the index of the streamed line that produced it.
     public var commandLineIndices: [Int]
+    /// The highest pen height the job asks for by name (an absolute `Z` word). Nil when
+    /// it has none.
+    public var highestCommandedZ: Double?
+    /// The job moves relative to wherever the head is when it starts (`G91` before any
+    /// absolute move on that axis), so its path is only known once that position is.
+    public var dependsOnStartPosition: Bool
 
     public init(
         segments: [GCodeSegment],
@@ -57,7 +63,9 @@ public struct GCodeParseResult: Equatable, Sendable {
         blocking: [String] = [],
         estimatedSeconds: Double,
         plotJob: PlotJob,
-        commandLineIndices: [Int] = []
+        commandLineIndices: [Int] = [],
+        highestCommandedZ: Double? = nil,
+        dependsOnStartPosition: Bool = false
     ) {
         self.segments = segments
         self.bounds = bounds
@@ -71,6 +79,8 @@ public struct GCodeParseResult: Equatable, Sendable {
         self.estimatedSeconds = estimatedSeconds
         self.plotJob = plotJob
         self.commandLineIndices = commandLineIndices
+        self.highestCommandedZ = highestCommandedZ
+        self.dependsOnStartPosition = dependsOnStartPosition
     }
 
     /// Share of the plot commands produced by the first `ackedLines` streamed lines.
@@ -89,6 +99,10 @@ public struct GCodeParseResult: Equatable, Sendable {
 /// Lines are read the way GRBL reads them: spaces mean nothing, a line is a run of
 /// letter-and-number words, and every word on it counts. `G90 G1X10Y5 M0` sets absolute
 /// mode, draws to (10, 5), then pauses.
+///
+/// The job is read from GRBL's state after a reset (`GRBLClient.jobModalState`): rapid
+/// motion, millimetres, absolute distances, and no feed rate. The plotter is put in that
+/// state before a job is sent, so what is read here is what it will do.
 public enum GCodeParser {
     /// The longest line GRBL reads, counted without spaces and comments (`error:11` beyond).
     public static let maxLineLength = 79
@@ -99,13 +113,22 @@ public enum GCodeParser {
         defaultRapid: Double = 3_000,
         /// Z below this is treated as pen-down. Use `profile.penUpZ - 0.5` so light
         /// pressure (often Z≈1.5) still counts as drawing, not travel.
-        penDownZThreshold: Double = 4.0
+        penDownZThreshold: Double = 4.0,
+        /// Where the head is when the job starts, in work coordinates. Only a job that
+        /// begins with relative moves depends on it.
+        start: SIMD3<Double> = SIMD3(0, 0, 0)
     ) -> GCodeParseResult {
         let lines = GCodeStreamer.normalize(text)
         var absolute = true
         var inches = false
-        var x = 0.0, y = 0.0, z = 0.0
+        var x = start.x, y = start.y, z = start.z
+        // An axis is placed once an absolute move has named it.
+        var placedX = false, placedY = false, placedZ = false
+        var dependsOnStart = false
+        var highestCommandedZ: Double?
         var feed = defaultFeed
+        // GRBL has no feed rate after a reset and refuses to draw without one.
+        var feedSet = false
         // GRBL starts in G0; a move with no motion word before it is a rapid.
         var motion: Int? = 0
         var segments: [GCodeSegment] = []
@@ -178,7 +201,9 @@ public enum GCodeParser {
                 case "X": wx = word.value
                 case "Y": wy = word.value
                 case "Z": wz = word.value
-                case "F": feed = word.value * (inches ? 25.4 : 1)
+                case "F":
+                    feed = word.value * (inches ? 25.4 : 1)
+                    feedSet = true
                 case "P": dwellSeconds = word.value
                 case "N", "S", "I", "J", "K", "L", "R": break
                 // A tool word, or a letter GRBL does not know.
@@ -205,7 +230,23 @@ public enum GCodeParser {
                     blocking.append(raw)
                     continue
                 }
+                if motion == 1, !feedSet {
+                    // GRBL answers error:22, or draws at whatever speed an earlier
+                    // command left behind.
+                    blocking.append("\(raw) (draws before the job has set a feed rate, F)")
+                    continue
+                }
+                if absolute {
+                    if wx != nil { placedX = true }
+                    if wy != nil { placedY = true }
+                    if wz != nil { placedZ = true }
+                } else if (wx != nil && !placedX) || (wy != nil && !placedY) || (wz != nil && !placedZ) {
+                    dependsOnStart = true
+                }
                 let scale = inches ? 25.4 : 1.0
+                if absolute, let wz {
+                    highestCommandedZ = max(highestCommandedZ ?? -.infinity, wz * scale)
+                }
                 let nx = wx.map { absolute ? $0 * scale : x + $0 * scale } ?? x
                 let ny = wy.map { absolute ? $0 * scale : y + $0 * scale } ?? y
                 let nz = wz.map { absolute ? $0 * scale : z + $0 * scale } ?? z
@@ -255,7 +296,9 @@ public enum GCodeParser {
             blocking: Array(Set(blocking)).sorted(),
             estimatedSeconds: estSeconds,
             plotJob: job,
-            commandLineIndices: commandLines
+            commandLineIndices: commandLines,
+            highestCommandedZ: highestCommandedZ,
+            dependsOnStartPosition: dependsOnStart
         )
     }
 

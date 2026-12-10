@@ -66,7 +66,34 @@ public enum JobPreflight {
         requireSoftLimits: Bool = false
     ) -> JobPreflightReport {
         var issues: [PreflightIssue] = []
-        let parse = GCodeParser.parse(gcode, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed)
+        var parse = GCodeParser.parse(gcode, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed)
+        if parse.dependsOnStartPosition {
+            // The job begins with relative moves: it draws from wherever the head is.
+            let head: SIMD3<Double>?
+            if let status {
+                head = status.hasReliableWorkOffset ? status.wpos : nil
+            } else {
+                head = workPosition
+            }
+            if let head {
+                parse = GCodeParser.parse(
+                    gcode, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed, start: head
+                )
+                issues.append(.init(
+                    severity: .info,
+                    message: String(
+                        format: "The job starts with relative moves (G91), so it is checked from where the head is now: X %.1f, Y %.1f mm.",
+                        head.x, head.y
+                    )
+                ))
+            } else {
+                issues.append(.init(
+                    severity: .error,
+                    message: "The job starts with relative moves (G91), so where it draws depends on where the head is. Connect and home the plotter, then check again.",
+                    scope: .machine
+                ))
+            }
+        }
 
         if gcode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(.init(severity: .error, message: "No G-code loaded."))
@@ -116,7 +143,7 @@ public enum JobPreflight {
         if parse.usedInches {
             issues.append(.init(severity: .warning, message: "Job uses inches (G20). Penlift assumes mm workspace."))
         }
-        if parse.usedRelative {
+        if parse.usedRelative, !parse.dependsOnStartPosition {
             issues.append(.init(
                 severity: .info,
                 message: "Job uses relative mode (G91) in places — preview interprets modally."
