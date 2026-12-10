@@ -332,10 +332,14 @@ enum CalibrationRehearsal {
         model.penDown()
         check(await settled { plotter.machinePosition.z == 0 }, "the pen did not come down")
 
-        // Soft limits switched on from the console, on a profile that does not know yet
-        // that they stop the pen. The job is inside the bed, so only the lift is at stake.
-        model.sendConsole("$20=1")
-        check(await settled { plotter.setting("$20") == 1 }, "soft limits were not switched on")
+        // Soft limits switched on behind the app's back, on a profile that does not know
+        // yet that they stop the pen. The job is inside the bed, so only the lift is at stake.
+        let coordinator = model.coordinator
+        let switching = Task.detached { () throws -> [String: Double] in
+            try coordinator.writeSettings([(key: "$20", value: 1)])
+        }
+        let switched = try? await switching.value
+        check(switched?["$20"] == 1 && plotter.setting("$20") == 1, "soft limits were not switched on")
         model.machine.softLimitsBlockPenLift = false
         model.refreshControllerSettingsLight()
         check(
