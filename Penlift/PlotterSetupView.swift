@@ -150,7 +150,7 @@ struct PlotterSetupView: View {
                     .buttonStyle(WorkspaceButtonStyle(kind: .primary, height: 36, minWidth: 110))
                     .disabled(!PlotterSetup.readyToFinish(facts, progress) || busy)
             } else {
-                if !stepDone {
+                if !stepDone, !narrow {
                     Text("Finish this step to go on")
                         .font(WS.font(12))
                         .foregroundColor(WS.steel)
