@@ -246,6 +246,12 @@ public final class CommandCoordinator: @unchecked Sendable {
         return try client.readSettings()
     }
 
+    /// Build info (`$I`) without soft-reset or busy-state change.
+    public func readBuildInfo() throws -> String {
+        try requireManual()
+        return try client.readBuildInfo()
+    }
+
     // MARK: - Internals
 
     private func requireConnected() throws {

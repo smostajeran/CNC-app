@@ -556,6 +556,15 @@ public final class GRBLClient: @unchecked Sendable {
         }
     }
 
+    /// Read the firmware's build info (`$I`) — no soft-reset. Its `[OPT:…]` line lists
+    /// the options the firmware was built with.
+    public func readBuildInfo() throws -> String {
+        try conversation("reading the firmware") { () throws -> String in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            return try ask("$I", timeout: 2.0).joined(separator: "\n")
+        }
+    }
+
     // MARK: - Conversations
 
     private static func busyMessage(_ label: String) -> String {
