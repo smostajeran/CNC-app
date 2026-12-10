@@ -151,7 +151,7 @@ struct MoveView: View {
                                 Text("If nothing moves, check the 12V adapter and blue power switch — \(model.linkMedium == .usb ? "USB" : "the network link") can connect while motors are off.")
                                     .font(Theme.captionFont)
                                     .foregroundStyle(Theme.inkMuted)
-                                Text("1) Home X/Y (auto-syncs work zero). 2) Jog to the paper’s bottom-left. 3) Paper corner is here. Soft limits ($20) after a good Home — before Start.")
+                                Text("1) Home X/Y. 2) Move the pen to the paper’s bottom-left corner. 3) Tap “Paper corner is here”.")
                                     .font(Theme.captionFont)
                                     .foregroundStyle(Theme.inkMuted)
                                 DisclosureGroup("Pen heights (mm)") {
@@ -179,7 +179,7 @@ struct MoveView: View {
                                     .padding(.top, 6)
                                 }
                                 .font(Theme.captionFont)
-                                Button("Continue to Calibrate") { onContinue() }
+                                Button("Continue to Set up") { onContinue() }
                                     .buttonStyle(.borderedProminent)
                                     .tint(Theme.steel)
                                     .disabled(!model.isConnected)

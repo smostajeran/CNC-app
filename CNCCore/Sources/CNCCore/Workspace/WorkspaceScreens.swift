@@ -591,8 +591,8 @@ public enum Workspace {
         if !inputs.homed {
             return blocked(
                 "Machine position",
-                "Home X/Y so the plotter knows where the pen is.",
-                "Home X/Y in Move & calibrate before framing.",
+                "Find home so the plotter knows where the pen is.",
+                "Find home in Move & calibrate before framing.",
                 BarButton(.openMoveCalibrate, "Move & calibrate", role: .primary)
             )
         }
@@ -600,16 +600,16 @@ public enum Workspace {
             if inputs.softLimitsEnabled {
                 return blocked(
                     "Travel limits",
-                    "The plotter's soft limits do not let the pen rise.",
-                    "Turn soft limits off in Move & calibrate before framing.",
+                    "The plotter's edge guard stops the pen from lifting.",
+                    "Turn the edge guard off in Move & calibrate › Set up before framing.",
                     BarButton(.openMoveCalibrate, "Move & calibrate", role: .primary)
                 )
             }
         } else if !inputs.softLimitsEnabled {
             return blocked(
                 "Travel limits",
-                "Soft limits are off, so the plotter cannot protect its travel.",
-                "Turn on soft limits in Move & calibrate before framing.",
+                "The bed size has not been saved on the plotter.",
+                "Do the Bed size step in Move & calibrate › Set up before framing.",
                 BarButton(.openMoveCalibrate, "Move & calibrate", role: .primary)
             )
         }

@@ -119,8 +119,8 @@ final class PenSoftLimitTests: XCTestCase {
         XCTAssertFalse(Workspace.canFrame(inputs))
         let screen = Workspace.check(inputs)
         let details = screen.checklist.map { $0.detail }
-        XCTAssertTrue(details.contains("The plotter's soft limits do not let the pen rise."), details.joined(separator: " | "))
-        XCTAssertEqual(screen.bar.detail, "Turn soft limits off in Move & calibrate before framing.")
+        XCTAssertTrue(details.contains("The plotter's edge guard stops the pen from lifting."), details.joined(separator: " | "))
+        XCTAssertEqual(screen.bar.detail, "Turn the edge guard off in Move & calibrate › Set up before framing.")
 
         inputs.softLimitsEnabled = false
         XCTAssertTrue(Workspace.canFrame(inputs))

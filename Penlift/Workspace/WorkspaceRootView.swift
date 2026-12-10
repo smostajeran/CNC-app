@@ -74,9 +74,9 @@ private struct WorkspaceDialogs: ViewModifier {
                 Text("The gantry will move until both end buttons click. Keep hands clear and remove anything that could snag the rails.")
             }
             .sheet(isPresented: $model.showCalibrationWizard) {
-                CalibrationWizardView()
+                PlotterSetupView()
                     .environmentObject(model)
-                    .macMinimumSize(width: 860, height: 580)
+                    .macMinimumSize(width: 760, height: 600)
             }
     }
 }

@@ -457,6 +457,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private func jog(_ body: String) {
         guard let parsed = words(body) else { say("error:2"); return }
         var relative = false
+        // `G53`: the axis words are machine positions, whatever the distance mode.
+        var machineCoordinates = false
         var delta = SIMD3<Double>(0, 0, 0)
         var hasFeed = false
         for word in parsed {
@@ -464,7 +466,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             case "G":
                 if word.value == 91 { relative = true }
                 else if word.value == 90 { relative = false }
-                else if word.value != 21, word.value != 20, word.value != 53 { say("error:16"); return }
+                else if word.value == 53 { machineCoordinates = true }
+                else if word.value != 21, word.value != 20 { say("error:16"); return }
             case "X": delta.x = word.value
             case "Y": delta.y = word.value
             case "Z": delta.z = word.value
@@ -474,13 +477,14 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         }
         guard hasFeed else { say("error:22"); return }
         var target = position + delta
-        if !relative {
+        if !relative || machineCoordinates {
+            let origin = machineCoordinates ? SIMD3<Double>(0, 0, 0) : offset
             target = position
             for word in parsed {
                 switch word.letter {
-                case "X": target.x = word.value + offset.x
-                case "Y": target.y = word.value + offset.y
-                case "Z": target.z = word.value + offset.z
+                case "X": target.x = word.value + origin.x
+                case "Y": target.y = word.value + origin.y
+                case "Z": target.z = word.value + origin.z
                 default: break
                 }
             }

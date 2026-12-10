@@ -223,6 +223,26 @@ public struct GRBLProbeResult: Equatable, Sendable {
     }
 }
 
+/// What `GRBLClient.saveBedSize` left on the plotter.
+public struct BedSizeResult: Equatable, Sendable {
+    /// The plotter's settings, as it reports them afterwards.
+    public var settings: [String: Double]
+    /// The plotter's own travel guard (soft limits, `$20`) is on.
+    public var guardOn: Bool
+    /// The guard was tried and refused a pen lift, so it was switched off again.
+    public var guardStopsPen: Bool
+
+    /// What the plotter reported at the home corner, right after work zero was set there.
+    public var homed: GRBLStatus
+
+    public init(settings: [String: Double], guardOn: Bool, guardStopsPen: Bool, homed: GRBLStatus) {
+        self.settings = settings
+        self.guardOn = guardOn
+        self.guardStopsPen = guardStopsPen
+        self.homed = homed
+    }
+}
+
 public enum GRBLRealtime {
     public static let status: UInt8 = 0x3F // '?'
     public static let feedHold: UInt8 = 0x21 // '!'

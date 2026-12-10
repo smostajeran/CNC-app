@@ -50,7 +50,7 @@ public struct JobPreflightReport: Equatable, Sendable {
 public enum JobPreflight {
     /// Shown wherever a plot is blocked because the plotter's soft limits refuse the pen.
     public static let softLimitsBlockPenMessage =
-        "The plotter's soft limits ($20) do not let the pen rise, so nothing can be drawn while they are on. Turn soft limits off in Calibrate (Safe travel). Every job is still checked against the bed before it is sent."
+        "The plotter's edge guard (its soft limits) does not let the pen rise, so nothing can be drawn while it is on. Open Move & calibrate › Set up and turn the edge guard off. Every job is still checked against the bed before it is sent."
 
     public static func assess(
         gcode: String,
@@ -110,7 +110,7 @@ public enum JobPreflight {
         if requireHomed && !isHomed {
             issues.append(.init(
                 severity: .error,
-                message: "Home X/Y before Start. Without a valid home the controller can drive past the open end of the bed (no limit switch there).",
+                message: "Find home before Start (Move & calibrate). Without it the plotter does not know where the pen is and can drive past the open end of the bed.",
                 scope: .machine
             ))
         }
@@ -124,7 +124,7 @@ public enum JobPreflight {
         } else if requireSoftLimits && !profile.softLimitsEnabled {
             issues.append(.init(
                 severity: .error,
-                message: "Soft limits ($20) are off. Home X/Y, then enable soft limits in Calibrate before Start so travel cannot exceed $130/$131.",
+                message: "The bed size has not been saved on the plotter, so its edge guard (soft limits) is off. Open Move & calibrate › Set up and do the Bed size step before Start.",
                 scope: .machine
             ))
         }

@@ -104,34 +104,32 @@ enum MobileSnapshots {
             }
         }
 
-        // The calibration wizard opens in a sheet; draw its two layouts directly.
-        let wizardModel = WorkspaceFixtures.tools[0].build()
+        // The plotter setup opens in a sheet; draw its two layouts directly.
+        let setupModel = WorkspaceFixtures.tools[0].build()
         for (screen, sizeClass) in [(screens[0], UserInterfaceSizeClass.compact), (screens[3], .regular)] {
             let view = SnapshotScreen(insets: screen.insets) {
-                CalibrationWizardView()
-                    .environmentObject(wizardModel)
+                PlotterSetupView()
+                    .environmentObject(setupModel)
                     .environment(\.horizontalSizeClass, sizeClass)
-                    .background(Color.white)
             }
-            ok = await write(view, "t04-calibration-wizard-\(screen.name)", screen.size, scene, directory) && ok
+            ok = await write(view, "t04-plotter-setup-\(screen.name)", screen.size, scene, directory) && ok
         }
 
-        // The wizard again, at the moment the simulated plotter confirms a reversed axis.
-        var reversalDrawn = true
-        let calibration = await CalibrationRehearsal.run { model in
+        // The setup again, at moments of its rehearsal against the simulated plotter.
+        var setupDrawn = true
+        let calibration = await CalibrationRehearsal.run { moment, model in
             for (screen, sizeClass) in [(screens[0], UserInterfaceSizeClass.compact), (screens[3], .regular)] {
                 let view = SnapshotScreen(insets: screen.insets) {
-                    CalibrationWizardView(startingAt: 2)
+                    PlotterSetupView()
                         .environmentObject(model)
                         .environment(\.horizontalSizeClass, sizeClass)
-                        .background(Color.white)
                 }
-                reversalDrawn = await write(
-                    view, "t05-calibration-axis-reversed-\(screen.name)", screen.size, scene, directory
-                ) && reversalDrawn
+                setupDrawn = await write(
+                    view, "t05-setup-\(moment)-\(screen.name)", screen.size, scene, directory
+                ) && setupDrawn
             }
         }
-        ok = ok && reversalDrawn
+        ok = ok && setupDrawn
         for failure in calibration {
             print("Calibration rehearsal failed: \(failure)")
             ok = false

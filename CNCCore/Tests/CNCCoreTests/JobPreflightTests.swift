@@ -74,7 +74,7 @@ final class JobPreflightTests: XCTestCase {
             isHomed: false
         )
         XCTAssertFalse(report.okToStart)
-        XCTAssertTrue(report.issues.contains { $0.message.contains("Home X/Y") })
+        XCTAssertTrue(report.issues.contains { $0.message.contains("Find home") })
     }
 
     func testPreflightBlocksWhenWorkOffsetPushesPastTravel() {
@@ -119,7 +119,7 @@ final class JobPreflightTests: XCTestCase {
             requireSoftLimits: true
         )
         XCTAssertFalse(report.okToStart)
-        XCTAssertTrue(report.issues.contains { $0.message.contains("$20") })
+        XCTAssertTrue(report.issues.contains { $0.message.contains("Bed size step") })
     }
 
     func testMotionSafetyMachineBounds() {
