@@ -79,4 +79,29 @@ final class GRBLJobTests: XCTestCase {
         XCTAssertTrue(grbl.unreadLines.isEmpty)
         XCTAssertEqual(client.lastStatus.activity, .idle)
     }
+
+    /// The job runner hears every reply. One that refuses a manual command, with no job
+    /// being sent, is not a reason to hold and reset the plotter.
+    func testARefusedManualCommandDoesNotHoldOrResetThePlotter() throws {
+        let grbl = SimulatedPlotter()
+        let (runner, coordinator, client) = try makeRunner(grbl, job: ["G21", "G90", "G0 X-5"])
+        defer { client.disconnect() }
+        XCTAssertEqual(runner.streamer.state, .idle)
+
+        // Connecting resets the plotter once; count from here.
+        let resetsBefore = grbl.realtimeCommands.filter { $0 == GRBLRealtime.softReset }.count
+
+        // G1 with no feed rate set: GRBL answers error:22.
+        try coordinator.sendManualLine("G1 X-1")
+        waitUntil(2, "the refusal is read") { client.consoleLines.contains("error:22") }
+        Thread.sleep(forTimeInterval: 0.6)
+
+        XCTAssertFalse(grbl.realtimeCommands.contains(GRBLRealtime.feedHold), "the plotter was put on hold")
+        XCTAssertEqual(
+            grbl.realtimeCommands.filter { $0 == GRBLRealtime.softReset }.count, resetsBefore,
+            "the plotter was reset"
+        )
+        XCTAssertNil(coordinator.busyReason)
+        XCTAssertNoThrow(try client.jog(dx: -5, dy: 0, feed: 2_000, machine: .ta4), "the plotter still takes commands")
+    }
 }

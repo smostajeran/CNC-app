@@ -222,7 +222,10 @@ public final class JobRunner: @unchecked Sendable {
                 holdReportsDuringPause = 0
             }
         }
-        if case .fault(let reason) = streamer.state, previous != streamer.state, reason.hasPrefix("error:") {
+        // Only a job that was being sent has lines queued in the plotter. A refused manual
+        // command reaches this handler too and must not be answered with a hold and reset.
+        let jobWasBeingSent = previous == .running || previous == .paused || previous == .waitingForPenChange
+        if jobWasBeingSent, case .fault(let reason) = streamer.state, reason.hasPrefix("error:") {
             // GRBL skips the line it refused and carries on with the ones already in its
             // buffer: a lost pen lift would be followed by a move with the pen down. Hold,
             // let the head come to rest, then reset to drop what is still queued.
