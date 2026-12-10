@@ -36,6 +36,11 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     /// GRBL `$23` homing direction invert mask (bit0=X, bit1=Y, bit2=Z).
     /// Independent of `$3` jog/motion invert — wrong `$23` sends `$H` away from the switches.
     public var homingDirInvertMask: Int
+    /// Whether the firmware makes the homed corner machine zero (`HOMING_FORCE_SET_ORIGIN`,
+    /// option `Z` in `$I`). Nil until the plotter has shown it, by its build options or
+    /// by where it reports the head after homing. It decides which machine positions
+    /// GRBL's soft limits allow.
+    public var homingForcesOrigin: Bool?
     /// True after the controlled commissioning wizard completes successfully.
     public var commissioningComplete: Bool
 
@@ -72,6 +77,7 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         hardLimitsEnabled: Bool = false,
         homingEnabled: Bool = false,
         homingDirInvertMask: Int = 0,
+        homingForcesOrigin: Bool? = nil,
         commissioningComplete: Bool = false
     ) {
         self.name = name
@@ -100,6 +106,7 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         self.hardLimitsEnabled = hardLimitsEnabled
         self.homingEnabled = homingEnabled
         self.homingDirInvertMask = homingDirInvertMask & 0b111
+        self.homingForcesOrigin = homingForcesOrigin
         self.commissioningComplete = commissioningComplete
         clampPressureRange()
     }
@@ -147,6 +154,22 @@ public struct MachineProfile: Equatable, Sendable, Codable {
             invertZ = (mask & 4) != 0
         }
         clampPressureRange()
+    }
+
+    /// The machine positions the plotter's soft limits allow on X and Y. Nil when that
+    /// depends on a firmware option the plotter has not shown yet.
+    public var travelEnvelope: PlotBounds? {
+        MotionSafety.travelEnvelope(
+            travelX: travelX,
+            travelY: travelY,
+            homingDirInvertMask: homingDirInvertMask,
+            homingForcesOrigin: homingForcesOrigin
+        )
+    }
+
+    /// The machine Z positions the plotter's soft limits allow.
+    public var travelRangeZ: ClosedRange<Double>? {
+        MotionSafety.axisRange(travel: travelZ, homesLow: homingDirInvertZ, forcesOrigin: homingForcesOrigin)
     }
 
     public var homingDirInvertX: Bool { (homingDirInvertMask & 1) != 0 }
@@ -206,6 +229,7 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         case stepsPerMmX, stepsPerMmY, stepsPerMmZ, buildInfo
         case penHeadType, penUpAngle, penDownAngle
         case softLimitsEnabled, hardLimitsEnabled, homingEnabled, homingDirInvertMask, commissioningComplete
+        case homingForcesOrigin
     }
 
     public init(from decoder: Decoder) throws {
@@ -235,6 +259,7 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         hardLimitsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hardLimitsEnabled) ?? false
         homingEnabled = try c.decodeIfPresent(Bool.self, forKey: .homingEnabled) ?? false
         homingDirInvertMask = (try c.decodeIfPresent(Int.self, forKey: .homingDirInvertMask) ?? 0) & 0b111
+        homingForcesOrigin = try c.decodeIfPresent(Bool.self, forKey: .homingForcesOrigin)
         commissioningComplete = try c.decodeIfPresent(Bool.self, forKey: .commissioningComplete) ?? false
         clampPressureRange()
     }

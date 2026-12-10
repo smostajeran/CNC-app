@@ -32,29 +32,46 @@ public enum MotionSafety {
         )
     }
 
-    public static func fitsTravel(
-        _ bounds: PlotBounds,
+    /// The machine positions GRBL lets X and Y reach, by its own soft-limit rule.
+    ///
+    /// A stock build keeps every axis between minus its travel and zero, whichever end
+    /// it homes to. A build that makes the homed corner machine zero
+    /// (`HOMING_FORCE_SET_ORIGIN`) runs an axis from zero up to its travel when that
+    /// axis homes to its low end (its `$23` bit set), and from minus travel to zero
+    /// otherwise. Nil when an axis homes to its low end and the build is not known.
+    public static func travelEnvelope(
         travelX: Double,
         travelY: Double,
-        margin: Double = 0.05
-    ) -> Bool {
-        bounds.minX >= -margin
-            && bounds.minY >= -margin
-            && bounds.maxX <= travelX + margin
-            && bounds.maxY <= travelY + margin
+        homingDirInvertMask: Int,
+        homingForcesOrigin: Bool?
+    ) -> PlotBounds? {
+        guard let x = axisRange(travel: travelX, homesLow: homingDirInvertMask & 1 != 0, forcesOrigin: homingForcesOrigin),
+              let y = axisRange(travel: travelY, homesLow: homingDirInvertMask & 2 != 0, forcesOrigin: homingForcesOrigin)
+        else { return nil }
+        return PlotBounds(minX: x.lowerBound, minY: y.lowerBound, maxX: x.upperBound, maxY: y.upperBound)
     }
 
-    /// True when a planned work-space path, placed with the current WCS offset, stays inside travel.
-    public static func workPathFitsMachineTravel(
-        workBounds: PlotBounds,
-        machinePosition: SIMD3<Double>,
-        workPosition: SIMD3<Double>,
-        travelX: Double,
-        travelY: Double,
-        margin: Double = 0.05
-    ) -> Bool {
-        let offset = workOffset(machinePosition: machinePosition, workPosition: workPosition)
-        let machine = machineBounds(workBounds: workBounds, offsetX: offset.x, offsetY: offset.y)
-        return fitsTravel(machine, travelX: travelX, travelY: travelY, margin: margin)
+    /// One axis of `travelEnvelope`.
+    public static func axisRange(travel: Double, homesLow: Bool, forcesOrigin: Bool?) -> ClosedRange<Double>? {
+        let travel = max(0, travel)
+        guard homesLow else { return -travel...0 }
+        guard let forcesOrigin else { return nil }
+        return forcesOrigin ? 0...travel : -travel...0
+    }
+
+    /// Whether the firmware makes the homed corner machine zero, judged from the machine
+    /// position reported right after a homing cycle.
+    ///
+    /// A stock build leaves the head at minus the pull-off distance, or at minus travel
+    /// plus pull-off, so anything but zero on X or Y means a stock build.
+    public static func homingForcesOrigin(homedMachinePosition mpos: SIMD3<Double>) -> Bool {
+        abs(mpos.x) < 0.005 && abs(mpos.y) < 0.005
+    }
+
+    public static func fits(_ bounds: PlotBounds, envelope: PlotBounds, margin: Double = 0.05) -> Bool {
+        bounds.minX >= envelope.minX - margin
+            && bounds.minY >= envelope.minY - margin
+            && bounds.maxX <= envelope.maxX + margin
+            && bounds.maxY <= envelope.maxY + margin
     }
 }
