@@ -471,6 +471,24 @@ public final class GRBLClient: @unchecked Sendable {
         try sendManualLine(Self.penJog(to: machine.penDownZ, feed: machine.drawFeed))
     }
 
+    /// Raises the pen and returns once it is up.
+    ///
+    /// Waits first, for up to `wait` seconds, for whatever the plotter is doing to end,
+    /// so it can follow a sequence of moves. Throws `penLiftRefused`, with the plotter
+    /// still unlocked, when its soft limits do not allow the height.
+    public func liftPen(_ machine: MachineProfile, wait: TimeInterval = 60) throws {
+        try conversation("lifting the pen") {
+            if try waitUntilStill(timeout: max(wait, standstillTimeout)) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Home X/Y or unlock it, then try again."
+                )
+            }
+            guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+            }
+        }
+    }
+
     /// A jog of the pen to a work height.
     static func penJog(to z: Double, feed: Double) -> String {
         String(format: "$J=G90 G21 Z%.3f F%.3f", z, feed)

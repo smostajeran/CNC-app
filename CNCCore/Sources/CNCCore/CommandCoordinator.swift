@@ -140,6 +140,11 @@ public final class CommandCoordinator: @unchecked Sendable {
         try client.liftPenThenJog(dx: dx, dy: dy, feed: feed, machine: machine)
     }
 
+    public func liftPen(_ machine: MachineProfile, wait: TimeInterval = 60) throws {
+        try requireManual()
+        try client.liftPen(machine, wait: wait)
+    }
+
     public func penUp(_ machine: MachineProfile) throws {
         try requireManual()
         try client.penUp(machine)

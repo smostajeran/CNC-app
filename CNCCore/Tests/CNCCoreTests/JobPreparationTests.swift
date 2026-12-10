@@ -185,6 +185,44 @@ final class JobPreparationTests: XCTestCase {
         XCTAssertFalse(grbl.lines.contains { $0.hasPrefix("$J=") })
     }
 
+    /// The whole course on a homed stock build: soft limits on stop the job before it
+    /// starts, and with them off the same job, which names neither G90 nor G91, runs in
+    /// absolute positions although the console left the plotter in G91.
+    func testAHomedStockPlotterPlotsOnceItsSoftLimitsAreOff() throws {
+        let grbl = SimulatedPlotter()
+        grbl.moveSeconds = 0.05
+        grbl.homingSeconds = 0.05
+        grbl.set("$23", 3)
+        let job = ["G0 Z5", "G0 X20 Y20", "G1 Z0 F1500", "G1 X30 Y20", "G0 Z5"]
+        let (runner, coordinator, client) = try makeRunner(grbl, job: job)
+        defer { client.disconnect() }
+        defer { keep(coordinator) }
+
+        try coordinator.homeXY(machine: .ta4)
+        _ = try coordinator.setWorkZero()
+        try coordinator.penDown(.ta4)
+        _ = try coordinator.writeSettings([(key: "$22", value: 1), (key: "$20", value: 1)])
+
+        XCTAssertThrowsError(try runner.start()) { error in
+            XCTAssertEqual(error as? GRBLClientError, .penLiftRefused(height: 5))
+        }
+        XCTAssertNil(coordinator.busyReason)
+        XCTAssertFalse(grbl.lines.contains("G0 X20 Y20"))
+
+        _ = try coordinator.writeSettings([(key: "$20", value: 0)])
+        try coordinator.sendManualLine("G91")
+        runner.loadGCode(job.joined(separator: "\n"))
+        try runner.start()
+        waitUntil(6, "the job finishes") { runner.streamer.state == .completed }
+
+        let end = grbl.machinePosition - grbl.workOffset
+        XCTAssertEqual(end.x, 30, accuracy: 0.001)
+        XCTAssertEqual(end.y, 20, accuracy: 0.001)
+        XCTAssertEqual(end.z, 5)
+        XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("ALARM") })
+        XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("error:") && $0 != "error:15" })
+    }
+
     /// A pen lift made by hand is a jog, so a height the soft limits forbid is refused
     /// without locking the plotter.
     func testAManualPenLiftBeyondTheSoftLimitsIsRefusedWithoutAnAlarm() throws {

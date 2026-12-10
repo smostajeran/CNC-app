@@ -48,6 +48,10 @@ public struct JobPreflightReport: Equatable, Sendable {
 
 /// Validates a job against the live machine profile before Start.
 public enum JobPreflight {
+    /// Shown wherever a plot is blocked because the plotter's soft limits refuse the pen.
+    public static let softLimitsBlockPenMessage =
+        "The plotter's soft limits ($20) do not let the pen rise, so nothing can be drawn while they are on. Turn soft limits off in Calibrate (Safe travel). Every job is still checked against the bed before it is sent."
+
     public static func assess(
         gcode: String,
         profile: MachineProfile,
@@ -111,7 +115,13 @@ public enum JobPreflight {
             ))
         }
 
-        if requireSoftLimits && !profile.softLimitsEnabled {
+        if profile.softLimitsBlockPenLift {
+            // The plotter has refused a pen lift because of them: no job can run while
+            // they are on, whatever the caller requires.
+            if profile.softLimitsEnabled {
+                issues.append(.init(severity: .error, message: Self.softLimitsBlockPenMessage, scope: .machine))
+            }
+        } else if requireSoftLimits && !profile.softLimitsEnabled {
             issues.append(.init(
                 severity: .error,
                 message: "Soft limits ($20) are off. Home X/Y, then enable soft limits in Calibrate before Start so travel cannot exceed $130/$131.",
@@ -233,7 +243,7 @@ public enum JobPreflight {
                 issues.append(.init(
                     severity: .warning,
                     message: String(
-                        format: "Pen moves reach machine Z %.1f to %.1f mm. With soft limits on, standard GRBL allows Z %.1f to %.1f mm and raises ALARM:2 beyond that. If the first pen lift locks the plotter, this is why.",
+                        format: "Pen moves reach machine Z %.1f to %.1f mm. With soft limits on, standard GRBL allows Z %.1f to %.1f mm. The pen is raised as a test move before the job: if the plotter refuses it, the job is not sent and the plotter stays unlocked.",
                         low, high, rangeZ.lowerBound, rangeZ.upperBound
                     ),
                     scope: .machine

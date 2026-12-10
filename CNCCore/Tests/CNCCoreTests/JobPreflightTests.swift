@@ -215,9 +215,9 @@ final class JobPreflightTests: XCTestCase {
         XCTAssertTrue(report.issues.contains { $0.severity == .error && $0.message.contains("machine zero") })
     }
 
-    /// GRBL's soft limits cover Z too. On a stock build a pen lift above machine Z 0 is
-    /// refused with ALARM:2; whether this plotter's firmware does so is not known, so it
-    /// is a warning.
+    /// GRBL's soft limits cover Z too, and a stock build allows nothing above machine Z 0.
+    /// It is a warning: the pen is raised as a test move before the job, and the
+    /// plotter's answer to that decides.
     func testPenLiftsOutsideGRBLsZRangeAreWarnedAbout() {
         var profile = MachineProfile.ta4
         profile.softLimitsEnabled = true
@@ -225,8 +225,9 @@ final class JobPreflightTests: XCTestCase {
         profile.homingForcesOrigin = false
         let report = assess(profile, report: "<Idle|MPos:-389.000,-199.000,0.000|WCO:-389.000,-199.000,0.000|FS:0,0>")
         XCTAssertTrue(report.okToStart, "a warning, not a block")
-        let finding = report.issues.first { $0.message.contains("ALARM:2") }
+        let finding = report.issues.first { $0.message.contains("standard GRBL allows Z -50.0 to 0.0 mm") }
         XCTAssertEqual(finding?.severity, .warning)
+        XCTAssertEqual(finding?.message.contains("the job is not sent and the plotter stays unlocked"), true)
 
         profile.softLimitsEnabled = false
         let off = JobPreflight.assess(
@@ -234,7 +235,7 @@ final class JobPreflightTests: XCTestCase {
             profile: profile,
             status: GRBLStatus.parse("<Idle|MPos:-389.000,-199.000,0.000|WCO:-389.000,-199.000,0.000|FS:0,0>")!
         )
-        XCTAssertFalse(off.issues.contains { $0.message.contains("ALARM:2") }, "no soft limits, no Z limit")
+        XCTAssertFalse(off.issues.contains { $0.message.contains("standard GRBL allows Z") }, "no soft limits, no Z limit")
     }
 
     func testAProfileSavedBeforeTheBuildWasKnownStillLoads() throws {
