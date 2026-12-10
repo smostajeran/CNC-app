@@ -42,7 +42,9 @@ private struct WorkspaceDialogs: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("Something went wrong", isPresented: Binding(
-                get: { model.lastError != nil },
+                // The calibration wizard shows errors itself, beside the control that
+                // caused them; an alert cannot appear over its sheet.
+                get: { model.lastError != nil && !model.showCalibrationWizard },
                 set: { if !$0 { model.lastError = nil } }
             )) {
                 Button("OK", role: .cancel) { model.lastError = nil }

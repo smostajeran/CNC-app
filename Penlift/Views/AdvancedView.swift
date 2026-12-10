@@ -69,14 +69,20 @@ struct AdvancedView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Mirrored or backwards writing")
                             .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                        Toggle("Flip left ↔ right (X)", isOn: invertBinding(\.invertX))
-                        Toggle("Flip front ↔ back (Y)", isOn: invertBinding(\.invertY))
-                        Toggle("Flip pen lift (Z)", isOn: invertBinding(\.invertZ))
-                        Button("Save flips to machine") {
-                            model.applyInvertToController()
+                        Group {
+                            Toggle("Flip left ↔ right (X)", isOn: invertBinding(axisBit: 0, name: "X", \.invertX))
+                            Toggle("Flip front ↔ back (Y)", isOn: invertBinding(axisBit: 1, name: "Y", \.invertY))
+                            Toggle("Flip pen lift (Z)", isOn: invertBinding(axisBit: 2, name: "the pen lift", \.invertZ))
                         }
-                        .disabled(!model.isConnected)
-                        Text("Writes GRBL $3 on the controller (jog and Start share one direction). Host never second-flips jog — that made plots run opposite the pad and off the bed.")
+                        .disabled(model.controllerTask != nil)
+                        ControllerFeedback(showsErrors: false)
+                        Button("Read from the plotter") {
+                            model.refreshControllerSettingsLight()
+                        }
+                        .disabled(!model.isConnected || model.controllerTask != nil)
+                        Text(model.controllerSettingsRead
+                            ? "The switches show the plotter's own direction setting ($3). Each one waits for the head to stop, changes the plotter, reads it back, and only then moves. Home keeps seeking the same end."
+                            : "The plotter's direction setting has not been read on this connection yet, so the switches show the last known values. It is read again before anything is changed.")
                             .font(Theme.captionFont)
                             .foregroundStyle(.secondary)
                     }
@@ -131,15 +137,17 @@ struct AdvancedView: View {
         consoleInput = ""
     }
 
-    private func invertBinding(_ keyPath: WritableKeyPath<MachineProfile, Bool>) -> Binding<Bool> {
+    /// The switch shows what the plotter last reported. Setting it asks the plotter to
+    /// change; the switch moves when the plotter confirms, not before.
+    private func invertBinding(
+        axisBit: Int,
+        name: String,
+        _ keyPath: KeyPath<MachineProfile, Bool>
+    ) -> Binding<Bool> {
         Binding(
             get: { model.machine[keyPath: keyPath] },
             set: { newValue in
-                model.machine[keyPath: keyPath] = newValue
-                model.persistMachine()
-                if model.isConnected {
-                    model.applyInvertToController()
-                }
+                model.setAxisInverted(axisBit: axisBit, name: name, inverted: newValue)
             }
         )
     }

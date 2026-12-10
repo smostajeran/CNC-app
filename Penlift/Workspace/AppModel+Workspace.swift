@@ -911,7 +911,11 @@ extension AppModel {
         if awaitingHomeCompletion || isUnlocking || busyReason == .probing {
             let since = quietAllowedSince ?? now
             quietAllowedSince = since
-            if now - since < Self.longestExpectedQuiet {
+            // Homing reports its own failure to finish; the link is judged after that.
+            let allowed = awaitingHomeCompletion
+                ? max(Self.longestExpectedQuiet, Self.homingTimeout + 20)
+                : Self.longestExpectedQuiet
+            if now - since < allowed {
                 linkWatchdog.arm(now: now)
                 return
             }

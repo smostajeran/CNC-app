@@ -39,16 +39,27 @@ final class AppModel: ObservableObject {
             if showCalibrationWizard {
                 do {
                     try coordinator.beginCalibrating()
+                    // The wizard shows results itself; start it without an old one.
+                    calibrationNote = nil
                 } catch {
                     lastError = error.localizedDescription
                     showCalibrationWizard = false
                 }
             } else {
                 coordinator.endCalibrating()
+                // Errors were shown inside the wizard; don't raise one again as an alert.
+                lastError = nil
             }
         }
     }
     @Published var calibrationNote: String?
+    /// A command that waits for the plotter's answer is running. Names it for the UI.
+    @Published var controllerTask: String?
+    /// `$$` has been read from the plotter on this connection, so the profile's
+    /// direction, homing and limit values are the plotter's own.
+    @Published var controllerSettingsRead = false
+    /// Counts the steps/mm corrections the plotter has confirmed.
+    @Published var scaleCorrectionsConfirmed = 0
     @Published var motionWarning: String?
     /// Title for the top status banner (`motionWarning`). Empty when cleared.
     @Published var noticeTitle: String = "Check power"
@@ -61,10 +72,10 @@ final class AppModel: ObservableObject {
     @Published var isUnlocking = false
     /// X/Y successfully homed on this USB connection. Cleared after E-Stop / disconnect.
     @Published var xyHomedThisSession = false
-    /// Waiting for Idle after `$H` before trusting machine coordinates.
+    /// Homing is running. The plotter sends no status reports until it ends.
     var awaitingHomeCompletion = false
-    /// Latched once Homing/Run is observed after `$H` — Idle alone must not fake success.
-    private var homeCycleObserved = false
+    /// How long the homing cycle may take before it is reported as not finishing.
+    static let homingTimeout: TimeInterval = 240
 
     @Published var showDiagnostics = false
     @Published var workZeroKnown = false
@@ -147,8 +158,11 @@ final class AppModel: ObservableObject {
     var quietAllowedSince: TimeInterval?
     var lastMachineReady = false
 
-    let client = GRBLClient(transport: LinkTransport())
+    let client: GRBLClient
     let coordinator: CommandCoordinator
+    /// Off for rehearsals against a simulated plotter, which must not replace the
+    /// saved profile of the real one.
+    var savesMachineProfile = true
     let runner = JobRunner()
     private var previewTask: Task<Void, Never>?
     private var statusTimer: Timer?
@@ -199,7 +213,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    init() {
+    /// - Parameter transport: the link to the plotter. Rehearsals pass a simulated one.
+    init(transport: GRBLTransport = LinkTransport()) {
+        client = GRBLClient(transport: transport)
         coordinator = CommandCoordinator(client: client)
         linkMedium = Platform.linkMedium
         hostDevice = Platform.host
@@ -240,39 +256,6 @@ final class AppModel: ObservableObject {
                 self.runner.noteStatus(status)
                 self.workspaceHeardStatus(status)
                 let alarm = status.state.localizedCaseInsensitiveContains("alarm")
-                let idle = status.state.localizedCaseInsensitiveContains("idle")
-                if self.awaitingHomeCompletion {
-                    let homing = status.state.localizedCaseInsensitiveContains("home")
-                        || status.state.localizedCaseInsensitiveContains("run")
-                    if alarm {
-                        self.awaitingHomeCompletion = false
-                        self.homeCycleObserved = false
-                        self.xyHomedThisSession = false
-                        self.console.append("--- Homing failed (Alarm) — position not trusted for Start ---")
-                    } else if homing {
-                        // Require an actual homing/run phase so a pre-$H Idle cannot fake success.
-                        self.homeCycleObserved = true
-                    } else if idle, self.homeCycleObserved {
-                        self.awaitingHomeCompletion = false
-                        self.homeCycleObserved = false
-                        self.xyHomedThisSession = true
-                        self.frameGate.invalidate()
-                        self.console.append("--- Homing complete — machine position trusted for Start ---")
-                        // Compose emits bed coordinates from the homed corner. Sync G54 here so
-                        // WPos matches MPos — otherwise an old work offset drives jobs off the bed.
-                        do {
-                            let fresh = try self.coordinator.setWorkZero()
-                            self.status = fresh
-                            self.workZeroKnown = true
-                            self.console.append("--- Work zero synced to homed corner (G10 L20) ---")
-                            self.calibrationNote = "Homed. Work zero is at the switch corner. Jog to the paper corner and tap “Paper corner is here” — do not shift G54 for Compose."
-                        } catch {
-                            self.workZeroKnown = false
-                            self.calibrationNote = "Homed, but work zero sync failed. Tap “Sync work zero here” at the switch corner before Start."
-                            self.lastError = error.localizedDescription
-                        }
-                    }
-                }
                 if alarm {
                     // Soft-reset briefly reports Alarm during Unlock — don't overwrite that progress.
                     if !self.isUnlocking {
@@ -287,6 +270,15 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        client.onCommandRejected = { [weak self] sent, reply in
+            Task { @MainActor in
+                guard let self else { return }
+                // A running job reports its own faults.
+                guard !self.coordinator.isJobActive, !(self.run?.isActive ?? false) else { return }
+                let what = sent.map { "“\($0)”" } ?? "a command"
+                self.lastError = "The plotter refused \(what). \(GRBLCodes.describe(reply))"
+            }
+        }
         client.onConnectionChange = { [weak self] state in
             Task { @MainActor in
                 guard let self else { return }
@@ -295,12 +287,12 @@ final class AppModel: ObservableObject {
                     // New link — require Home before Start even if MPos reads 0,0.
                     self.xyHomedThisSession = false
                     self.awaitingHomeCompletion = false
-                    self.homeCycleObserved = false
+                    self.controllerSettingsRead = false
                 }
                 if case .disconnected = state {
                     self.xyHomedThisSession = false
                     self.awaitingHomeCompletion = false
-                    self.homeCycleObserved = false
+                    self.controllerSettingsRead = false
                 }
                 self.workspaceConnectionChanged(state)
                 self.updateStatusPolling()
@@ -336,6 +328,7 @@ final class AppModel: ObservableObject {
 
     func persistMachine() {
         machine.clampPressureRange()
+        guard savesMachineProfile else { return }
         machine.saveToDefaults()
     }
 
@@ -414,7 +407,7 @@ final class AppModel: ObservableObject {
                     self.connectionState = .connected
                     self.xyHomedThisSession = false
                     self.awaitingHomeCompletion = false
-                    self.homeCycleObserved = false
+                    self.controllerSettingsRead = false
                     // The Connect stage shows what is still unconfirmed; no separate notice.
                     self.noticeTitle = "Check power"
                     self.requestStatus()
@@ -439,10 +432,10 @@ final class AppModel: ObservableObject {
         coordinator.endStreaming()
         client.disconnect()
         connectionState = .disconnected
+        controllerSettingsRead = false
         motorsPowerConfirmed = false
         xyHomedThisSession = false
         awaitingHomeCompletion = false
-        homeCycleObserved = false
         updateStatusPolling()
     }
 
@@ -519,7 +512,6 @@ final class AppModel: ObservableObject {
         // Alarm / E-Stop may mean lost steps — require Home before the next Start.
         xyHomedThisSession = false
         awaitingHomeCompletion = false
-        homeCycleObserved = false
         frameGate.invalidate()
         guard isConnected else {
             lastError = "Connect first"
@@ -605,7 +597,6 @@ final class AppModel: ObservableObject {
         // Position may be wrong after a mid-motion reset — block Start until re-homed.
         xyHomedThisSession = false
         awaitingHomeCompletion = false
-        homeCycleObserved = false
         guard isConnected else {
             lastError = "Connect first"
             noticeTitle = "Emergency stop"
@@ -620,7 +611,6 @@ final class AppModel: ObservableObject {
                 await MainActor.run {
                     self.xyHomedThisSession = false
                     self.awaitingHomeCompletion = false
-                    self.homeCycleObserved = false
                     self.motionWarning = "Motion halted. Unlock if Locked, then Home X/Y before Start — do not plot on an untrusted origin."
                     self.console.append("--- Emergency stop (feed hold + soft reset) — re-home required ---")
                     self.lastError = nil
@@ -645,26 +635,32 @@ final class AppModel: ObservableObject {
             lastError = "Connect first"
             return
         }
-        do {
-            let fresh = try coordinator.setWorkZero()
-            status = fresh
-            workZeroKnown = true
-            let w = fresh.wpos
-            console.append(String(
-                format: "--- Work zero set (G10 L20) — WPos now ≈ %.2f, %.2f ---",
+        let coordinator = self.coordinator
+        runOnController("Setting work zero") {
+            try coordinator.setWorkZero()
+        } done: { fresh in
+            self.workZeroSet(fresh)
+        } failed: { failure in
+            self.workZeroKnown = false
+            self.lastError = "Work zero was not set. \(failure.message)"
+        }
+    }
+
+    private func workZeroSet(_ fresh: GRBLStatus) {
+        status = fresh
+        workZeroKnown = true
+        let w = fresh.wpos
+        console.append(String(
+            format: "--- Work zero set (G10 L20) — WPos now ≈ %.2f, %.2f ---",
+            w.x, w.y
+        ))
+        if fresh.hasReliableWorkOffset, abs(w.x) > 1.0 || abs(w.y) > 1.0 {
+            lastError = String(
+                format: "Work zero sent, but WPos still reads %.1f, %.1f. Re-home and sync again at the switch corner.",
                 w.x, w.y
-            ))
-            if fresh.hasReliableWorkOffset, abs(w.x) > 1.0 || abs(w.y) > 1.0 {
-                calibrationNote = String(
-                    format: "Work zero sent, but WPos still reads %.1f, %.1f. Re-home and sync again at the switch corner.",
-                    w.x, w.y
-                )
-            } else {
-                calibrationNote = "Work zero synced. Compose uses bed coordinates from this corner — use “Paper corner is here” to place the sheet."
-            }
-        } catch {
-            workZeroKnown = false
-            lastError = error.localizedDescription
+            )
+        } else {
+            calibrationNote = "Work zero synced. Compose uses bed coordinates from this corner — use “Paper corner is here” to place the sheet."
         }
     }
 
@@ -745,19 +741,24 @@ final class AppModel: ObservableObject {
             lastError = "Connect first to save size on the machine."
             return
         }
-        do {
-            // Only write max travel — do not enable $20 here (soft limits need a valid home).
-            try coordinator.applyTravelLimits(x: machine.travelX, y: machine.travelY)
-            console.append(String(
+        // Only write max travel — do not enable $20 here (soft limits need a valid home).
+        let coordinator = self.coordinator
+        let travelX = machine.travelX
+        let travelY = machine.travelY
+        runOnController("Saving the travel limits on the plotter") {
+            try coordinator.writeSettings([(key: "$130", value: travelX), (key: "$131", value: travelY)])
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            self.console.append(String(
                 format: "--- Soft-limit max travel $130/$131 = %.1f × %.1f ( $20 not changed ) ---",
-                machine.travelX, machine.travelY
+                travelX, travelY
             ))
-            calibrationNote = String(
+            self.calibrationNote = String(
                 format: "Paper %.0f × %.0f mm in Penlift. Controller max travel %.0f × %.0f mm. Soft limits ($20) stay off until Homing succeeds in the wizard.",
-                widthMm, heightMm, machine.travelX, machine.travelY
+                widthMm, heightMm, travelX, travelY
             )
-        } catch {
-            lastError = error.localizedDescription
+        } failed: { failure in
+            self.lastError = "The travel limits were not saved on the plotter. \(failure.message)"
         }
     }
 
@@ -790,38 +791,121 @@ final class AppModel: ObservableObject {
     }
 
     /// Refresh `$` settings without soft-reset (safe inside the calibration wizard).
+    /// It waits for the head to stop first, and shows as the running command meanwhile
+    /// so nothing else is sent into the middle of the plotter's answer.
     func refreshControllerSettingsLight() {
         guard isConnected else { return }
         let coordinator = self.coordinator
+        let label = "Reading the plotter's settings"
+        let shown = controllerTask == nil
+        if shown { controllerTask = label }
         Task.detached(priority: .userInitiated) {
+            let settings: [String: Double]?
+            let problem: String?
             do {
-                let settings = try coordinator.readSettings()
-                await MainActor.run {
-                    self.machine.applyGRBLSettings(settings)
-                    self.persistMachine()
-                    self.console.append("--- Settings refreshed (no soft-reset) ---")
-                }
+                settings = try coordinator.readSettings()
+                problem = nil
             } catch {
-                await MainActor.run {
+                settings = nil
+                problem = error.localizedDescription
+            }
+            await MainActor.run {
+                if shown, self.controllerTask == label { self.controllerTask = nil }
+                if let settings {
+                    self.controllerSettingsConfirmed(settings)
+                    self.console.append("--- Settings refreshed (no soft-reset) ---")
+                } else {
                     // Non-fatal during wizard — avoid modal spam.
-                    self.console.append("--- Settings refresh failed: \(error.localizedDescription) ---")
+                    self.console.append("--- Settings refresh failed: \(problem ?? "") ---")
                 }
             }
         }
     }
 
-    func applyInvertToController() {
+    /// The plotter reported these settings itself; the profile follows them.
+    private func controllerSettingsConfirmed(_ settings: [String: Double]) {
+        guard !settings.isEmpty else { return }
+        machine.applyGRBLSettings(settings)
+        controllerSettingsRead = true
+        persistMachine()
+    }
+
+    /// Runs a command that waits for the plotter's answer, off the main thread.
+    ///
+    /// One runs at a time; `controllerTask` names it while it does. `done` and `failed`
+    /// run on the main actor. Without `failed`, the reason is shown as an error.
+    private func runOnController<T: Sendable>(
+        _ label: String,
+        _ work: @escaping @Sendable () throws -> T,
+        done: @escaping @MainActor (T) -> Void,
+        failed: (@MainActor (ControllerFailure) -> Void)? = nil
+    ) {
+        if let running = controllerTask {
+            lastError = "Still busy: \(running.lowercased()). Try again when it has finished."
+            return
+        }
+        controllerTask = label
+        lastError = nil
+        calibrationNote = nil
+        Task.detached(priority: .userInitiated) {
+            let value: T?
+            let failure: ControllerFailure?
+            do {
+                value = try work()
+                failure = nil
+            } catch {
+                value = nil
+                failure = ControllerFailure(error)
+            }
+            await MainActor.run {
+                self.controllerTask = nil
+                if let value {
+                    done(value)
+                } else if let failure {
+                    self.console.append("--- \(label) failed: \(failure.message) ---")
+                    // A closed link is already reported as such.
+                    guard self.isConnected else { return }
+                    if let failed {
+                        failed(failure)
+                    } else {
+                        self.lastError = failure.message
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reverses one axis on the plotter (`inverted` nil), or sets it one way.
+    ///
+    /// The plotter's own direction setting is read, only this axis's bit is changed, and
+    /// the result is read back. The profile changes only once the plotter confirms it, so
+    /// the app never shows a direction the plotter does not have. Home keeps seeking the
+    /// same end.
+    func setAxisInverted(axisBit: Int, name: String, inverted: Bool? = nil) {
         guard isConnected else {
             lastError = "Connect first"
             return
         }
-        do {
-            try coordinator.setSetting("$3", value: Double(machine.directionInvertMask))
-            persistMachine()
-            console.append("--- Direction invert $3=\(machine.directionInvertMask) ---")
-            calibrationNote = "Axis flips saved to the controller."
-        } catch {
-            lastError = error.localizedDescription
+        let coordinator = self.coordinator
+        let bit = 1 << axisBit
+        runOnController("Reversing \(name) on the plotter") {
+            try coordinator.setDirectionInverted(axisBit: axisBit, inverted: inverted)
+        } done: { change in
+            self.controllerSettingsConfirmed(change.settings)
+            let mask = Int(change.settings["$3"] ?? 0)
+            let reversed = mask & bit != 0
+            self.console.append("--- Direction $3=\(mask) confirmed by the plotter ---")
+            if change.changed {
+                // What was framed or homed was measured with the old direction.
+                self.frameGate.invalidate()
+                self.calibrationNote = "Confirmed by the plotter: \(name) is now \(reversed ? "reversed" : "normal")."
+                    + (change.homingDirectionFollowed ? " Home still seeks the same end." : "")
+                    + " Jog again to check."
+            } else {
+                self.calibrationNote = "The plotter already had \(name) \(reversed ? "reversed" : "normal"). Nothing was changed."
+            }
+        } failed: { failure in
+            self.lastError = "The plotter's direction for \(name) was not changed. \(failure.message)"
         }
     }
 
@@ -868,19 +952,54 @@ final class AppModel: ObservableObject {
             lastError = "Stop or finish the current job before homing."
             return
         }
-        do {
-            xyHomedThisSession = false
-            homeCycleObserved = false
-            awaitingHomeCompletion = true
-            try coordinator.homeXY(machine: machine)
-            console.append("--- Homing X/Y only (pen raised; Z is not homed) — wait until motion stops ---")
-            calibrationNote = "Homing X/Y. Wait until Idle at the switches — Start stays blocked until then."
-        } catch {
-            awaitingHomeCompletion = false
-            homeCycleObserved = false
-            xyHomedThisSession = false
-            lastError = error.localizedDescription
-                + " If homing is disabled on the controller, enable it ($22=1) or home manually with jog."
+        guard controllerTask == nil else {
+            lastError = "Still busy: \(controllerTask?.lowercased() ?? "another command"). Try again when it has finished."
+            return
+        }
+        xyHomedThisSession = false
+        awaitingHomeCompletion = true
+        frameGate.invalidate()
+        console.append("--- Homing X/Y only (pen raised; Z is not homed) — wait until motion stops ---")
+        let coordinator = self.coordinator
+        let machine = self.machine
+        let timeout = Self.homingTimeout
+        runOnController("Homing X and Y — keep clear") { () throws -> HomeResult in
+            try coordinator.homeXY(machine: machine, timeout: timeout)
+            // Compose emits bed coordinates from the homed corner. Sync G54 here so
+            // WPos matches MPos — otherwise an old work offset drives jobs off the bed.
+            do {
+                return HomeResult(status: try coordinator.setWorkZero(), workZeroError: nil)
+            } catch {
+                return HomeResult(status: nil, workZeroError: error.localizedDescription)
+            }
+        } done: { result in
+            self.awaitingHomeCompletion = false
+            self.xyHomedThisSession = true
+            self.frameGate.invalidate()
+            self.console.append("--- Homing complete — machine position trusted for Start ---")
+            if let fresh = result.status {
+                self.status = fresh
+                self.workZeroKnown = true
+                self.console.append("--- Work zero synced to homed corner (G10 L20) ---")
+                self.calibrationNote = "Homed. Work zero is at the switch corner. Jog to the paper corner and tap “Paper corner is here” — do not shift G54 for Compose."
+            } else {
+                self.workZeroKnown = false
+                self.lastError = "Homed, but work zero was not set. Tap “Sync work zero here” at the switch corner before Start. \(result.workZeroError ?? "")"
+            }
+            self.requestStatus()
+        } failed: { failure in
+            self.awaitingHomeCompletion = false
+            self.xyHomedThisSession = false
+            self.console.append("--- Homing did not complete — position not trusted for Start ---")
+            if failure.stoppedByReset {
+                // Emergency Stop ended it; that is not a fault to report.
+                self.calibrationNote = nil
+            } else if failure.code == 5 {
+                self.lastError = "Homing is switched off on the plotter. Turn it on with “Enable homing” in the calibration wizard, then home again."
+            } else {
+                self.lastError = "Homing did not complete. \(failure.message)"
+            }
+            self.requestStatus()
         }
     }
 
@@ -890,43 +1009,43 @@ final class AppModel: ObservableObject {
             lastError = "Connect first"
             return
         }
-        do {
-            try coordinator.setSetting("$22", value: 1)
-            machine.homingEnabled = true
-            persistMachine()
-            console.append("--- Homing enabled $22=1 ---")
-        } catch {
-            lastError = error.localizedDescription
-        }
-    }
-
-    /// Write GRBL `$23` homing-direction invert mask (independent of jog `$3`).
-    func applyHomingDirectionToController() {
-        guard isConnected else {
-            lastError = "Connect first"
-            return
-        }
-        do {
-            try coordinator.setSetting("$23", value: Double(machine.homingDirInvertMask))
-            persistMachine()
-            console.append("--- Homing direction $23=\(machine.homingDirInvertMask) ---")
-            calibrationNote = "Homing seek direction updated ($23). Home again only after the head is clear of the open end."
-        } catch {
-            lastError = error.localizedDescription
+        let coordinator = self.coordinator
+        runOnController("Switching homing on") {
+            try coordinator.writeSettings([(key: "$22", value: 1)])
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            self.console.append("--- Homing enabled $22=1 ---")
+            self.calibrationNote = "Homing is switched on, read back from the plotter."
+        } failed: { failure in
+            self.lastError = "Homing was not switched on. \(failure.message)"
         }
     }
 
     /// Flip which way `$H` seeks on one axis. Use when Home runs away from the end switch.
+    /// The plotter's own `$23` is read, one bit is changed, and the result is read back.
     func flipHomingDirection(_ axis: CalibrationAxis) {
-        switch axis {
-        case .x: machine.toggleHomingDirInvert(axisBit: 0)
-        case .y: machine.toggleHomingDirInvert(axisBit: 1)
+        guard isConnected else {
+            lastError = "Connect first"
+            return
         }
-        applyHomingDirectionToController()
+        let coordinator = self.coordinator
+        let axisBit = axis.bit
+        let name = axis.shortLabel
+        runOnController("Changing which end \(name) homes to") {
+            try coordinator.flipHomingDirection(axisBit: axisBit)
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            self.xyHomedThisSession = false
+            self.console.append("--- Homing direction $23=\(self.machine.homingDirInvertMask) confirmed by the plotter ---")
+            self.calibrationNote = "Home now seeks the other end on \(name), read back to confirm. Park the head near the middle before homing again."
+        } failed: { failure in
+            self.lastError = "The home direction for \(name) was not changed. \(failure.message)"
+        }
     }
 
     /// Write measured safe travel and enable soft limits (`$20`). Optionally hard limits (`$21`).
     /// Call only after homing works — soft limits need a valid machine position.
+    /// Homing (`$22`) is switched on with it: the plotter refuses soft limits without it.
     func applySafeTravelAndLimits(
         travelX: Double,
         travelY: Double,
@@ -941,44 +1060,38 @@ final class AppModel: ObservableObject {
             lastError = "Safe travel must be larger than 10 mm."
             return
         }
-        do {
-            try coordinator.applyTravelLimits(x: travelX, y: travelY)
-            machine.travelX = travelX
-            machine.travelY = travelY
-            // Always write $20 explicitly so the profile cannot drift from the controller.
-            try coordinator.setSetting("$20", value: enableSoftLimits ? 1 : 0)
-            machine.softLimitsEnabled = enableSoftLimits
-            if enableHardLimits {
-                try coordinator.setSetting("$21", value: 1)
-                machine.hardLimitsEnabled = true
-            } else {
-                try coordinator.setSetting("$21", value: 0)
-                machine.hardLimitsEnabled = false
-            }
-            persistMachine()
-            console.append(String(
+        let coordinator = self.coordinator
+        runOnController("Saving safe travel on the plotter") {
+            // $20 and $21 are always written so the profile cannot drift from the controller.
+            try coordinator.writeSettings([
+                (key: "$22", value: 1),
+                (key: "$130", value: travelX),
+                (key: "$131", value: travelY),
+                (key: "$20", value: enableSoftLimits ? 1 : 0),
+                (key: "$21", value: enableHardLimits ? 1 : 0),
+            ])
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            self.console.append(String(
                 format: "--- Safe travel $130=%.1f $131=%.1f · $20=%d $21=%d ---",
                 travelX, travelY,
                 enableSoftLimits ? 1 : 0,
                 enableHardLimits ? 1 : 0
             ))
-            calibrationNote = String(
-                format: "Safe travel %.0f × %.0f mm saved. Soft limits %@. Home again after every power cycle.",
+            self.calibrationNote = String(
+                format: "Safe travel %.0f × %.0f mm saved and read back. Soft limits %@. Home again after every power cycle.",
                 travelX, travelY,
                 enableSoftLimits ? "on" : "off"
             )
-        } catch {
-            lastError = error.localizedDescription
+        } failed: { failure in
+            self.lastError = "Safe travel was not fully saved. \(failure.message)"
+            // Some of the settings may have been written before the failure.
+            self.refreshControllerSettingsLight()
         }
     }
 
     func flipAxisInvert(_ axis: CalibrationAxis) {
-        switch axis {
-        case .x: machine.invertX.toggle()
-        case .y: machine.invertY.toggle()
-        }
-        persistMachine()
-        applyInvertToController()
+        setAxisInverted(axisBit: axis.bit, name: axis.shortLabel)
     }
 
     /// Raised-pen boundary frame + oversize preflight check (must reject before streaming).
@@ -1010,6 +1123,7 @@ final class AppModel: ObservableObject {
                 let result = try coordinator.probe()
                 await MainActor.run {
                     self.machine.applyGRBLSettings(result.settings)
+                    if !result.settings.isEmpty { self.controllerSettingsRead = true }
                     if !result.buildInfo.isEmpty {
                         self.machine.buildInfo = result.buildInfo
                     }
@@ -1039,8 +1153,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func penUp() { try? coordinator.penUp(machine) }
-    func penDown() { try? coordinator.penDown(machine) }
+    func penUp() {
+        do {
+            try coordinator.penUp(machine)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func penDown() {
+        do {
+            try coordinator.penDown(machine)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
 
     /// Bachin motor-pen manuals document Z heights in 0…8 mm.
     func clampPenHeightsToBachinRange() {
@@ -1149,44 +1276,33 @@ final class AppModel: ObservableObject {
             return
         }
         let old = current
-        do {
-            let readback: Double?
-            switch axis {
-            case .x:
-                let result = try coordinator.applyStepsPerMmWithReadback(x: corrected, y: nil)
-                readback = result.x
-            case .y:
-                let result = try coordinator.applyStepsPerMmWithReadback(x: nil, y: corrected)
-                readback = result.y
+        let coordinator = self.coordinator
+        let key = axis == .x ? "$100" : "$101"
+        runOnController("Saving \(axis.shortLabel) steps per mm") { () throws -> [String: Double] in
+            do {
+                return try coordinator.writeSettings([(key: key, value: corrected)])
+            } catch {
+                // Leave the plotter on the old scale rather than an unconfirmed one.
+                _ = try? coordinator.writeSettings([(key: key, value: old)])
+                throw error
             }
-            guard let readback, abs(readback - corrected) <= 0.05 else {
-                switch axis {
-                case .x: try? coordinator.applyStepsPerMm(x: old, y: nil)
-                case .y: try? coordinator.applyStepsPerMm(x: nil, y: old)
-                }
-                lastError = String(
-                    format: "Steps/mm write failed verification (wanted %.4f, read %@). Rolled back to %.4f.",
-                    corrected,
-                    readback.map { String(format: "%.4f", $0) } ?? "nil",
-                    old
-                )
-                return
-            }
-            switch axis {
-            case .x: machine.stepsPerMmX = readback
-            case .y: machine.stepsPerMmY = readback
-            }
-            persistMachine()
-            console.append(String(
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            let readback = settings[key] ?? corrected
+            self.scaleCorrectionsConfirmed += 1
+            self.console.append(String(
                 format: "--- %@ steps/mm → %.4f (was %.4f, readback %.4f) ---",
                 axis.shortLabel, corrected, old, readback
             ))
-            calibrationNote = String(
+            self.calibrationNote = String(
                 format: "%@ calibrated: commanded %.0f mm, measured %.1f mm → steps/mm %.3f (readback %.3f).",
                 axis.label, commandedMm, measuredMm, corrected, readback
             )
-        } catch {
-            lastError = error.localizedDescription
+        } failed: { failure in
+            self.lastError = String(
+                format: "%@ steps/mm was not changed (still %.3f). %@",
+                axis.shortLabel, old, failure.message
+            )
         }
     }
 
@@ -2367,12 +2483,11 @@ final class AppModel: ObservableObject {
             lastError = "Resolve text overflow before plotting. This cannot be bypassed."
             return false
         }
-        // Direction for streamed G0/G1 comes only from controller `$3`. Keep it in sync
-        // before any motion so jog calibration and Start cannot disagree.
-        do {
-            try coordinator.setSetting("$3", value: Double(machine.directionInvertMask))
-        } catch {
-            lastError = "Could not sync axis direction ($3) before Start: \(error.localizedDescription)"
+        // Direction for streamed G0/G1 comes only from the plotter's own `$3`, the one the
+        // jog test was made with. Nothing rewrites it here: a remembered value that
+        // differed would reverse an axis at the moment the plot starts.
+        guard controllerTask == nil else {
+            lastError = "Still busy: \(controllerTask?.lowercased() ?? "another command"). Start when it has finished."
             return false
         }
         try? coordinator.requestStatus()
@@ -2465,10 +2580,52 @@ final class AppModel: ObservableObject {
     }
 }
 
+/// Why a command that waits for the plotter's answer did not succeed.
+struct ControllerFailure: Sendable {
+    let message: String
+    /// The number of the plotter's `error:N` or `ALARM:N`, when it gave one.
+    let code: Int?
+    /// A reset ended the command: Emergency Stop, or the plotter restarting.
+    let stoppedByReset: Bool
+
+    init(_ error: Error) {
+        message = error.localizedDescription
+        if let client = error as? GRBLClientError {
+            code = client.code
+            switch client {
+            case .interrupted:
+                stoppedByReset = true
+            case .alarm:
+                // ALARM:6 is "homing stopped by a reset".
+                stoppedByReset = client.code == 6
+            default:
+                stoppedByReset = false
+            }
+        } else {
+            code = nil
+            stoppedByReset = false
+        }
+    }
+}
+
+/// Homing finished; `status` is nil when work zero could not be set afterwards.
+struct HomeResult: Sendable {
+    let status: GRBLStatus?
+    let workZeroError: String?
+}
+
 enum CalibrationAxis: String, CaseIterable, Identifiable {
     case x, y
 
     var id: String { rawValue }
+
+    /// The axis's bit in GRBL's direction (`$3`) and homing direction (`$23`) masks.
+    var bit: Int {
+        switch self {
+        case .x: return 0
+        case .y: return 1
+        }
+    }
 
     var label: String {
         switch self {
