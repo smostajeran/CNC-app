@@ -63,6 +63,30 @@ final class JobPreparationTests: XCTestCase {
         XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("error:") })
     }
 
+    /// GRBL makes no move for a motion word without an axis word, and so checks no
+    /// travel: the modal line is safe to send wherever the pen is. After a program end
+    /// (`M2`) GRBL's motion mode is `G1`, which the modal line also puts right.
+    func testTheModalLineMovesNothingAndUndoesAProgramEnd() throws {
+        let grbl = SimulatedPlotter()
+        grbl.moveSeconds = 0.05
+        let client = GRBLClient(transport: grbl)
+        try client.connect(path: PlotterEndpoint.scheme + "fake:23", baudRate: 115_200)
+        defer { client.disconnect() }
+        try client.liftPen(.ta4)
+        _ = try client.writeSettings([(key: "$22", value: 1), (key: "$20", value: 1)])
+
+        // The pen is above what the soft limits allow; a line that named Z would alarm.
+        try client.sendManualLine("M2")
+        try client.prepareForJob(penHeights: nil, liftFeed: 3_000)
+        XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("ALARM") })
+
+        // G0 again: a move without a feed rate is accepted.
+        _ = try client.writeSettings([(key: "$20", value: 0)])
+        try client.sendManualLine("X-5")
+        waitUntil(2, "the move is made") { grbl.machinePosition.x == -5 }
+        XCTAssertFalse(client.consoleLines.contains("error:22"))
+    }
+
     func testTheModalStateLineIsOneGRBLAccepts() {
         // One word from each modal group, and short enough for GRBL's line buffer.
         let words = GRBLClient.jobModalState.split(separator: " ").map(String.init)
@@ -98,7 +122,7 @@ final class JobPreparationTests: XCTestCase {
         defer { keep(coordinator) }
 
         try client.jog(dx: -20, dy: 0, feed: 2_000, machine: .ta4)
-        XCTAssertThrowsError(try client.prepareForJob(highestZ: nil, liftFeed: 3_000, timeout: 0.4)) { error in
+        XCTAssertThrowsError(try client.prepareForJob(penHeights: nil, liftFeed: 3_000, timeout: 0.4)) { error in
             XCTAssertTrue(error.localizedDescription.contains("still moving"), error.localizedDescription)
         }
         try client.softReset()
@@ -171,6 +195,58 @@ final class JobPreparationTests: XCTestCase {
             XCTAssertEqual(grbl.lines.prefix(3), [GRBLClient.jobModalState, "$J=G90 G21 Z6.500 F3000.000", "G21"])
             XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("error:") || $0.hasPrefix("ALARM") })
         }
+    }
+
+    /// A job that names one height only never lifts the pen, and that height may be the
+    /// one it draws at. Lowering the pen to it before the job would draw the first travel.
+    func testThePenIsNotLoweredToTheOnlyHeightAJobNames() throws {
+        let grbl = SimulatedPlotter()
+        grbl.moveSeconds = 0.05
+        let (runner, coordinator, client) = try makeRunner(grbl, job: ["G21", "G90", "G0 X-10 Y-10", "G1 Z0 F1500", "G1 X-20"])
+        defer { client.disconnect() }
+        defer { keep(coordinator) }
+        try client.liftPen(.ta4)
+
+        try runner.start()
+        waitUntil(4, "the job finishes") { runner.streamer.state == .completed }
+        XCTAssertEqual(grbl.lines.filter { $0.hasPrefix("$J=") }, ["$J=G90 G21 Z5.000 F2000.000"], "only the lift made by hand")
+        XCTAssertEqual(
+            grbl.lines.drop { $0 != GRBLClient.jobModalState }.prefix(3),
+            [GRBLClient.jobModalState, "G21", "G90"],
+            "the job follows the modal line directly"
+        )
+    }
+
+    /// A frame pass names one height too, the raised one, and the pen has to get there.
+    func testThePenIsRaisedToTheOnlyHeightAJobNames() throws {
+        let grbl = SimulatedPlotter()
+        grbl.moveSeconds = 0.05
+        let (runner, coordinator, client) = try makeRunner(grbl, job: ["G21", "G90", "G0 Z5", "G0 X-10 Y-10", "G0 X-20"])
+        defer { client.disconnect() }
+        defer { keep(coordinator) }
+
+        try runner.start()
+        XCTAssertEqual(grbl.machinePosition.z, 5)
+        waitUntil(4, "the job finishes") { runner.streamer.state == .completed }
+        XCTAssertTrue(grbl.lines.contains("$J=G90 G21 Z5.000 F3000.000"))
+    }
+
+    /// A pen already at the job's highest point is still tested: the jog goes nowhere,
+    /// and GRBL checks where it points all the same.
+    func testAPenAlreadyRaisedIsStillCheckedAgainstTheSoftLimits() throws {
+        let grbl = SimulatedPlotter()
+        grbl.moveSeconds = 0.05
+        let (runner, coordinator, client) = try makeRunner(grbl, job: ["G21", "G90", "G0 Z5", "G0 X-10 Y-10", "G1 Z0 F1500", "G0 Z5"])
+        defer { client.disconnect() }
+        defer { keep(coordinator) }
+        try client.liftPen(.ta4)
+        _ = try coordinator.writeSettings([(key: "$22", value: 1), (key: "$20", value: 1)])
+
+        XCTAssertThrowsError(try runner.start()) { error in
+            XCTAssertEqual(error as? GRBLClientError, .penLiftRefused(height: 5))
+        }
+        XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("ALARM") })
+        XCTAssertFalse(grbl.lines.contains("G0 Z5"))
     }
 
     func testAJobWithoutPenMovesIsNotGivenOne() throws {

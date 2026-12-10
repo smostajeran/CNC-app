@@ -117,9 +117,9 @@ public final class CommandCoordinator: @unchecked Sendable {
 
     /// Gets the plotter ready for a job: at rest, in the modal state the job was checked
     /// against, and with the pen raised to the highest point the job reaches.
-    public func prepareForJob(highestZ: Double?, liftFeed: Double) throws {
+    public func prepareForJob(penHeights: ClosedRange<Double>?, liftFeed: Double) throws {
         try requireManual()
-        try client.prepareForJob(highestZ: highestZ, liftFeed: liftFeed)
+        try client.prepareForJob(penHeights: penHeights, liftFeed: liftFeed)
     }
 
     public func sendJobLine(_ line: String) throws {

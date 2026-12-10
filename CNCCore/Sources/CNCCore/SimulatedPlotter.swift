@@ -53,6 +53,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private var owedReplies = 0
     private var absolute = true
     private var feedSet = false
+    /// The modal motion: true while it is `G1`, false for `G0`.
+    private var drawing = false
     private var position = SIMD3<Double>(0, 0, 0)
     private var offset = SIMD3<Double>(0, 0, 0)
     private var wcoCounter = 0
@@ -253,6 +255,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             say("ok")
         case .programEnd:
             absolute = true
+            drawing = true
             say("[MSG:Pgm End]")
             say("ok")
         case .workOffset(let x, let y, let z):
@@ -347,6 +350,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         heldRemaining = 0
         absolute = true
         feedSet = false
+        drawing = false
         wcoCounter = 0
         if wasHoming {
             say("ALARM:6")
@@ -488,7 +492,6 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
 
     private func gcode(_ line: String) {
         guard let parsed = words(line) else { say("error:1"); return }
-        var motion = false
         var x: Double?
         var y: Double?
         var z: Double?
@@ -500,7 +503,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             switch word.letter {
             case "G":
                 switch word.value {
-                case 0, 1: motion = true
+                case 0: drawing = false
+                case 1: drawing = true
                 case 4: pending = .dwell(0)
                 case 10: isOffset = true
                 case 90: absolute = true
@@ -534,8 +538,10 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             sync = .dwell(p ?? 0)
             return
         }
-        if motion || x != nil || y != nil || z != nil {
-            if parsed.contains(where: { $0.letter == "G" && $0.value == 1 }), !feedSet {
+        // A motion word without an axis word only sets the mode: nothing moves, and the
+        // travel is not checked (`gc_execute_line`, `axis_command`).
+        if x != nil || y != nil || z != nil {
+            if drawing, !feedSet {
                 say("error:22")
                 return
             }

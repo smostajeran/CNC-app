@@ -532,13 +532,22 @@ public final class GRBLClient: @unchecked Sendable {
     /// The plotter must be at rest: a job line sent during a jog is refused (`error:9`).
     /// Its modal state is then set to the one the job was checked against, so a job that
     /// does not say `G90` or `G21` itself cannot inherit `G91` or inches from an earlier
-    /// command. Last, the pen is raised to the highest point the job reaches, as a jog:
+    /// command. Last, the pen is moved to the highest point the job reaches, as a jog:
     /// soft limits that do not allow that height answer `error:15` here, before the job,
     /// where the same move inside the job would raise `ALARM:2` and lock the plotter.
     ///
+    /// `penHeights` are the heights the job names, lowest to highest. A job that names a
+    /// single height never lifts the pen, and that height may be the one it draws at:
+    /// the pen is then not lowered to it from above, or the job's first travel would
+    /// draw a line.
+    ///
     /// Throws, with nothing of the job sent, when the plotter is moving, held or locked,
     /// or when the pen lift is refused (`penLiftRefused`).
-    public func prepareForJob(highestZ: Double?, liftFeed: Double, timeout: TimeInterval = 3) throws {
+    public func prepareForJob(
+        penHeights: ClosedRange<Double>?,
+        liftFeed: Double,
+        timeout: TimeInterval = 3
+    ) throws {
         try conversation("starting the job") {
             switch try waitUntilStill(timeout: timeout) {
             case .alarm?:
@@ -549,8 +558,16 @@ public final class GRBLClient: @unchecked Sendable {
                 break
             }
             try ask(Self.jobModalState, timeout: 3)
-            if let highestZ, try !raisePen(to: highestZ, feed: liftFeed) {
-                throw GRBLClientError.penLiftRefused(height: highestZ)
+            guard let penHeights else { return }
+            let top = penHeights.upperBound
+            if penHeights.lowerBound == top {
+                let status = lastStatus
+                if status.hasReliableWorkOffset, status.wpos.z > top + 0.001 { return }
+            }
+            // From a pen already at that height the jog goes nowhere, and GRBL still
+            // checks its target against the soft limits.
+            if try !raisePen(to: top, feed: liftFeed) {
+                throw GRBLClientError.penLiftRefused(height: top)
             }
         }
     }

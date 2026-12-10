@@ -19,6 +19,9 @@ final class JobReadingTests: XCTestCase {
         XCTAssertEqual(GCodeParser.parse("G20\nG90\nG0 Z0.2").highestCommandedZ ?? 0, 5.08, accuracy: 0.001)
         XCTAssertNil(GCodeParser.parse("G90\nG0 X5 Y5").highestCommandedZ)
         XCTAssertNil(GCodeParser.parse("G91\nG0 Z5").highestCommandedZ, "a relative lift names no height")
+        XCTAssertEqual(GCodeParser.parse("G90\nG0 Z5\nG1 Z0.4 F1500\nG0 Z7.5").commandedPenHeights, 0.4...7.5)
+        XCTAssertEqual(GCodeParser.parse("G90\nG0 Z5\nG0 X5").commandedPenHeights, 5...5)
+        XCTAssertNil(GCodeParser.parse("G90\nG0 X5 Y5").commandedPenHeights)
     }
 
     func testAJobThatBeginsWithRelativeMovesIsReadFromWhereTheHeadIs() {

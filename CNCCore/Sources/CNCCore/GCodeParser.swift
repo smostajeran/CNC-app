@@ -47,6 +47,13 @@ public struct GCodeParseResult: Equatable, Sendable {
     /// The highest pen height the job asks for by name (an absolute `Z` word). Nil when
     /// it has none.
     public var highestCommandedZ: Double?
+    /// The lowest pen height the job asks for by name. Nil when it has none.
+    public var lowestCommandedZ: Double?
+    /// The pen heights the job asks for by name, lowest to highest. Nil when it has none.
+    public var commandedPenHeights: ClosedRange<Double>? {
+        guard let low = lowestCommandedZ, let high = highestCommandedZ else { return nil }
+        return low...high
+    }
     /// The job moves relative to wherever the head is when it starts (`G91` before any
     /// absolute move on that axis), so its path is only known once that position is.
     public var dependsOnStartPosition: Bool
@@ -65,6 +72,7 @@ public struct GCodeParseResult: Equatable, Sendable {
         plotJob: PlotJob,
         commandLineIndices: [Int] = [],
         highestCommandedZ: Double? = nil,
+        lowestCommandedZ: Double? = nil,
         dependsOnStartPosition: Bool = false
     ) {
         self.segments = segments
@@ -80,6 +88,7 @@ public struct GCodeParseResult: Equatable, Sendable {
         self.plotJob = plotJob
         self.commandLineIndices = commandLineIndices
         self.highestCommandedZ = highestCommandedZ
+        self.lowestCommandedZ = lowestCommandedZ
         self.dependsOnStartPosition = dependsOnStartPosition
     }
 
@@ -126,6 +135,7 @@ public enum GCodeParser {
         var placedX = false, placedY = false, placedZ = false
         var dependsOnStart = false
         var highestCommandedZ: Double?
+        var lowestCommandedZ: Double?
         var feed = defaultFeed
         // GRBL has no feed rate after a reset and refuses to draw without one.
         var feedSet = false
@@ -246,6 +256,7 @@ public enum GCodeParser {
                 let scale = inches ? 25.4 : 1.0
                 if absolute, let wz {
                     highestCommandedZ = max(highestCommandedZ ?? -.infinity, wz * scale)
+                    lowestCommandedZ = min(lowestCommandedZ ?? .infinity, wz * scale)
                 }
                 let nx = wx.map { absolute ? $0 * scale : x + $0 * scale } ?? x
                 let ny = wy.map { absolute ? $0 * scale : y + $0 * scale } ?? y
@@ -298,6 +309,7 @@ public enum GCodeParser {
             plotJob: job,
             commandLineIndices: commandLines,
             highestCommandedZ: highestCommandedZ,
+            lowestCommandedZ: lowestCommandedZ,
             dependsOnStartPosition: dependsOnStart
         )
     }

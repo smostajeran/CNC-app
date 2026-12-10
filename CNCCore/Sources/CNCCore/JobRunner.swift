@@ -62,14 +62,14 @@ public final class JobRunner: @unchecked Sendable {
     /// axis's own top rate.
     public var penLiftFeed: Double = 3_000
 
-    /// The highest pen height the loaded job asks for, which `start()` raises the pen to.
-    private var highestZ: Double?
+    /// The pen heights the loaded job names. `start()` moves the pen to the highest.
+    private var penHeights: ClosedRange<Double>?
 
     public func loadGCode(_ text: String) {
-        let highest = GCodeParser.parse(text).highestCommandedZ
+        let heights = GCodeParser.parse(text).commandedPenHeights
         queue.sync {
             streamer.load(text: text)
-            highestZ = highest
+            penHeights = heights
             emit(force: true)
         }
     }
@@ -88,8 +88,8 @@ public final class JobRunner: @unchecked Sendable {
                 }
             }
             if fresh {
-                let lift = queue.sync { highestZ }
-                try coordinator.prepareForJob(highestZ: lift, liftFeed: penLiftFeed)
+                let heights = queue.sync { penHeights }
+                try coordinator.prepareForJob(penHeights: heights, liftFeed: penLiftFeed)
             }
             try coordinator.beginStreaming()
         }
