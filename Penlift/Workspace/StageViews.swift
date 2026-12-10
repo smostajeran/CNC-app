@@ -641,7 +641,7 @@ private struct PaperOriginInspector: View {
         .disabled(!canJog)
 
         VStack(spacing: 6) {
-            InfoRowView(label: "Head position", value: positionLabel)
+            InfoRowView(label: "Head from home", value: positionLabel)
             InfoRowView(label: "Paper origin on bed", value: inputs.sheet.originLabel)
         }
     }
@@ -649,7 +649,7 @@ private struct PaperOriginInspector: View {
     private var positionLabel: String {
         guard let head = model.liveHeadPosition else { return "Not reported" }
         guard model.xyHomedThisSession else { return "Not homed" }
-        return String(format: "X %.1f · Y %.1f mm from home", head.x, head.y)
+        return String(format: "X %.1f · Y %.1f mm", head.x, head.y)
     }
 
     private func jog(_ title: String, dx: Double, dy: Double, help: String) -> some View {
