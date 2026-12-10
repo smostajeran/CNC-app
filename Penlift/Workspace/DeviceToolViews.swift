@@ -10,7 +10,7 @@ struct DeviceToolHost: View {
 
     private enum MovePane: String, CaseIterable, Identifiable {
         case move = "Move"
-        case calibrate = "Calibrate"
+        case calibrate = "Set up"
 
         var id: String { rawValue }
     }
@@ -27,6 +27,12 @@ struct DeviceToolHost: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            // A plotter that has not been set up yet opens on the setup.
+            if tool == .moveCalibrate, !model.machine.commissioningComplete {
+                movePane = .calibrate
+            }
+        }
     }
 
     @ViewBuilder

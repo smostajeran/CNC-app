@@ -1,8 +1,8 @@
 import CNCCore
 import Foundation
 
-/// Runs the calibration commands through the app model against a simulated plotter,
-/// and checks what the app shows against what the plotter then holds.
+/// Goes through the plotter setup with the app model against a simulated plotter, and
+/// checks what the app shows against what the plotter then holds.
 ///
 /// The simulated plotter keeps the rules of the GRBL 1.1 source: it refuses settings and
 /// jogs while a move runs, answers homing only when the cycle ends, leaves the work offset
@@ -13,9 +13,9 @@ import Foundation
 enum CalibrationRehearsal {
     /// Returns what went wrong; empty when every step did what it should.
     ///
-    /// - Parameter reversalConfirmed: called with the model as it stands once the
-    ///   plotter has confirmed a reversed axis, so a snapshot can draw that moment.
-    static func run(reversalConfirmed: ((AppModel) async -> Void)? = nil) async -> [String] {
+    /// - Parameter shot: called with a name and the model at moments worth drawing:
+    ///   "direction", "home-not-found", "measuring" and "finish".
+    static func run(shot: ((String, AppModel) async -> Void)? = nil) async -> [String] {
         var failures: [String] = []
         func check(_ condition: Bool, _ message: String) {
             if !condition { failures.append(message) }
@@ -23,14 +23,23 @@ enum CalibrationRehearsal {
 
         let plotter = SimulatedPlotter()
         plotter.homingSeconds = 0.4
-        // Y homes to its low end. X does too once it has been reversed below, which
-        // flips its homing bit along with its direction.
+        // As an earlier calibration can leave a plotter: X homing to its high end, and
+        // soft limits on, which on a stock build refuse every pen lift.
         plotter.set("$23", 2)
+        plotter.set("$20", 1)
         let model = AppModel(transport: plotter)
         model.savesMachineProfile = false
         model.machine = .ta4
 
         let client = model.client
+        func alarms() -> Int { client.consoleLines.filter { $0.hasPrefix("ALARM") }.count }
+        func jogsSent() -> Int { plotter.lines.filter { $0.hasPrefix("$J=") }.count }
+        func idle() async -> Bool { await settled { model.controllerTask == nil } }
+        func headIs(_ x: Double, _ y: Double) -> Bool {
+            guard let head = model.liveHeadPosition else { return false }
+            return abs(head.x - x) < 0.01 && abs(head.y - y) < 0.01
+        }
+
         let address = PlotterEndpoint.scheme + "rehearsal:23"
         let connecting = Task.detached { try client.connect(path: address) }
         do {
@@ -42,7 +51,6 @@ enum CalibrationRehearsal {
             model.disconnect()
             return ["the app did not show the simulated plotter as connected"]
         }
-        model.confirmMotorsPowered(true)
         // The settings are read once the plotter first reports its status.
         if !(await settled(within: 5) { model.controllerSettingsRead }) {
             model.refreshControllerSettingsLight()
@@ -52,57 +60,122 @@ enum CalibrationRehearsal {
             "the plotter's settings were not read"
         )
 
-        // The reported fault: an axis reversed while the test jog is still moving.
-        model.jog(dx: 5, dy: 0)
-        model.flipAxisInvert(.x)
-        check(model.controllerTask != nil, "reversing X did not show as in progress")
-        check(!model.machine.invertX, "X showed as reversed before the plotter confirmed it")
-        check(await settled { model.controllerTask == nil }, "reversing X never finished")
-        check(plotter.setting("$3") == 1, "the plotter does not hold the reversed X direction")
-        check(model.machine.invertX, "the app does not show X as reversed after the plotter confirmed it")
-        check(model.lastError == nil, "reversing X reported: \(model.lastError ?? "")")
-        check(model.calibrationNote != nil, "reversing X showed no confirmation")
-        check(!client.consoleLines.contains("error:8"), "a setting was sent while the head was moving")
-        await reversalConfirmed?(model)
+        // Power. A link alone does not confirm motor power: nothing moves before it is.
+        model.openSetup()
+        check(model.showCalibrationWizard, "the setup did not open")
+        check(model.setupStep == .power, "a new plotter's setup did not open at Power")
+        model.setupTestMove(.x)
+        check(model.lastError?.contains("Power step") == true, "a move before power was confirmed was not refused")
+        check(jogsSent() == 0, "a move was sent before power was confirmed")
+        model.lastError = nil
+        model.confirmMotorsPowered(true)
+        check(
+            PlotterSetup.firstOpenStep(model.setupFacts, model.setupProgress) == .direction,
+            "Direction did not follow Power"
+        )
+        model.setupStep = .direction
 
-        // A reversal the plotter refuses must leave the app showing what the plotter has.
+        // The plotter's soft limits refuse the pen. The setup says so and offers the way
+        // out, and the plotter is not locked by it.
+        model.setupTestMove(.x)
+        check(await idle(), "the refused test move never finished")
+        check(model.machine.softLimitsBlockPenLift, "the refused pen lift was not remembered")
+        check(
+            model.lastError?.contains("does not let the pen rise") == true,
+            "the refused pen lift was not explained: \(model.lastError ?? "nothing shown")"
+        )
+        check(model.setupFacts.guardStopsPen && model.setupFacts.guardOn, "the setup does not show that the guard stops the pen")
+        check(model.setupProgress.directionX == .untested, "a move that was refused counts as made")
+        check(alarms() == 0, "the refused pen lift locked the plotter")
+        model.lastError = nil
+        model.turnSoftLimitsOff()
+        check(await idle(), "turning the guard off never finished")
+        check(plotter.setting("$20") == 0 && !model.machine.softLimitsEnabled, "the guard was not turned off")
+
+        // Direction. The reported fault: a rail turned around while the test move is
+        // still running.
+        let beforeMove = plotter.machinePosition.x
+        model.setupTestMove(.x)
+        check(await idle(), "the test move never finished")
+        check(model.setupProgress.directionX == .moved, "the test move did not ask which way the pen went")
+        model.setupAnswer(.x, .towardSwitch)
+        check(model.controllerTask != nil, "turning X around did not show as in progress")
+        check(!model.machine.invertX, "X showed as turned around before the plotter confirmed it")
+        check(await idle(), "turning X around never finished")
+        check(abs(plotter.machinePosition.x - beforeMove - PlotterSetup.testMove) < 0.001, "the test move did not reach the plotter")
+        check(plotter.setting("$3") == 1, "the plotter does not hold the new X direction")
+        check(model.machine.invertX, "the app does not show X as turned around after the plotter confirmed it")
+        check(model.setupProgress.directionX == .reversed, "a rail that was turned around is not tested again")
+        check(model.lastError == nil, "turning X around reported: \(model.lastError ?? "")")
+        check(!client.consoleLines.contains("error:8"), "a setting was sent while the head was moving")
+        check(!model.xyHomedThisSession, "a turned rail left the position trusted")
+        await shot?("direction", model)
+        model.setupTestMove(.x)
+        check(await idle(), "the second test move never finished")
+        model.setupAnswer(.x, .awayFromSwitch)
+        check(model.setupProgress.directionX == .confirmed, "X was not confirmed")
+
+        // A turn the plotter refuses must leave the app showing what the plotter has.
         plotter.refuses = ["$3"]
-        model.flipAxisInvert(.y)
-        check(await settled { model.controllerTask == nil }, "the refused reversal never finished")
-        check(!model.machine.invertY, "Y shows as reversed although the plotter refused it")
-        check(plotter.setting("$3") == 1, "a refused reversal changed the plotter")
-        check(model.lastError != nil, "a refused reversal was not reported")
+        model.setupTestMove(.y)
+        check(await idle(), "the Y test move never finished")
+        model.setupAnswer(.y, .towardSwitch)
+        check(await idle(), "the refused turn never finished")
+        check(!model.machine.invertY, "Y shows as turned around although the plotter refused it")
+        check(plotter.setting("$3") == 1, "a refused turn changed the plotter")
+        check(model.lastError != nil, "a refused turn was not reported")
+        check(model.setupProgress.directionY == .moved, "after a refused turn the question was not asked again")
         plotter.refuses = []
         model.lastError = nil
+        model.setupAnswer(.y, .didNotMove)
+        check(
+            !PlotterSetup.isDone(.direction, model.setupFacts, model.setupProgress),
+            "a rail that did not move counted as checked"
+        )
+        model.setupTestMove(.y)
+        check(await idle(), "the Y test move never finished")
+        model.setupAnswer(.y, .awayFromSwitch)
+        check(
+            PlotterSetup.isDone(.direction, model.setupFacts, model.setupProgress),
+            "Direction is not done after both rails were confirmed"
+        )
 
-        // Safe travel is read back before the app adopts it.
-        model.applySafeTravelAndLimits(travelX: 195, travelY: 185, enableSoftLimits: false)
-        check(await settled { model.controllerTask == nil }, "saving safe travel never finished")
-        check(plotter.setting("$130") == 195 && plotter.setting("$131") == 185, "safe travel did not reach the plotter")
-        check(model.machine.travelX == 195 && model.machine.travelY == 185, "the app does not show the saved safe travel")
-        check(model.lastError == nil, "saving safe travel reported: \(model.lastError ?? "")")
+        // Home. Homing is off on the plotter, and the first try finds no switch.
+        plotter.set("$22", 0)
+        plotter.homingOutcome = .findsNoSwitch
+        model.setupStep = .home
+        model.setupFindHome()
+        check(await idle(), "the failed search for home never finished")
+        check(!model.xyHomedThisSession, "a failed search left the app showing home as found")
+        check(model.setupProgress.homeProblem != nil, "the failed search was not explained in the step")
+        check(plotter.setting("$22") == 1, "homing was not switched on")
+        check(Int(plotter.setting("$23") ?? 0) & 3 == 3, "home does not seek the low end of both rails")
+        await shot?("home-not-found", model)
 
-        // Homing counts as done when the plotter says so, and not before.
-        model.jog(dx: 5, dy: 0)
-        model.homeXY()
-        check(!model.xyHomedThisSession, "the app showed homed before the cycle ended")
-        check(await settled { model.controllerTask == nil }, "homing never finished")
-        check(model.xyHomedThisSession, "the plotter homed but the app does not show it: \(model.lastError ?? "")")
-        check(model.workZeroKnown, "work zero was not set after homing")
-        check(plotter.homingCycles == 1, "the plotter ran \(plotter.homingCycles) homing cycles, not one")
+        // The pen went away from the Y switch: that rail is turned around, with the
+        // plotter still locked, and home then runs the other way.
+        model.setupHomeWentWrongWay(.y)
+        check(await idle(), "turning Y around never finished")
+        check(plotter.setting("$3") == 3, "the plotter does not hold the new Y direction")
+        check(Int(plotter.setting("$23") ?? 0) & 3 == 3, "turning a rail after a failed search moved the home end")
+        check(model.setupProgress.homeTurned == .y && model.setupProgress.homeProblem == nil, "the step does not say that Y was turned around")
+        check(model.lastError == nil, "turning Y around reported: \(model.lastError ?? "")")
+
+        // Home counts as found when the plotter says so, and not before.
+        plotter.homingOutcome = .succeeds
+        model.setupFindHome()
+        check(!model.xyHomedThisSession, "the app showed home as found before the cycle ended")
+        check(await idle(), "finding home never finished")
+        check(model.xyHomedThisSession, "the plotter found home but the app does not show it: \(model.setupProgress.homeProblem ?? "")")
+        check(model.workZeroKnown, "work zero was not set at home")
+        check(plotter.homingCycles == 2, "the plotter ran \(plotter.homingCycles) homing cycles, not two")
         check(!plotter.homingBeganDuringMove, "homing was sent while the head was still moving")
 
         // A stock GRBL build homes to a negative machine position. The app must still
-        // place the head at the homed corner and accept a job drawn forward from it.
+        // place the head at the home corner and accept a job drawn forward from it.
         check(plotter.machinePosition.x < -100, "the simulated plotter did not home as a stock GRBL build does")
         check(model.machine.homingForcesOrigin == false, "the app did not learn where this plotter's machine zero is")
-        check(await settled { model.liveHeadPosition != nil }, "the head position is not shown after homing")
-        if let head = model.liveHeadPosition {
-            check(
-                abs(head.x) < 0.01 && abs(head.y) < 0.01,
-                String(format: "the head is shown at %.1f, %.1f instead of the homed corner", head.x, head.y)
-            )
-        }
+        check(await settled { headIs(0, 0) }, "the head is not shown at the home corner")
         let travelFindings = model
             .assessJobPreflight(gcode: "G21\nG90\nG0 Z5\nG0 X10 Y10\nG1 Z0 F1500\nG1 X100 Y100\nG0 Z5\n")
             .issues
@@ -112,22 +185,104 @@ enum CalibrationRehearsal {
             "a job inside the bed was refused: \(travelFindings.map { $0.message }.joined(separator: " "))"
         )
 
-        // The ruler move lifts the pen and then jogs. GRBL refuses a jog sent while the
-        // lift is still running, so the jog has to wait for it.
-        let beforeMove = plotter.machinePosition.x
-        model.runCalibrationMove(axis: .x, distanceMm: 10)
-        check(await settled { model.controllerTask == nil }, "the ruler move never finished")
-        check(model.lastError == nil, "the ruler move reported: \(model.lastError ?? "")")
-        check(abs(plotter.machinePosition.x - beforeMove - 10) < 0.001, "the ruler move did not reach the plotter")
-        check(!client.consoleLines.contains("error:8"), "the jog was sent before the pen lift had finished")
-        model.lastError = nil
+        // Bed size. The pen is taken to the far corner; it is never sent back past home.
+        model.setupStep = .bedSize
+        model.setupBeginMeasuring()
+        check(await idle(), "getting ready to measure never finished")
+        check(model.setupProgress.measuring, "measuring did not begin: \(model.lastError ?? "")")
+        check(plotter.machinePosition.z == 5, "the pen was not raised before measuring")
+        let jogsBefore = jogsSent()
+        model.setupJog(dx: -10, dy: 0)
+        check(jogsSent() == jogsBefore, "the pen was sent back past the home corner")
+        model.setupJog(dx: 285.6, dy: 190.3)
+        check(await settled { headIs(285.6, 190.3) }, "the pen did not reach the far corner")
+        check(
+            PlotterSetup.measuredBed(model.setupFacts) == .ready(x: 285, y: 190),
+            "the bed was not read from where the pen stands"
+        )
+        await shot?("measuring", model)
+
+        // Saving: home is found again, and the guard is tried and left off, because on
+        // this build it refuses the pen.
+        let alarmsBefore = alarms()
+        model.setupSaveBed(x: 285, y: 190)
+        check(!model.xyHomedThisSession, "home showed as found while the bed size was being saved")
+        check(await idle(), "saving the bed size never finished")
+        check(model.lastError == nil, "saving the bed size reported: \(model.lastError ?? "")")
+        check(plotter.setting("$130") == 285 && plotter.setting("$131") == 190, "the bed size did not reach the plotter")
+        check(model.machine.travelX == 285 && model.machine.travelY == 190, "the app does not show the saved bed size")
+        check(plotter.setting("$20") == 0 && !model.machine.softLimitsEnabled, "the guard was left on although it stops the pen")
+        check(model.machine.softLimitsBlockPenLift && model.machine.softLimitsSetForPlotting, "the app does not accept the guard as settled")
+        check(model.xyHomedThisSession && plotter.homingCycles == 3, "home was not found again with the new bed size")
+        check(await settled { headIs(0, 0) }, "the head is not shown at the home corner after saving")
+        check(alarms() == alarmsBefore, "saving the bed size locked the plotter")
+        check(!model.setupProgress.measuring, "measuring did not end with the save")
+        check(
+            PlotterSetup.isDone(.bedSize, model.setupFacts, model.setupProgress),
+            "Bed size is not done after the save"
+        )
+
+        // Pen.
+        model.setupStep = .pen
+        model.penDown()
+        check(await settled { plotter.machinePosition.z == 0 }, "the pen did not come down")
+        model.setupPenIsSet()
+        check(await settled { plotter.machinePosition.z == 5 }, "the pen was not left raised")
+        check(model.setupProgress.penSet, "the pen does not count as set")
+
+        // The size check: two lines of 100 mm, one measured at 102 mm. The scale drops
+        // by that ratio and the bed, measured in the old millimetres, grows by it.
+        model.setupStep = .finish
+        model.setupDrawRulerLines()
+        check(await idle(), "drawing the test lines never finished")
+        check(model.lastError == nil, "drawing the test lines reported: \(model.lastError ?? "")")
+        check(model.setupProgress.linesDrawn, "the test lines do not wait to be measured")
+        check(await settled { headIs(110, 110) }, "the test lines did not end where they should")
+        check(plotter.machinePosition.z == 5, "the pen was left down after the test lines")
+        model.setupApplyRuler(measuredX: 102, measuredY: 100)
+        check(await idle(), "correcting the size never finished")
+        check(model.lastError == nil, "correcting the size reported: \(model.lastError ?? "")")
+        check(abs((plotter.setting("$100") ?? 0) - 80 * 100 / 102) < 0.001, "the corrected scale did not reach the plotter")
+        check(plotter.setting("$101") == 80, "the rail that measured right was changed")
+        check(plotter.setting("$130") == 290 && model.machine.travelX == 290, "the bed was not saved again with the corrected scale")
+        check(model.xyHomedThisSession && model.setupProgress.sizeCorrected, "the correction did not end with home found")
+
+        // The edge of the bed, traced with the pen up.
+        let tracedFrom = plotter.lines.count
+        model.setupTraceEdge()
+        check(await idle(), "tracing the edge never finished")
+        check(model.lastError == nil, "tracing the edge reported: \(model.lastError ?? "")")
+        check(
+            plotter.lines.dropFirst(tracedFrom).filter { $0.hasPrefix("$J=G53") }.count == 5,
+            "the edge was not traced corner by corner"
+        )
+        check(await settled { headIs(0, 0) }, "tracing the edge did not end at home")
+
+        // Finish.
+        let stillOpen = PlotterSetup.summary(model.setupFacts, model.setupProgress)
+            .filter { !$0.done }
+            .map { $0.step.name }
+            .joined(separator: ", ")
+        check(
+            PlotterSetup.readyToFinish(model.setupFacts, model.setupProgress),
+            "the setup is not ready to finish: \(stillOpen)"
+        )
+        await shot?("finish", model)
+        model.finishSetup()
+        check(!model.showCalibrationWizard, "the setup did not close")
+        check(model.machine.commissioningComplete, "the plotter does not count as set up")
+        check(model.coordinator.busyReason == nil, "the closed setup left the plotter marked as busy")
+        check(
+            PlotterSetup.firstOpenStep(model.setupFacts, SetupProgress()) == .finish,
+            "a plotter that was just set up asks for a step again"
+        )
 
         failures += await penAndJobChecks(model: model, plotter: plotter)
 
         // A cycle that finds no switch must not leave the app trusting the position.
         plotter.homingOutcome = .findsNoSwitch
         model.homeXY()
-        check(await settled { model.controllerTask == nil }, "the failed homing never finished")
+        check(await idle(), "the failed homing never finished")
         check(!model.xyHomedThisSession, "a failed homing cycle left the app showing the plotter as homed")
         check(
             model.lastError?.contains("ALARM:9") == true,
@@ -138,7 +293,8 @@ enum CalibrationRehearsal {
         return failures
     }
 
-    /// The pen, soft limits and the start of a job, on a homed stock-build plotter.
+    /// The pen, soft limits and the start of a job, on a stock-build plotter that has
+    /// just been set up.
     ///
     /// GRBL's soft limits cover the pen axis, which is never homed. A stock build lets
     /// nothing rise above the height the pen had at power-up, so with soft limits on the
@@ -150,7 +306,11 @@ enum CalibrationRehearsal {
             if !condition { failures.append(message) }
         }
         let client = model.client
-        func alarmed() -> Bool { client.consoleLines.contains { $0.hasPrefix("ALARM") } }
+        // The setup's failed search for home raised the one alarm there is so far.
+        let alarmsBefore = client.consoleLines.filter { $0.hasPrefix("ALARM") }.count
+        func alarmed() -> Bool {
+            client.consoleLines.filter { $0.hasPrefix("ALARM") }.count != alarmsBefore
+        }
 
         // The firmware's own word on its travel is read at every connection.
         check(
@@ -172,10 +332,16 @@ enum CalibrationRehearsal {
         model.penDown()
         check(await settled { plotter.machinePosition.z == 0 }, "the pen did not come down")
 
-        // Soft limits on. The job is inside the bed, so only the pen lift is at stake.
-        model.applySafeTravelAndLimits(travelX: 195, travelY: 185, enableSoftLimits: true)
-        check(await settled { model.controllerTask == nil }, "switching soft limits on never finished")
-        check(plotter.setting("$20") == 1 && model.machine.softLimitsEnabled, "soft limits were not switched on")
+        // Soft limits switched on from the console, on a profile that does not know yet
+        // that they stop the pen. The job is inside the bed, so only the lift is at stake.
+        model.sendConsole("$20=1")
+        check(await settled { plotter.setting("$20") == 1 }, "soft limits were not switched on")
+        model.machine.softLimitsBlockPenLift = false
+        model.refreshControllerSettingsLight()
+        check(
+            await settled { model.machine.softLimitsEnabled && model.controllerTask == nil },
+            "the app does not show soft limits as on"
+        )
         model.page.format = .placeCard
         let job = "G0 Z5\nG0 X20 Y20\nG1 Z0 F1500\nG1 X30 Y20\nG0 Z5\n"
         let linesBefore = plotter.lines.count
@@ -183,7 +349,7 @@ enum CalibrationRehearsal {
         check(!model.startStream(gcode: job), "a job whose pen lift the soft limits forbid was started")
         check(model.machine.softLimitsBlockPenLift, "the refused pen lift was not remembered")
         check(
-            model.lastError?.contains("do not let the pen rise") == true,
+            model.lastError?.contains("does not let the pen rise") == true,
             "the refused pen lift was not explained: \(model.lastError ?? "nothing shown")"
         )
         check(!alarmed(), "the refused pen lift locked the plotter")
@@ -198,7 +364,7 @@ enum CalibrationRehearsal {
         model.lastError = nil
         model.penUp()
         check(
-            await settled { model.lastError?.contains("do not let the pen rise") == true },
+            await settled { model.lastError?.contains("does not let the pen rise") == true },
             "a pen lift by hand that the soft limits forbid was not explained"
         )
         check(!alarmed(), "a pen lift by hand locked the plotter")

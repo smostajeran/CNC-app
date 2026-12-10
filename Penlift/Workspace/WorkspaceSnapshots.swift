@@ -42,20 +42,17 @@ enum WorkspaceSnapshots {
         if removal.isEmpty { print("artwork removal rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
 
-        // The calibration wizard, drawn at the moment the simulated plotter confirms a
-        // reversed axis.
-        var wizardDrawn = true
-        let calibration = await CalibrationRehearsal.run { model in
-            let wizard = CalibrationWizardView(startingAt: 2)
+        // The plotter setup, drawn at moments of its rehearsal against the simulated plotter.
+        var setupDrawn = true
+        let calibration = await CalibrationRehearsal.run { moment, model in
+            let setup = PlotterSetupView()
                 .environmentObject(model)
-                .background(Color.white)
-                .environment(\.colorScheme, .light)
-            wizardDrawn = await write(
-                AnyView(wizard), "t05-calibration-axis-reversed-860x720",
+            setupDrawn = await write(
+                AnyView(setup), "t05-setup-\(moment)-860x720",
                 CGSize(width: 860, height: 720), directory
-            )
+            ) && setupDrawn
         }
-        ok = ok && wizardDrawn
+        ok = ok && setupDrawn
         for failure in calibration {
             FileHandle.standardError.write(Data("Calibration rehearsal failed: \(failure)\n".utf8))
             ok = false
