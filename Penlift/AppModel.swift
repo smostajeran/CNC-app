@@ -39,7 +39,7 @@ final class AppModel: ObservableObject {
             if showCalibrationWizard {
                 do {
                     try coordinator.beginCalibrating()
-                    // The wizard shows results itself; start it without an old one.
+                    // The setup shows results itself; start it without an old one.
                     calibrationNote = nil
                 } catch {
                     lastError = error.localizedDescription
@@ -47,8 +47,9 @@ final class AppModel: ObservableObject {
                 }
             } else {
                 coordinator.endCalibrating()
-                // Errors were shown inside the wizard; don't raise one again as an alert.
+                // Errors were shown inside the setup; don't raise one again as an alert.
                 lastError = nil
+                if setupProgress.measuring { setupCancelMeasuring() }
             }
         }
     }
@@ -58,8 +59,9 @@ final class AppModel: ObservableObject {
     /// `$$` has been read from the plotter on this connection, so the profile's
     /// direction, homing and limit values are the plotter's own.
     @Published var controllerSettingsRead = false
-    /// Counts the steps/mm corrections the plotter has confirmed.
-    @Published var scaleCorrectionsConfirmed = 0
+    /// What has been done in the setup that is open, and the step it shows.
+    @Published var setupProgress = SetupProgress()
+    @Published var setupStep = SetupStep.power
     @Published var motionWarning: String?
     /// Title for the top status banner (`motionWarning`). Empty when cleared.
     @Published var noticeTitle: String = "Check power"
@@ -355,7 +357,7 @@ final class AppModel: ObservableObject {
             persistMachine()
         }
         var message = String(
-            format: "The plotter's soft limits ($20) do not let the pen rise to Z %.1f mm, so it was not lifted. The plotter is not locked.",
+            format: "The plotter's edge guard (its soft limits) does not let the pen rise to %.1f mm, so it was not lifted. The plotter is not locked.",
             height
         )
         if let range = machine.travelRangeZ {
@@ -364,7 +366,7 @@ final class AppModel: ObservableObject {
                 range.lowerBound, range.upperBound
             )
         }
-        message += " To use the pen, turn soft limits off in Calibrate (Safe travel). Penlift still checks every job against the bed before sending it."
+        message += " To use the pen, open Move & calibrate › Set up and turn the edge guard off. Penlift still checks every job against the bed before sending it."
         lastError = message
         console.append("--- \(message) ---")
     }
@@ -382,9 +384,9 @@ final class AppModel: ObservableObject {
         } done: { settings in
             self.controllerSettingsConfirmed(settings)
             self.console.append("--- Soft limits off ($20=0), read back ---")
-            self.calibrationNote = "Soft limits are off. Penlift checks every job against the bed before sending it; a jog by hand is no longer stopped by the plotter at the end of its travel."
+            self.calibrationNote = "The plotter's edge guard is off. Penlift checks every job against the bed before sending it; a move by hand is no longer stopped by the plotter at the end of the bed."
         } failed: { failure in
-            self.lastError = "Soft limits were not switched off. \(failure.message)"
+            self.lastError = "The plotter's edge guard was not switched off. \(failure.message)"
             self.refreshControllerSettingsLight()
         }
     }
@@ -780,83 +782,6 @@ final class AppModel: ObservableObject {
         setPaperCornerHere()
     }
 
-    func applyPaperSize(widthMm: Double, heightMm: Double, writeToController: Bool) {
-        guard widthMm > 10, heightMm > 10 else {
-            lastError = "Paper size must be larger than 10 mm."
-            return
-        }
-        // Keep machine travel at least as large as the paper (never shrink below paper).
-        machine.travelX = max(machine.travelX, widthMm)
-        machine.travelY = max(machine.travelY, heightMm)
-        // Prefer a matching Compose page format so A4 actually becomes selectable.
-        if let match = PageFormat.presets.first(where: {
-            abs($0.widthMm - widthMm) < 0.6 && abs($0.heightMm - heightMm) < 0.6 && $0.fits(on: machine)
-        }) {
-            setPageFormat(match)
-        } else if PageFormat.custom(widthMm: widthMm, heightMm: heightMm).fits(on: machine) {
-            setPageFormat(.custom(widthMm: widthMm, heightMm: heightMm))
-        }
-        persistMachine()
-        guard writeToController else {
-            calibrationNote = String(
-                format: "Paper %.0f × %.0f mm set in Penlift (Compose). Soft-limit travel left unchanged on the controller.",
-                widthMm, heightMm
-            )
-            return
-        }
-        guard isConnected else {
-            lastError = "Connect first to save size on the machine."
-            return
-        }
-        // Only write max travel — do not enable $20 here (soft limits need a valid home).
-        let coordinator = self.coordinator
-        let travelX = machine.travelX
-        let travelY = machine.travelY
-        runOnController("Saving the travel limits on the plotter") {
-            try coordinator.writeSettings([(key: "$130", value: travelX), (key: "$131", value: travelY)])
-        } done: { settings in
-            self.controllerSettingsConfirmed(settings)
-            self.console.append(String(
-                format: "--- Soft-limit max travel $130/$131 = %.1f × %.1f ( $20 not changed ) ---",
-                travelX, travelY
-            ))
-            self.calibrationNote = String(
-                format: "Paper %.0f × %.0f mm in Penlift. Controller max travel %.0f × %.0f mm. Soft limits ($20) stay off until Homing succeeds in the wizard.",
-                widthMm, heightMm, travelX, travelY
-            )
-        } failed: { failure in
-            self.lastError = "The travel limits were not saved on the plotter. \(failure.message)"
-        }
-    }
-
-    /// Apply a Compose page format that fits the bed (e.g. A4 landscape on TA-4).
-    func applyPageFormatPreset(_ format: PageFormat, writeTravelToController: Bool) {
-        // Ensure travel can host the paper (TA-4 A4 preset is 297×200).
-        machine.travelX = max(machine.travelX, format.widthMm)
-        machine.travelY = max(machine.travelY, format.heightMm)
-        persistMachine()
-        guard format.fits(on: machine) else {
-            lastError = String(
-                format: "“%@” (%.0f×%.0f mm) does not fit the %.0f×%.0f mm bed. On a TA-4 use A4 landscape (297×200), not ISO 297×210.",
-                format.name, format.widthMm, format.heightMm, machine.travelX, machine.travelY
-            )
-            return
-        }
-        setPageFormat(format)
-        if writeTravelToController {
-            applyPaperSize(
-                widthMm: format.widthMm,
-                heightMm: format.heightMm,
-                writeToController: true
-            )
-        } else {
-            calibrationNote = String(
-                format: "Paper set to %@ (%.0f×%.0f mm) for Compose.",
-                format.name, format.widthMm, format.heightMm
-            )
-        }
-    }
-
     /// Refresh `$` settings without soft-reset (safe inside the calibration wizard).
     /// It waits for the head to stop first, and shows as the running command meanwhile
     /// so nothing else is sent into the middle of the plotter's answer.
@@ -1094,7 +1019,7 @@ final class AppModel: ObservableObject {
                 // Emergency Stop ended it; that is not a fault to report.
                 self.calibrationNote = nil
             } else if failure.code == 5 {
-                self.lastError = "Homing is switched off on the plotter. Turn it on with “Enable homing” in the calibration wizard, then home again."
+                self.lastError = "Homing is switched off on the plotter. Open Move & calibrate › Set up and use Find home there: it switches homing on."
             } else {
                 self.lastError = "Homing did not complete. \(failure.message)"
             }
@@ -1102,116 +1027,327 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Enable GRBL homing (`$22=1`) before the homing test. Soft limits stay off until travel is measured.
-    func enableHomingSetting() {
-        guard isConnected else {
-            lastError = "Connect first"
-            return
+    // MARK: - Plotter setup
+
+    /// What the setup screens need to know about the plotter right now.
+    var setupFacts: SetupFacts {
+        var facts = SetupFacts()
+        facts.connected = isConnected
+        facts.powerConfirmed = motorsPowerConfirmed
+        facts.locked = isAlarm
+        facts.jobRunning = !allowsManualCommands
+        facts.homed = xyHomedThisSession
+        facts.switchPressed = status.pins.anyXYLimit
+        if let bed = bedPosition {
+            facts.headX = bed.x
+            facts.headY = bed.y
         }
+        facts.bedX = machine.travelX
+        facts.bedY = machine.travelY
+        facts.guardOn = machine.softLimitsEnabled
+        facts.guardStopsPen = machine.softLimitsBlockPenLift
+        facts.stepsPerMmX = machine.stepsPerMmX
+        facts.stepsPerMmY = machine.stepsPerMmY
+        facts.completedBefore = machine.commissioningComplete
+        facts.link = linkSubject
+        return facts
+    }
+
+    /// Opens the setup at `step`, or at the first step that still needs doing.
+    func openSetup(at step: SetupStep? = nil) {
+        setupProgress = SetupProgress()
+        setupStep = step ?? PlotterSetup.firstOpenStep(setupFacts, setupProgress)
+        showCalibrationWizard = true
+    }
+
+    /// False, with the reason shown, when the controls of `step` cannot be used now.
+    private func setupReady(_ step: SetupStep) -> Bool {
+        if let blocker = PlotterSetup.blocker(step, setupFacts, setupProgress) {
+            lastError = blocker
+            return false
+        }
+        return true
+    }
+
+    /// Raises the pen and moves it a short way along one rail, to see which way it goes.
+    func setupTestMove(_ axis: SetupAxis) {
+        guard setupReady(.direction) else { return }
         let coordinator = self.coordinator
-        runOnController("Switching homing on") {
-            try coordinator.writeSettings([(key: "$22", value: 1)])
-        } done: { settings in
-            self.controllerSettingsConfirmed(settings)
-            self.console.append("--- Homing enabled $22=1 ---")
-            self.calibrationNote = "Homing is switched on, read back from the plotter."
-        } failed: { failure in
-            self.lastError = "Homing was not switched on. \(failure.message)"
+        let machine = self.machine
+        let distance = PlotterSetup.testMove
+        let dx = axis == .x ? distance : 0
+        let dy = axis == .y ? distance : 0
+        runOnController("Moving the pen \(Int(distance)) mm") { () throws -> Bool in
+            try coordinator.liftPenThenJog(dx: dx, dy: dy, feed: machine.jogFeed, machine: machine)
+            return true
+        } done: { (_: Bool) in
+            self.setupProgress.setDirection(axis, .moved)
         }
     }
 
-    /// Flip which way `$H` seeks on one axis. Use when Home runs away from the end switch.
-    /// The plotter's own `$23` is read, one bit is changed, and the result is read back.
-    func flipHomingDirection(_ axis: CalibrationAxis) {
-        guard isConnected else {
-            lastError = "Connect first"
+    /// Which way the pen went on the test move. A rail that went toward its switch is
+    /// turned around on the plotter, and is then moved once more to make sure.
+    func setupAnswer(_ axis: SetupAxis, _ answer: DirectionAnswer) {
+        let outcome = PlotterSetup.answer(answer)
+        guard outcome.reverse else {
+            setupProgress.setDirection(axis, outcome.check)
             return
         }
-        let coordinator = self.coordinator
-        let axisBit = axis.bit
-        let name = axis.shortLabel
-        runOnController("Changing which end \(name) homes to") {
-            try coordinator.flipHomingDirection(axisBit: axisBit)
-        } done: { settings in
-            self.controllerSettingsConfirmed(settings)
-            self.xyHomedThisSession = false
-            self.console.append("--- Homing direction $23=\(self.machine.homingDirInvertMask) confirmed by the plotter ---")
-            self.calibrationNote = "Home now seeks the other end on \(name), read back to confirm. Park the head near the middle before homing again."
-        } failed: { failure in
-            self.lastError = "The home direction for \(name) was not changed. \(failure.message)"
+        setupTurnAround(axis, keepHomeEnd: true) {
+            self.setupProgress.setDirection(axis, .reversed)
         }
     }
 
-    /// Write measured safe travel and enable soft limits (`$20`). Optionally hard limits (`$21`).
-    /// Call only after homing works — soft limits need a valid machine position.
-    /// Homing (`$22`) is switched on with it: the plotter refuses soft limits without it.
-    func applySafeTravelAndLimits(
-        travelX: Double,
-        travelY: Double,
-        enableSoftLimits: Bool = true,
-        enableHardLimits: Bool = false
+    /// Home ran away from the switch on this rail: turn the rail around, so that home
+    /// then runs the other way.
+    func setupHomeWentWrongWay(_ axis: SetupAxis) {
+        setupTurnAround(axis, keepHomeEnd: false) {
+            self.setupProgress.homeProblem = nil
+            self.setupProgress.homeTurned = axis
+        }
+    }
+
+    private func setupTurnAround(
+        _ axis: SetupAxis,
+        keepHomeEnd: Bool,
+        then: @escaping @MainActor () -> Void
     ) {
         guard isConnected else {
             lastError = "Connect first"
             return
         }
-        guard travelX > 10, travelY > 10 else {
-            lastError = "Safe travel must be larger than 10 mm."
-            return
-        }
         let coordinator = self.coordinator
-        runOnController("Saving safe travel on the plotter") {
-            // $20 and $21 are always written so the profile cannot drift from the controller.
-            try coordinator.writeSettings([
-                (key: "$22", value: 1),
-                (key: "$130", value: travelX),
-                (key: "$131", value: travelY),
-                (key: "$20", value: enableSoftLimits ? 1 : 0),
-                (key: "$21", value: enableHardLimits ? 1 : 0),
-            ])
-        } done: { settings in
-            // Switching them on asks the plotter again: the next pen lift shows whether
-            // it allows the pen with them.
-            if enableSoftLimits { self.machine.softLimitsBlockPenLift = false }
-            self.controllerSettingsConfirmed(settings)
-            self.console.append(String(
-                format: "--- Safe travel $130=%.1f $131=%.1f · $20=%d $21=%d ---",
-                travelX, travelY,
-                enableSoftLimits ? 1 : 0,
-                enableHardLimits ? 1 : 0
-            ))
-            self.calibrationNote = String(
-                format: "Safe travel %.0f × %.0f mm saved and read back. Soft limits %@. Home again after every power cycle.",
-                travelX, travelY,
-                enableSoftLimits ? "on" : "off"
-            )
+        let bit = axis.bit
+        let name = axis.name
+        runOnController("Turning the \(name) rail around") {
+            try coordinator.setDirectionInverted(axisBit: bit, inverted: nil, keepHomeEnd: keepHomeEnd)
+        } done: { change in
+            self.controllerSettingsConfirmed(change.settings)
+            // Where the pen is was counted with the old direction.
+            self.xyHomedThisSession = false
+            self.frameGate.invalidate()
+            self.console.append("--- The \(name) rail was turned around; the plotter confirmed it ---")
+            then()
         } failed: { failure in
-            self.lastError = "Safe travel was not fully saved. \(failure.message)"
-            // Some of the settings may have been written before the failure.
+            self.lastError = "The \(name) rail was not turned around. \(failure.message)"
+        }
+    }
+
+    /// Switches homing on where it is not, finds home, and sets work zero at that corner.
+    func setupFindHome() {
+        guard setupReady(.home) else { return }
+        xyHomedThisSession = false
+        awaitingHomeCompletion = true
+        frameGate.invalidate()
+        setupProgress.homeProblem = nil
+        setupProgress.homeTurned = nil
+        console.append("--- Finding home (pen raised; the pen lift itself is not homed) ---")
+        let coordinator = self.coordinator
+        let machine = self.machine
+        let timeout = Self.homingTimeout
+        runOnController("Finding home — keep clear") { () throws -> SetupHome in
+            let settings = try coordinator.prepareHoming()
+            var profile = machine
+            profile.applyGRBLSettings(settings)
+            try coordinator.homeXY(machine: profile, timeout: timeout)
+            let status = try coordinator.setWorkZero()
+            return SetupHome(settings: settings, status: status)
+        } done: { result in
+            self.controllerSettingsConfirmed(result.settings)
+            self.homeFound(result.status)
+        } failed: { failure in
+            self.awaitingHomeCompletion = false
+            self.xyHomedThisSession = false
+            self.console.append("--- Home was not found: \(failure.message) ---")
+            if failure.stoppedByReset {
+                self.setupProgress.homeProblem = "It was stopped before the pen reached the switches."
+            } else if failure.code == 9 {
+                self.setupProgress.homeProblem = "The plotter looked for the switches and did not reach one."
+            } else if failure.code == 8 {
+                self.setupProgress.homeProblem = "A switch stayed pressed after the pen backed away from it."
+            } else {
+                self.setupProgress.homeProblem = failure.message
+            }
+            self.requestStatus()
+        }
+    }
+
+    /// The plotter finished finding home, and work zero is set at that corner.
+    private func homeFound(_ fresh: GRBLStatus) {
+        awaitingHomeCompletion = false
+        xyHomedThisSession = true
+        frameGate.invalidate()
+        status = fresh
+        if fresh.sawMPos {
+            // Where the plotter puts the head after homing shows which machine
+            // positions its soft limits allow.
+            machine.homingForcesOrigin = MotionSafety.homingForcesOrigin(homedMachinePosition: fresh.mpos)
+            persistMachine()
+        }
+        workZeroKnown = true
+        console.append("--- Home found; work zero is at the home corner ---")
+        requestStatus()
+    }
+
+    /// Starts measuring the bed: the pen is raised, and the plotter's edge guard is
+    /// switched off so that it does not refuse a move past the size it has saved.
+    func setupBeginMeasuring() {
+        guard setupReady(.bedSize) else { return }
+        let coordinator = self.coordinator
+        let machine = self.machine
+        let guardWasOn = machine.softLimitsEnabled
+        runOnController("Getting ready to measure") { () throws -> [String: Double] in
+            var settings: [String: Double] = [:]
+            if guardWasOn {
+                settings = try coordinator.writeSettings([(key: "$20", value: 0)])
+            }
+            try coordinator.liftPen(machine)
+            return settings
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            self.setupProgress.guardWasOn = guardWasOn
+            self.setupProgress.measuring = true
+        } failed: { failure in
+            self.lastError = "Measuring could not begin. \(failure.message)"
             self.refreshControllerSettingsLight()
         }
     }
 
-    func flipAxisInvert(_ axis: CalibrationAxis) {
-        setAxisInverted(axisBit: axis.bit, name: axis.shortLabel)
+    /// Stops measuring without saving. The edge guard goes back on if it was on before.
+    func setupCancelMeasuring() {
+        setupProgress.measuring = false
+        guard setupProgress.guardWasOn else { return }
+        setupProgress.guardWasOn = false
+        guard isConnected else { return }
+        let coordinator = self.coordinator
+        runOnController("Turning the edge guard back on") {
+            try coordinator.writeSettings([(key: "$20", value: 1)])
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+        } failed: { failure in
+            self.lastError = "The plotter's edge guard was not turned back on. Save the bed size to settle it. \(failure.message)"
+            self.refreshControllerSettingsLight()
+        }
     }
 
-    /// Raised-pen boundary frame + oversize preflight check (must reject before streaming).
-    func runCommissioningSafetyTests() -> (boundaryGCode: String, oversizeRejected: Bool) {
-        let boundary = Commissioning.boundaryFrameGCode(profile: machine)
-        let rejected = Commissioning.oversizeIsRejected(profile: machine)
-        console.append("--- Boundary frame prepared (pen up) ---")
-        console.append(rejected
-            ? "--- Oversize test correctly rejected by preflight ---"
-            : "--- Oversize test FAILED — preflight did not reject ---")
-        return (boundary, rejected)
+    /// An arrow of the measuring pad. Never moves the pen back past the home corner.
+    func setupJog(dx: Double, dy: Double) {
+        guard setupProgress.measuring, setupReady(.bedSize) else { return }
+        let move = PlotterSetup.measuringMove(dx: dx, dy: dy, facts: setupFacts)
+        guard move.dx != 0 || move.dy != 0 else { return }
+        jog(dx: move.dx, dy: move.dy)
     }
 
-    func finishCommissioningProfile() {
+    /// Saves the bed size. The plotter finds home once more and its edge guard is
+    /// settled: on when it lets the pen lift, off when it does not.
+    func setupSaveBed(x: Double, y: Double) {
+        guard setupReady(.bedSize) else { return }
+        guard x >= PlotterSetup.smallestBed, y >= PlotterSetup.smallestBed else {
+            lastError = "That bed is too small to save. Measure it again."
+            return
+        }
+        saveBed(x: x, y: y, scale: [], label: "Saving the bed size — the pen goes back home")
+    }
+
+    private func saveBed(x: Double, y: Double, scale: [(key: String, value: Double)], label: String) {
+        xyHomedThisSession = false
+        awaitingHomeCompletion = true
+        frameGate.invalidate()
+        let coordinator = self.coordinator
+        let machine = self.machine
+        let timeout = Self.homingTimeout
+        let corrected = !scale.isEmpty
+        runOnController(label) { () throws -> BedSizeResult in
+            if corrected { _ = try coordinator.writeSettings(scale) }
+            return try coordinator.saveBedSize(travelX: x, travelY: y, machine: machine, homingTimeout: timeout)
+        } done: { result in
+            self.machine.softLimitsBlockPenLift = result.guardStopsPen
+            self.controllerSettingsConfirmed(result.settings)
+            self.homeFound(result.homed)
+            self.setupProgress.measuring = false
+            self.setupProgress.guardWasOn = false
+            self.setupProgress.bedSaved = true
+            if corrected {
+                self.setupProgress.linesDrawn = false
+                self.setupProgress.sizeCorrected = true
+            }
+            self.console.append(String(
+                format: "--- Bed size %.0f × %.0f mm saved and read back; the plotter's soft limits are %@ ---",
+                x, y, result.guardOn ? "on" : "off, because they refuse the pen"
+            ))
+        } failed: { failure in
+            self.awaitingHomeCompletion = false
+            self.xyHomedThisSession = false
+            self.lastError = "The bed size was not saved. \(failure.message) Find home again, then save it once more."
+            self.refreshControllerSettingsLight()
+            self.requestStatus()
+        }
+    }
+
+    /// Moves the raised pen once around the edge of the saved bed.
+    func setupTraceEdge() {
+        guard setupReady(.bedSize) else { return }
+        let coordinator = self.coordinator
+        let machine = self.machine
+        runOnController("Tracing the edge of the bed — keep clear") { () throws -> Bool in
+            try coordinator.traceBedEdge(machine: machine)
+            return true
+        } done: { (_: Bool) in
+            self.requestStatus()
+        }
+    }
+
+    /// The pen touches the paper when lowered. It is left raised.
+    func setupPenIsSet() {
+        guard setupReady(.pen) else { return }
+        penUp()
+        setupProgress.penSet = true
+    }
+
+    /// Draws one line of a known length along each rail, to be measured with a ruler.
+    func setupDrawRulerLines() {
+        guard setupReady(.bedSize) else { return }
+        guard PlotterSetup.rulerLinesFit(setupFacts) else {
+            lastError = "The bed is too small for the two test lines."
+            return
+        }
+        let coordinator = self.coordinator
+        let machine = self.machine
+        let length = PlotterSetup.rulerLine
+        runOnController("Drawing two \(Int(length)) mm lines") { () throws -> Bool in
+            try coordinator.drawRulerLines(machine: machine, length: length)
+            return true
+        } done: { (_: Bool) in
+            self.setupProgress.linesDrawn = true
+            self.setupProgress.sizeCorrected = false
+            self.requestStatus()
+        }
+    }
+
+    /// Corrects the plotter's scale from the measured lengths of the two test lines.
+    /// The bed was measured with the old scale, so it is saved again with the new one.
+    func setupApplyRuler(measuredX: Double, measuredY: Double) {
+        switch PlotterSetup.rulerPlan(measuredX: measuredX, measuredY: measuredY, facts: setupFacts) {
+        case .fine:
+            setupProgress.linesDrawn = false
+            calibrationNote = "Both lines are the right length. Nothing was changed."
+        case .unusable(let why):
+            lastError = why
+        case .correct(let stepsX, let stepsY, let bedX, let bedY):
+            guard setupReady(.bedSize) else { return }
+            var scale: [(key: String, value: Double)] = []
+            if let stepsX { scale.append((key: "$100", value: stepsX)) }
+            if let stepsY { scale.append((key: "$101", value: stepsY)) }
+            saveBed(x: bedX, y: bedY, scale: scale, label: "Correcting the drawing size — the pen goes back home")
+        }
+    }
+
+    /// Marks the plotter as set up and closes the setup.
+    func finishSetup() {
         machine.commissioningComplete = true
         persistMachine()
-        calibrationNote = "Machine profile saved (head type, travel, direction, steps/mm, limits, pen heights, firmware)."
-        console.append("--- Commissioning complete — profile persisted ---")
+        console.append("--- Plotter setup finished ---")
+        showCalibrationWizard = false
     }
 
     func probe() {
@@ -1295,122 +1431,8 @@ final class AppModel: ObservableObject {
         calibrationNote = "Pen heights set to up 5 mm · down 0 mm. Check the tip clears paper when raised, then touches lightly when down."
     }
 
-    // MARK: - Axis scale calibration wizard
-
     func setCalibrationWizardOpen(_ open: Bool) {
         showCalibrationWizard = open
-    }
-
-    /// Dot the paper at the current XY (pen down briefly).
-    func markCalibrationPoint() {
-        guard isConnected else {
-            lastError = "Connect first"
-            return
-        }
-        do {
-            try coordinator.markPoint(machine: machine)
-            console.append("--- Calibration mark ---")
-        } catch {
-            lastError = error.localizedDescription
-        }
-    }
-
-    /// Pen up, then jog a known distance along one axis for the ruler check.
-    func runCalibrationMove(axis: CalibrationAxis, distanceMm: Double) {
-        guard isConnected else {
-            lastError = "Connect first"
-            return
-        }
-        guard distanceMm >= 1 else {
-            lastError = "Choose a move of at least 1 mm."
-            return
-        }
-        // Only a homed plotter knows how far it is from the end of its travel.
-        if xyHomedThisSession, status.sawMPos, let envelope = machine.travelEnvelope {
-            let remaining: Double
-            switch axis {
-            case .x: remaining = envelope.maxX - status.mpos.x
-            case .y: remaining = envelope.maxY - status.mpos.y
-            }
-            if distanceMm > remaining - 1 {
-                lastError = String(
-                    format: "Move %.1f mm would leave less than 1 mm of travel (%.1f mm remaining on %@).",
-                    distanceMm, max(0, remaining), axis.shortLabel
-                )
-                return
-            }
-        }
-        let coordinator = self.coordinator
-        let machine = self.machine
-        let dx = axis == .x ? distanceMm : 0
-        let dy = axis == .y ? distanceMm : 0
-        let label = axis.shortLabel
-        // The plotter takes a jog only once the pen lift has finished, so the two are
-        // sent as one command that waits in between.
-        runOnController("Moving \(label) for the ruler check") { () throws -> Bool in
-            try coordinator.liftPenThenJog(dx: dx, dy: dy, feed: machine.jogFeed, machine: machine)
-            return true
-        } done: { (_: Bool) in
-            self.console.append(String(format: "--- Calibration move %@ %.1f mm ---", label, distanceMm))
-        }
-    }
-
-    /// After marking two points and measuring, correct GRBL steps/mm so commanded mm ≈ real mm.
-    func applyDistanceCalibration(axis: CalibrationAxis, commandedMm: Double, measuredMm: Double) {
-        guard isConnected else {
-            lastError = "Connect first"
-            return
-        }
-        guard measuredMm > 0.1 else {
-            lastError = "Enter the length you measured with a ruler (mm)."
-            return
-        }
-        let current: Double?
-        switch axis {
-        case .x: current = machine.stepsPerMmX
-        case .y: current = machine.stepsPerMmY
-        }
-        guard let current else {
-            lastError = "Probe $$/$I first so Penlift knows current steps/mm."
-            return
-        }
-        guard let corrected = MachineProfile.correctedStepsPerMm(
-            current: current,
-            commandedMm: commandedMm,
-            measuredMm: measuredMm
-        ) else {
-            lastError = "Could not calculate a new scale from those numbers."
-            return
-        }
-        let old = current
-        let coordinator = self.coordinator
-        let key = axis == .x ? "$100" : "$101"
-        runOnController("Saving \(axis.shortLabel) steps per mm") { () throws -> [String: Double] in
-            do {
-                return try coordinator.writeSettings([(key: key, value: corrected)])
-            } catch {
-                // Leave the plotter on the old scale rather than an unconfirmed one.
-                _ = try? coordinator.writeSettings([(key: key, value: old)])
-                throw error
-            }
-        } done: { settings in
-            self.controllerSettingsConfirmed(settings)
-            let readback = settings[key] ?? corrected
-            self.scaleCorrectionsConfirmed += 1
-            self.console.append(String(
-                format: "--- %@ steps/mm → %.4f (was %.4f, readback %.4f) ---",
-                axis.shortLabel, corrected, old, readback
-            ))
-            self.calibrationNote = String(
-                format: "%@ calibrated: commanded %.0f mm, measured %.1f mm → steps/mm %.3f (readback %.3f).",
-                axis.label, commandedMm, measuredMm, corrected, readback
-            )
-        } failed: { failure in
-            self.lastError = String(
-                format: "%@ steps/mm was not changed (still %.3f). %@",
-                axis.shortLabel, old, failure.message
-            )
-        }
     }
 
     func loadJob(url: URL) {
@@ -2572,8 +2594,8 @@ final class AppModel: ObservableObject {
         )
     }
 
-    /// Streams the loaded job. Used by the calibration wizard's boundary test; the
-    /// workspace starts plots through `startPlot()`, which adds the frame-pass gate.
+    /// Streams the loaded job. The workspace starts plots through `startPlot()`,
+    /// which adds the frame-pass gate.
     @discardableResult
     func startJob() -> Bool {
         if run?.isActive == true {
@@ -2746,37 +2768,8 @@ struct HomeResult: Sendable {
     let workZeroError: String?
 }
 
-enum CalibrationAxis: String, CaseIterable, Identifiable {
-    case x, y
-
-    var id: String { rawValue }
-
-    /// The axis's bit in GRBL's direction (`$3`) and homing direction (`$23`) masks.
-    var bit: Int {
-        switch self {
-        case .x: return 0
-        case .y: return 1
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .x: return "Left–right (X)"
-        case .y: return "Front–back (Y)"
-        }
-    }
-
-    var shortLabel: String {
-        switch self {
-        case .x: return "X"
-        case .y: return "Y"
-        }
-    }
-
-    var prompt: String {
-        switch self {
-        case .x: return "along the left–right axis"
-        case .y: return "along the front–back axis"
-        }
-    }
+/// Home was found by the setup: the settings it left, and the plotter's report at the corner.
+struct SetupHome: Sendable {
+    let settings: [String: Double]
+    let status: GRBLStatus
 }
