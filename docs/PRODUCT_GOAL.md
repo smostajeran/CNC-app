@@ -52,11 +52,12 @@ Sourced from Bachin wiki tips, Apple Support Communities, and GRBL issues:
 | Light/hard Z calibration + sweep test | Shipped |
 | `.ta4ink` save/load + SVG export | Shipped |
 
-## v1.3 — Axis scale wizard
+## v1.3 — Plotter setup
 
 | Need | Status |
 |------|--------|
-| Blank-page wizard: mark 2 points per axis, measure, adjust `$100`/`$101` | Shipped |
+| Step-by-step setup: power, direction, home, bed size, pen, in plain words | In review (not yet run on the plotter) |
+| Ruler check: draw two 100 mm lines, measure, adjust `$100`/`$101` | In review (not yet run on the plotter) |
 | Correct steps/mm so commanded mm ≈ measured mm (e.g. 10 mm = 10 mm) | Shipped |
 
 ## Stabilization & machine safety (in progress)

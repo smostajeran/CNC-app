@@ -131,7 +131,7 @@ Rules the workspace enforces:
 - If the plotter stops answering mid-plot, the screen keeps the last reported progress, disables Resume, and sends nothing further.
 - Artwork position is measured from the paper origin. Where the paper origin sits on the bed is a separate setting, made by jogging the raised pen to the sheet corner.
 
-**Device tools** in the sidebar: **Move & calibrate** (jog pad, Home X/Y, pen heights, paper size, commissioning wizard) and **Advanced** (controller check, unlock, soft/factory reset, axis invert, console). The design studio, Compose and the ink canvas open from Prepare.
+**Device tools** in the sidebar: **Move & calibrate** (jog pad, Home X/Y, pen heights, and the step-by-step plotter setup) and **Advanced** (controller check, unlock, soft/factory reset, axis invert, console). The design studio, Compose and the ink canvas open from Prepare.
 
 Manual console/jog/probe stay locked while a job owns the serial port.
 
@@ -145,16 +145,20 @@ Manual console/jog/probe stay locked while a job owns the serial port.
 4. **Run preflight** opens the Check stage: **Frame plot area** (pen up), then **Start plot**.
 5. For mail-merge: put `{name}` in text, **Import CSV…**, preview/skip pages, **Queue next page** (pauses for paper change).
 
-## Axis scale wizard (10 mm = 10 mm)
+## Plotter setup
 
-**Move & calibrate → Calibrate → Start calibration wizard…**
+**Move & calibrate → Set up → Start the setup**
 
-1. Put a blank white sheet under the pen; set zero at the start corner; **Probe** first.
-2. For X (then Y): mark point 1 → move a known distance (only moves that fit remaining travel) → mark point 2.
-3. Measure between the marks with a ruler and enter the real length.
-4. Penlift writes `$100`/`$101`, reads them back, and rolls back if verification fails.
+Six steps, one question each. No setting numbers are asked for.
 
-Longer spans (50–100 mm) give a more accurate scale; the goal is still 1:1 (10 mm commanded → 10 mm on paper).
+1. **Power** — confirm the plotter's power light is on. A USB link alone does not show that the motors have power.
+2. **Direction** — Penlift moves the pen 10 mm along each rail. Say whether it went away from the switch or toward it. A rail that went toward its switch is turned around on the plotter (`$3`) and moved once more.
+3. **Home** — one button. Penlift switches homing on (`$22`), sets both rails to home at their low end (`$23`), finds home and sets work zero there. If the pen runs away from a switch, say which rail and Penlift turns it around.
+4. **Bed size** — move the raised pen to the far corner and save, or keep the size already saved. Penlift writes `$130`/`$131`, finds home again, and tries the plotter's soft limits (`$20`): they stay on when the pen can still lift and are switched off when the plotter refuses the lift.
+5. **Pen** — lower and raise the pen; confirm it touches the paper and lifts clear.
+6. **Finish** — a summary. If drawings come out the wrong size, draw two 100 mm lines, measure them, and Penlift corrects `$100`/`$101` and saves the bed again.
+
+Every setting is read back from the plotter before the app shows it as changed. While measuring the bed the plotter's soft limits are off; the pen is never sent back past the home corner.
 
 ## Probe / stream (USB)
 
