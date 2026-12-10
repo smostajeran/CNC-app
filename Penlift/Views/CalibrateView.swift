@@ -79,6 +79,8 @@ struct CalibrateView: View {
                     }
                 }
 
+                ControllerFeedback(showsErrors: false, showsNotes: false)
+
                 if let note = model.calibrationNote {
                     HelpCard(
                         title: "Saved",

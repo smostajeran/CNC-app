@@ -116,6 +116,28 @@ enum MobileSnapshots {
             ok = await write(view, "t04-calibration-wizard-\(screen.name)", screen.size, scene, directory) && ok
         }
 
+        // The wizard again, at the moment the simulated plotter confirms a reversed axis.
+        var reversalDrawn = true
+        let calibration = await CalibrationRehearsal.run { model in
+            for (screen, sizeClass) in [(screens[0], UserInterfaceSizeClass.compact), (screens[3], .regular)] {
+                let view = SnapshotScreen(insets: screen.insets) {
+                    CalibrationWizardView(startingAt: 2)
+                        .environmentObject(model)
+                        .environment(\.horizontalSizeClass, sizeClass)
+                        .background(Color.white)
+                }
+                reversalDrawn = await write(
+                    view, "t05-calibration-axis-reversed-\(screen.name)", screen.size, scene, directory
+                ) && reversalDrawn
+            }
+        }
+        ok = ok && reversalDrawn
+        for failure in calibration {
+            print("Calibration rehearsal failed: \(failure)")
+            ok = false
+        }
+        if calibration.isEmpty { print("calibration rehearsal passed") }
+
         let result = directory.appendingPathComponent("RESULT")
         try? Data((ok ? "ok" : "failed").utf8).write(to: result)
         return ok

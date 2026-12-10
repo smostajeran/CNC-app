@@ -9,7 +9,7 @@ struct CalibrationWizardView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
 
-    @State private var step: Step = .power
+    @State private var step: Step
     @State private var power12V = false
     @State private var powerLED = false
     @State private var xDirectionOK = false
@@ -31,6 +31,12 @@ struct CalibrationWizardView: View {
     @State private var oversizeRejected = false
     @State private var boundaryReady = false
     @State private var homingStarted = false
+
+    /// - Parameter startingAt: the step to open on, by its position. Snapshots use it to
+    ///   draw a later step; the app always starts at the power check.
+    init(startingAt: Int = 0) {
+        _step = State(initialValue: Step(rawValue: startingAt) ?? .power)
+    }
 
     private enum Step: Int, CaseIterable, Identifiable {
         case power, head, direction, endStops, homing, travel, limits, pen, accuracy, safety, save
@@ -58,6 +64,13 @@ struct CalibrationWizardView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            // Outside the scrolling step, so the answer to a tap is always in view.
+            if showsFeedback {
+                ControllerFeedback()
+                    .padding(.horizontal, narrow ? 16 : 24)
+                    .padding(.vertical, 10)
+                Divider()
+            }
             HStack(alignment: .top, spacing: 0) {
                 // A phone has no room for the list of steps; the header names the current one.
                 if !narrow {
@@ -94,6 +107,16 @@ struct CalibrationWizardView: View {
     }
 
     // MARK: - Chrome
+
+    private var showsFeedback: Bool {
+        model.controllerTask != nil || model.lastError != nil || model.calibrationNote != nil
+    }
+
+    /// Motion and settings controls: power confirmed, unlocked, and no command still
+    /// waiting for the plotter's answer.
+    private var canAct: Bool {
+        model.canCalibrateMotion && model.controllerTask == nil
+    }
 
     /// An iPhone, or an iPad sharing its screen: no room for the list of steps.
     private var narrow: Bool {
@@ -293,7 +316,7 @@ struct CalibrationWizardView: View {
         VStack(alignment: .leading, spacing: 14) {
             stepTitle(
                 "Direction test",
-                "Park the carriage near the middle. Keep the pen raised. For each axis: jog 5 mm, then tap Moved correctly — or Flip if it went the wrong way, jog again, and confirm."
+                "Park the carriage near the middle. Keep the pen raised. For each axis: jog 5 mm, then tap Moved correctly — or Reversed if it went the wrong way. Penlift waits for the head to stop, changes the direction on the plotter and reads it back. Then jog again and confirm."
             )
             motionGateBanner
 
@@ -307,7 +330,7 @@ struct CalibrationWizardView: View {
                 HelpCard(
                     title: "Confirm each axis to continue",
                     message: !xDirectionOK && !yDirectionOK
-                        ? "Jog X, then tap “X moved correctly”. Repeat for Y. Flipping an axis clears its check — jog once more and confirm again."
+                        ? "Jog X, then tap “X moved correctly”. Repeat for Y. Reversing an axis clears its check — jog once more and confirm again."
                         : (!xDirectionOK
                            ? "X still needs confirmation: jog X +5 mm, then tap “X moved correctly”."
                            : "Y still needs confirmation: jog Y +5 mm, then tap “Y moved correctly”."),
@@ -320,12 +343,17 @@ struct CalibrationWizardView: View {
                     .font(.system(.subheadline, design: .rounded).weight(.semibold))
                 WrappingRow(spacing: 10) {
                     Button("Pen up") { model.penUp() }
-                        .disabled(!model.canCalibrateMotion)
+                        .disabled(!canAct)
                     Button("Jog X +5 mm") {
                         model.jogStep = 5
                         model.jog(dx: 5, dy: 0)
                     }
-                    .disabled(!model.canCalibrateMotion)
+                    .disabled(!canAct)
+                    Button("Jog X −5 mm") {
+                        model.jogStep = 5
+                        model.jog(dx: -5, dy: 0)
+                    }
+                    .disabled(!canAct)
                     Button("X moved correctly") { xDirectionOK = true }
                         .buttonStyle(.borderedProminent)
                         .tint(xDirectionOK ? Theme.ok : Theme.steel)
@@ -334,7 +362,7 @@ struct CalibrationWizardView: View {
                         model.flipAxisInvert(.x)
                         xDirectionOK = false
                     }
-                    .disabled(!model.canCalibrateMotion)
+                    .disabled(!canAct)
                 }
             }
 
@@ -346,7 +374,12 @@ struct CalibrationWizardView: View {
                         model.jogStep = 5
                         model.jog(dx: 0, dy: 5)
                     }
-                    .disabled(!model.canCalibrateMotion)
+                    .disabled(!canAct)
+                    Button("Jog Y −5 mm") {
+                        model.jogStep = 5
+                        model.jog(dx: 0, dy: -5)
+                    }
+                    .disabled(!canAct)
                     Button("Y moved correctly") { yDirectionOK = true }
                         .buttonStyle(.borderedProminent)
                         .tint(yDirectionOK ? Theme.ok : Theme.steel)
@@ -355,19 +388,28 @@ struct CalibrationWizardView: View {
                         model.flipAxisInvert(.y)
                         yDirectionOK = false
                     }
-                    .disabled(!model.canCalibrateMotion)
+                    .disabled(!canAct)
                 }
             }
 
-            Text(
-                "Controller $3 = \(model.machine.directionInvertMask)"
-                    + " · X \(model.machine.invertX ? "flipped" : "normal")"
-                    + " · Y \(model.machine.invertY ? "flipped" : "normal")"
-                    + (model.machine.invertZ ? " · Z flipped (pen lift)" : "")
-            )
-            .font(Theme.captionFont)
-            .foregroundStyle(Theme.inkMuted)
+            Text(directionCaption)
+                .font(Theme.captionFont)
+                .foregroundStyle(Theme.inkMuted)
         }
+        .onAppear {
+            // The caption and each reversal work from the plotter's own values.
+            if !model.controllerSettingsRead { model.refreshControllerSettingsLight() }
+        }
+    }
+
+    private var directionCaption: String {
+        guard model.controllerSettingsRead else {
+            return "The plotter's direction setting has not been read yet. It is read before anything is changed."
+        }
+        return "On the plotter now: X \(model.machine.invertX ? "reversed" : "normal")"
+            + " · Y \(model.machine.invertY ? "reversed" : "normal")"
+            + (model.machine.invertZ ? " · pen lift reversed" : "")
+            + " ($3 = \(model.machine.directionInvertMask))"
     }
 
     private func directionChecklistRow(axis: String, ok: Bool) -> some View {
@@ -434,7 +476,7 @@ struct CalibrationWizardView: View {
 
             HelpCard(
                 title: "If Home runs away from the switches",
-                message: "Hit Emergency Stop immediately. Jog invert ($3) and homing direction ($23) are separate — flipping axes for drawing does not fix seek direction. Use “Flip X/Y home dir” below, park near the middle, then try Home again.",
+                message: "Hit Emergency Stop immediately, then Unlock. Reversing an axis in the Direction test keeps Home seeking the same end, so a wrong end here means that axis's home direction ($23) is wrong. Use “Flip X/Y home dir” below, park near the middle, then try Home again.",
                 tone: .danger
             )
 
@@ -446,22 +488,22 @@ struct CalibrationWizardView: View {
 
             WrappingRow(spacing: 10) {
                 Button("Enable homing ($22=1)") { model.enableHomingSetting() }
-                    .disabled(!model.canCalibrateMotion)
+                    .disabled(!canAct)
                 Button("Flip X home dir ($23)") {
                     homingStarted = false
                     model.flipHomingDirection(.x)
                 }
-                .disabled(!model.canCalibrateMotion)
+                .disabled(!canAct)
                 Button("Flip Y home dir ($23)") {
                     homingStarted = false
                     model.flipHomingDirection(.y)
                 }
-                .disabled(!model.canCalibrateMotion)
+                .disabled(!canAct)
             }
 
             WrappingRow(spacing: 10) {
                 Button("Pen up") { model.penUp() }
-                    .disabled(!model.canCalibrateMotion)
+                    .disabled(!canAct)
                 Button("Home X/Y") {
                     // Do not mark success until the user confirms the seek was correct.
                     homingStarted = false
@@ -469,7 +511,7 @@ struct CalibrationWizardView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.steel)
-                .disabled(!model.canCalibrateMotion || endStopsIncomplete)
+                .disabled(!canAct || endStopsIncomplete)
                 EmergencyStopButton(compact: true)
             }
 
@@ -478,7 +520,7 @@ struct CalibrationWizardView: View {
                 .foregroundStyle(Theme.inkMuted)
 
             Toggle("Both axes sought the switches correctly (not the open end)", isOn: $homingStarted)
-                .disabled(!model.canCalibrateMotion)
+                .disabled(!canAct)
 
             if model.isAlarm {
                 HelpCard(
@@ -517,7 +559,7 @@ struct CalibrationWizardView: View {
             .frame(maxWidth: 220)
             WrappingRow(spacing: 10) {
                 Button("Pen up") { model.penUp() }
-                    .disabled(!model.canCalibrateMotion)
+                    .disabled(!canAct)
                 Button("Jog +step") {
                     model.jogStep = travelStep
                     switch measuringAxis {
@@ -525,7 +567,7 @@ struct CalibrationWizardView: View {
                     case .y: model.jog(dx: 0, dy: travelStep)
                     }
                 }
-                .disabled(!model.canCalibrateMotion)
+                .disabled(!canAct)
                 Button("Jog −step") {
                     model.jogStep = travelStep
                     switch measuringAxis {
@@ -533,7 +575,7 @@ struct CalibrationWizardView: View {
                     case .y: model.jog(dx: 0, dy: -travelStep)
                     }
                 }
-                .disabled(!model.canCalibrateMotion)
+                .disabled(!canAct)
             }
             WrappingRow {
                 Text("Safe X mm")
@@ -577,7 +619,7 @@ struct CalibrationWizardView: View {
             Toggle("Enable soft limits ($20=1) — only if Home just succeeded", isOn: $enableSoftLimits)
             Toggle("Also enable hard limits ($21=1) — optional", isOn: $enableHardLimits)
             Button(enableSoftLimits ? "Write travel + soft limits" : "Write travel (soft limits off)") {
-                model.enableHomingSetting()
+                // Homing ($22) is switched on in the same write.
                 model.applySafeTravelAndLimits(
                     travelX: travelX,
                     travelY: travelY,
@@ -587,7 +629,7 @@ struct CalibrationWizardView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.steel)
-            .disabled(!model.canCalibrateMotion || !homingStarted)
+            .disabled(!canAct || !homingStarted)
             if model.machine.softLimitsEnabled {
                 HelpCard(
                     title: "Soft limits on",
@@ -631,7 +673,7 @@ struct CalibrationWizardView: View {
                         model.penDown()
                     }
                 }
-                .disabled(!model.canCalibrateMotion)
+                .disabled(!canAct)
             } else {
                 WrappingRow {
                     Text("Up angle")
@@ -673,7 +715,7 @@ struct CalibrationWizardView: View {
                     model.jog(dx: 0, dy: 50)
                 }
             }
-            .disabled(!model.canCalibrateMotion)
+            .disabled(!canAct)
             WrappingRow {
                 Text("Measured X mm")
                 TextField("", text: $measuredX)
@@ -681,7 +723,6 @@ struct CalibrationWizardView: View {
                 Button("Apply X steps/mm") {
                     if let m = Double(measuredX) {
                         model.applyDistanceCalibration(axis: .x, commandedMm: 50, measuredMm: m)
-                        scaleApplied = true
                     }
                 }
             }
@@ -692,11 +733,10 @@ struct CalibrationWizardView: View {
                 Button("Apply Y steps/mm") {
                     if let m = Double(measuredY) {
                         model.applyDistanceCalibration(axis: .y, commandedMm: 50, measuredMm: m)
-                        scaleApplied = true
                     }
                 }
             }
-            .disabled(!model.canCalibrateMotion)
+            .disabled(!canAct)
             Text(String(
                 format: "Current steps/mm X %@ · Y %@",
                 fmtOpt(model.machine.stepsPerMmX),
@@ -705,6 +745,10 @@ struct CalibrationWizardView: View {
             .font(Theme.captionFont)
             .foregroundStyle(Theme.inkMuted)
             Toggle("Scale checked (or already accurate)", isOn: $scaleApplied)
+        }
+        .onChange(of: model.scaleCorrectionsConfirmed) { _ in
+            // Ticked once the plotter has read the new scale back, not on the tap.
+            scaleApplied = true
         }
     }
 
@@ -722,11 +766,11 @@ struct CalibrationWizardView: View {
                     oversizeRejected = result.oversizeRejected
                     model.loadJob(text: result.boundaryGCode, name: "Boundary-frame.gcode", isSVG: false)
                 }
-                .disabled(!model.canCalibrateMotion)
+                .disabled(!canAct)
                 Button("Trace boundary (Start)") {
                     model.startJob()
                 }
-                .disabled(!model.canCalibrateMotion || !boundaryReady || !oversizeRejected)
+                .disabled(!canAct || !boundaryReady || !oversizeRejected)
                 .help("Streams the raised-pen boundary rectangle already loaded")
             }
             if boundaryReady {
@@ -884,7 +928,7 @@ struct CalibrationWizardView: View {
         case .limits:
             return "Tap “Write travel…” after a successful Home (soft limits optional)."
         case .accuracy:
-            return scaleApplied ? nil : "Apply X/Y steps or check “Scale checked”."
+            return scaleApplied ? nil : "Apply X/Y steps and wait for the plotter to confirm, or check “Scale checked”."
         case .safety:
             return "Run the boundary + oversize check until oversize is rejected."
         default:

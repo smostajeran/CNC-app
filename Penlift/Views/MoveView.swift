@@ -44,6 +44,9 @@ struct MoveView: View {
                     )
                 }
 
+                // Homing and work zero wait for the plotter; errors use the window's alert.
+                ControllerFeedback(showsErrors: false)
+
                 GlassEffectContainer {
                     // Side by side where there is room; one above the other on a phone.
                     let panels = compact

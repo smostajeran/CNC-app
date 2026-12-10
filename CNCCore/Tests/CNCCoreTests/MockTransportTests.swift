@@ -2,9 +2,20 @@ import XCTest
 @testable import CNCCore
 
 final class MockTransport: GRBLTransport {
+    private let lock = NSLock()
+    private var _written: [Data] = []
+    private var _readQueue: [Data] = []
     var isOpen = false
-    var written: [Data] = []
-    var readQueue: [Data] = []
+
+    var written: [Data] {
+        get { lock.lock(); defer { lock.unlock() }; return _written }
+        set { lock.lock(); _written = newValue; lock.unlock() }
+    }
+
+    var readQueue: [Data] {
+        get { lock.lock(); defer { lock.unlock() }; return _readQueue }
+        set { lock.lock(); _readQueue = newValue; lock.unlock() }
+    }
 
     func open(path: String, baudRate: Int) throws {
         isOpen = true
@@ -15,24 +26,26 @@ final class MockTransport: GRBLTransport {
     }
 
     func write(_ data: Data) throws {
-        written.append(data)
+        lock.lock(); defer { lock.unlock() }
+        _written.append(data)
         let text = String(data: data, encoding: .utf8) ?? ""
         if text.contains("$I") {
-            readQueue.append(Data("[VER:1.1f.20190825:].\nok\n".utf8))
+            _readQueue.append(Data("[VER:1.1f.20190825:].\nok\n".utf8))
         } else if text.contains("$$") {
-            readQueue.append(Data("$100=80.000\n$130=390.000\n$131=200.000\nok\n".utf8))
+            _readQueue.append(Data("$100=80.000\n$130=390.000\n$131=200.000\nok\n".utf8))
         } else if data == Data([GRBLRealtime.softReset]) {
-            readQueue.append(Data("Grbl 1.1f ['$' for help]\n".utf8))
+            _readQueue.append(Data("Grbl 1.1f ['$' for help]\n".utf8))
         } else if data == Data([GRBLRealtime.status]) {
-            readQueue.append(Data("<Idle|MPos:0.000,0.000,0.000|WCO:0.000,0.000,0.000|FS:0,0>\n".utf8))
+            _readQueue.append(Data("<Idle|MPos:0.000,0.000,0.000|WCO:0.000,0.000,0.000|FS:0,0>\n".utf8))
         } else if text.hasSuffix("\n") {
-            readQueue.append(Data("ok\n".utf8))
+            _readQueue.append(Data("ok\n".utf8))
         }
     }
 
     func read(maxLength: Int, timeout: TimeInterval) throws -> Data {
-        if readQueue.isEmpty { return Data() }
-        return readQueue.removeFirst()
+        lock.lock(); defer { lock.unlock() }
+        if _readQueue.isEmpty { return Data() }
+        return _readQueue.removeFirst()
     }
 }
 

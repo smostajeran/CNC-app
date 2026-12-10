@@ -41,11 +41,35 @@ enum WorkspaceSnapshots {
         }
         if removal.isEmpty { print("artwork removal rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
+
+        // The calibration wizard, drawn at the moment the simulated plotter confirms a
+        // reversed axis.
+        var wizardDrawn = true
+        let calibration = await CalibrationRehearsal.run { model in
+            let wizard = CalibrationWizardView(startingAt: 2)
+                .environmentObject(model)
+                .background(Color.white)
+                .environment(\.colorScheme, .light)
+            wizardDrawn = await write(
+                AnyView(wizard), "t05-calibration-axis-reversed-860x720",
+                CGSize(width: 860, height: 720), directory
+            )
+        }
+        ok = ok && wizardDrawn
+        for failure in calibration {
+            FileHandle.standardError.write(Data("Calibration rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if calibration.isEmpty { print("calibration rehearsal passed") }
         return ok
     }
 
     private static func write(_ model: AppModel, _ name: String, _ size: CGSize, _ directory: URL) async -> Bool {
-        let host = NSHostingView(rootView: SnapshotFrame(model: model))
+        await write(AnyView(SnapshotFrame(model: model)), name, size, directory)
+    }
+
+    private static func write(_ view: AnyView, _ name: String, _ size: CGSize, _ directory: URL) async -> Bool {
+        let host = NSHostingView(rootView: view)
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),

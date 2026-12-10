@@ -175,6 +175,24 @@ public final class CommandCoordinator: @unchecked Sendable {
         try client.setSetting(key, value: value)
     }
 
+    /// Writes settings and returns them as the plotter reads them back.
+    public func writeSettings(_ changes: [(key: String, value: Double)]) throws -> [String: Double] {
+        try requireManual()
+        return try client.writeSettings(changes)
+    }
+
+    /// Reverses or sets one axis's direction on the plotter, keeping Home at the same end.
+    public func setDirectionInverted(axisBit: Int, inverted: Bool? = nil) throws -> GRBLDirectionChange {
+        try requireManual()
+        return try client.setDirectionInverted(axisBit: axisBit, inverted: inverted)
+    }
+
+    /// Reverses which end Home seeks on one axis.
+    public func flipHomingDirection(axisBit: Int) throws -> [String: Double] {
+        try requireManual()
+        return try client.flipHomingDirection(axisBit: axisBit)
+    }
+
     /// Recovery-only: turn soft limits off so Unlock is not immediately re-tripped.
     public func disableSoftLimitsForRecovery() throws {
         try requireConnected()
@@ -195,10 +213,11 @@ public final class CommandCoordinator: @unchecked Sendable {
         clearControllerOwnedBusy()
     }
 
-    /// Home X/Y to the physical end switches via GRBL `$H`.
-    public func homeXY(machine: MachineProfile) throws {
+    /// Home X/Y to the physical end switches via GRBL `$H`. Returns when the plotter
+    /// reports the cycle complete, and throws when it fails or is stopped.
+    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240) throws {
         try requireManual()
-        try client.homeXY(machine: machine)
+        try client.homeXY(machine: machine, timeout: timeout)
     }
 
     /// Always allowed — emergency / hold / status / unlock recovery.

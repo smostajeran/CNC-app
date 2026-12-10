@@ -3,13 +3,39 @@ import Foundation
 public enum GRBLClientError: Error, LocalizedError, Equatable {
     case unlockFailed(String)
     case commandTimeout(String)
-    case settingRejected(String)
+    /// Another exchange with the plotter is still running, so nothing was sent.
+    case busy(String)
+    /// The plotter is moving, paused or in a state that refuses the command, so nothing was sent.
+    case notReady(String)
+    /// The plotter answered `error:N`.
+    case rejected(command: String, reply: String)
+    /// The plotter raised `ALARM:N` while the command was running.
+    case alarm(command: String, reply: String)
+    /// The plotter restarted before it answered.
+    case interrupted(String)
+    /// The plotter accepted a setting but reads back a different value.
+    case notApplied(String)
 
     public var errorDescription: String? {
         switch self {
         case .unlockFailed(let detail): return detail
         case .commandTimeout(let detail): return detail
-        case .settingRejected(let detail): return detail
+        case .busy(let detail): return detail
+        case .notReady(let detail): return detail
+        case .rejected(let command, let reply):
+            return "The plotter refused “\(command)”. \(GRBLCodes.describe(reply))"
+        case .alarm(let command, let reply):
+            return "\(GRBLCodes.describe(reply)) It happened during “\(command)”."
+        case .interrupted(let detail): return detail
+        case .notApplied(let detail): return detail
+        }
+    }
+
+    /// The number of the `error:N` or `ALARM:N` reply behind this error.
+    public var code: Int? {
+        switch self {
+        case .rejected(_, let reply), .alarm(_, let reply): return GRBLCodes.number(in: reply)
+        default: return nil
         }
     }
 }
@@ -24,21 +50,80 @@ public protocol GRBLTransport: AnyObject {
 
 extension SerialPort: GRBLTransport {}
 
+/// The outcome of `setDirectionInverted`: the plotter's settings as read back afterwards.
+public struct GRBLDirectionChange: Equatable, Sendable {
+    public var settings: [String: Double]
+    /// False when the plotter already had the wanted direction and nothing was written.
+    public var changed: Bool
+    /// The homing direction bit was flipped with it, so Home seeks the same end as before.
+    public var homingDirectionFollowed: Bool
+}
+
 /// High-level GRBL session over a serial transport.
+///
+/// Two kinds of traffic share the link:
+///
+/// - Lines sent with `sendLine` (jog, pen moves, a job's G-code). They return at once and
+///   their replies arrive later, on the poll timer.
+/// - Conversations: a command whose reply decides what happens next (a setting, `$$`,
+///   homing, unlock). A conversation owns the incoming data from start to finish, first
+///   waits for the replies still owed to earlier lines, and where the plotter would
+///   refuse the command while moving, waits for it to stand still.
+///
+/// Only one conversation runs at a time, and `sendLine` is refused while one is running,
+/// so a reply is never credited to the wrong command. Realtime bytes (status request,
+/// feed hold, reset) always pass.
 public final class GRBLClient: @unchecked Sendable {
     private let transport: GRBLTransport
     private let queue = DispatchQueue(label: "cnc.grbl.client")
-    private var readBuffer = Data()
     private var pollTimer: DispatchSourceTimer?
-    private var lineWaiters: [CheckedContinuation<String, Never>] = []
 
-    public private(set) var connectionState: GRBLConnectionState = .disconnected
-    public private(set) var lastStatus = GRBLStatus()
-    public private(set) var consoleLines: [String] = []
+    /// Held by whoever reads the transport: the poll timer for one read, a conversation
+    /// for its whole length. `readBuffer` is only touched with it held.
+    private let readLock = NSLock()
+    private var readBuffer = Data()
+
+    /// Makes "is a conversation running?" and writing a line a single step.
+    private let writeLock = NSLock()
+    private var conversationLabel: String?
+
+    private let stateLock = NSLock()
+    private var _connectionState: GRBLConnectionState = .disconnected
+    private var _lastStatus = GRBLStatus()
+    private var _consoleLines: [String] = []
+    /// Lines sent with `sendLine` whose `ok` or `error:N` has not arrived yet, oldest first.
+    private var awaitingReply: [String] = []
+    private var closing = false
+    /// Counts resets: the ones sent from here and the plotter's own restarts.
+    private var resetCount = 0
+    /// `resetCount` when the running conversation began. Only its holder touches it.
+    private var conversationResetCount = 0
+
+    public var connectionState: GRBLConnectionState {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _connectionState
+    }
+
+    public var lastStatus: GRBLStatus {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _lastStatus
+    }
+
+    public var consoleLines: [String] {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _consoleLines
+    }
+
     public var onConsole: ((String) -> Void)?
     public var onStatus: ((GRBLStatus) -> Void)?
     public var onConnectionChange: ((GRBLConnectionState) -> Void)?
     public var onLine: ((String) -> Void)?
+    /// The plotter answered `error:N` to a line sent with `sendLine`. The first argument
+    /// is the line it refused, when that is known.
+    public var onCommandRejected: ((String?, String) -> Void)?
+
+    /// How long a command that needs the plotter at rest waits for it to stop moving.
+    public var standstillTimeout: TimeInterval = 15
 
     public init(transport: GRBLTransport = SerialPort()) {
         self.transport = transport
@@ -46,6 +131,10 @@ public final class GRBLClient: @unchecked Sendable {
 
     public func connect(path: String, baudRate: Int = 115_200) throws {
         setConnection(.connecting)
+        stateLock.lock()
+        closing = false
+        awaitingReply.removeAll()
+        stateLock.unlock()
         do {
             try transport.open(path: path, baudRate: baudRate)
         } catch {
@@ -56,25 +145,44 @@ public final class GRBLClient: @unchecked Sendable {
         // Opening a USB serial port resets the Nano; wait out its bootloader. A network
         // bridge keeps its own serial port open, so nothing resets.
         Thread.sleep(forTimeInterval: PlotterEndpoint.isEndpoint(path) ? 0.3 : 2.0)
-        try softReset()
-        Thread.sleep(forTimeInterval: 0.4)
-        _ = try drain(timeout: 0.5)
+        readLock.lock()
+        defer { readLock.unlock() }
+        readBuffer.removeAll()
+        do {
+            try softReset()
+            Thread.sleep(forTimeInterval: 0.4)
+            _ = try drain(timeout: 0.5)
+        } catch {
+            transport.close()
+            setConnection(.fault(error.localizedDescription))
+            throw error
+        }
         setConnection(.connected)
         startPolling()
     }
 
     public func disconnect() {
         stopPolling()
+        stateLock.lock()
+        closing = true
+        awaitingReply.removeAll()
+        stateLock.unlock()
         transport.close()
         setConnection(.disconnected)
     }
 
+    /// Sends a line without waiting for its reply.
+    ///
+    /// Refused while a conversation is running: the reply could not be told apart from
+    /// the conversation's own.
     public func sendLine(_ line: String) throws {
         guard transport.isOpen else { throw SerialPortError.notOpen }
-        let payload = line.hasSuffix("\n") ? line : line + "\n"
-        appendConsole("> \(line)")
-        guard let data = payload.data(using: .utf8) else { throw SerialPortError.writeFailed }
-        try transport.write(data)
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        if let label = conversationLabel {
+            throw GRBLClientError.busy(Self.busyMessage(label))
+        }
+        try writeLine(line, awaitReply: true)
     }
 
     public func sendRealtime(_ byte: UInt8) throws {
@@ -84,6 +192,11 @@ public final class GRBLClient: @unchecked Sendable {
 
     public func softReset() throws {
         try sendRealtime(GRBLRealtime.softReset)
+        // A reset empties the plotter's buffers: nothing sent before it will be answered.
+        stateLock.lock()
+        awaitingReply.removeAll()
+        resetCount += 1
+        stateLock.unlock()
         appendConsole("> <soft-reset>")
     }
 
@@ -106,64 +219,86 @@ public final class GRBLClient: @unchecked Sendable {
     /// If the controller is already in Alarm (typical after E-Stop → ALARM:3), send `$X`
     /// first — another soft-reset only re-locks the machine. Soft-reset then `$X` is used
     /// when the buffer may be stuck and Alarm is not already reported.
-    /// Polling is paused so drain/`ok` collection cannot race the status timer.
     public func unlock() throws {
-        stopPolling()
-        defer { startPolling() }
+        try conversation("unlocking", wait: 4.0) {
+            if lastStatus.activity == .alarm {
+                if try sendUnlockAndConfirm() { return }
+            }
 
-        let alreadyAlarm = lastStatus.state.localizedCaseInsensitiveContains("alarm")
-        if alreadyAlarm {
-            if try sendUnlockAndConfirm() { return }
-        }
-
-        try softReset()
-        Thread.sleep(forTimeInterval: 0.4)
-        _ = try drain(timeout: 0.35)
-        guard try sendUnlockAndConfirm() else {
-            throw GRBLClientError.unlockFailed(
-                "Controller did not leave Alarm after $X. Check the connection and power, then try Unlock again."
-            )
+            try softReset()
+            Thread.sleep(forTimeInterval: 0.4)
+            _ = try drain(timeout: 0.35)
+            continueAfterOwnReset()
+            guard try sendUnlockAndConfirm() else {
+                throw GRBLClientError.unlockFailed(
+                    "Controller did not leave Alarm after $X. Check the connection and power, then try Unlock again."
+                )
+            }
         }
     }
 
     /// Returns true when `$X` is accepted and a fresh status (if any) is not Alarm.
     private func sendUnlockAndConfirm() throws -> Bool {
-        try sendLine("$X")
-        let response = try collectUntilOk(timeout: 2.5, requireOk: true)
-        let lower = response.lowercased()
-        if lower.contains("error:") {
-            throw GRBLClientError.unlockFailed("Unlock rejected: \(response)")
+        do {
+            try ask("$X", timeout: 2.5)
+        } catch GRBLClientError.rejected(_, let reply) {
+            throw GRBLClientError.unlockFailed("Unlock rejected: \(GRBLCodes.describe(reply))")
         }
         try requestStatus()
-        Thread.sleep(forTimeInterval: 0.1)
-        let drained = try drain(timeout: 0.25)
-        if drained.contains("<") {
-            return !lastStatus.state.localizedCaseInsensitiveContains("alarm")
+        if let status = try nextStatus(within: 0.35) {
+            return status.activity != .alarm
         }
         // `$X` ok with no status report yet — treat as unlocked (E-Stop ALARM:3 case).
-        if lastStatus.state.localizedCaseInsensitiveContains("alarm") {
-            lastStatus = GRBLStatus(
+        stateLock.lock()
+        let stale = _lastStatus
+        var patched: GRBLStatus?
+        if stale.activity == .alarm {
+            let idle = GRBLStatus(
                 state: "Idle",
-                mpos: lastStatus.mpos,
-                wpos: lastStatus.wpos,
-                wco: lastStatus.wco,
-                sawMPos: lastStatus.sawMPos,
-                sawWPos: lastStatus.sawWPos,
-                sawWCO: lastStatus.sawWCO,
-                pins: lastStatus.pins,
-                raw: lastStatus.raw
+                mpos: stale.mpos,
+                wpos: stale.wpos,
+                wco: stale.wco,
+                sawMPos: stale.sawMPos,
+                sawWPos: stale.sawWPos,
+                sawWCO: stale.sawWCO,
+                pins: stale.pins,
+                raw: stale.raw
             )
-            onStatus?(lastStatus)
+            _lastStatus = idle
+            patched = idle
         }
+        stateLock.unlock()
+        if let patched { onStatus?(patched) }
         return true
     }
 
-    /// Home X and Y against the machine end switches (GRBL `$H`).
-    /// Lifts the pen first so the tip clears the bed while the gantry seeks the limits.
-    public func homeXY(machine: MachineProfile) throws {
-        try penUp(machine)
-        try sendLine("$H")
-        appendConsole("--- Homing X/Y ($H) — seeking end switches ---")
+    /// Home X and Y against the machine end switches (GRBL `$H`), and wait for the result.
+    ///
+    /// Waits for the plotter to stand still, lifts the pen and waits for that move to end
+    /// (homing clears the plotter's queue, so a lift still queued would be lost), then
+    /// sends `$H`. Returns once the plotter reports the cycle complete. Throws when the
+    /// plotter refuses, raises an alarm, restarts, or does not finish within `timeout`.
+    ///
+    /// In Alarm the pen is not lifted: a locked plotter refuses every move but homing.
+    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240) throws {
+        try conversation("homing") {
+            let activity = try waitUntilStill(timeout: max(standstillTimeout, 20))
+            if activity != .alarm {
+                try ask("G90 G0 Z\(fmt(machine.penUpZ))", timeout: 5)
+                if try waitUntilStill(timeout: max(standstillTimeout, 20)) == nil {
+                    // No status reports to go by: give the lift time to finish.
+                    Thread.sleep(forTimeInterval: 1.0)
+                }
+            }
+            appendConsole("--- Homing X/Y ($H) — seeking end switches ---")
+            do {
+                try ask("$H", timeout: timeout)
+            } catch GRBLClientError.commandTimeout {
+                throw GRBLClientError.commandTimeout(
+                    "Homing did not finish within \(Int(timeout)) seconds. If the head is still moving, press Emergency Stop."
+                )
+            }
+        }
     }
 
     public func halt() throws {
@@ -198,17 +333,12 @@ public final class GRBLClient: @unchecked Sendable {
     /// Waits for `ok` and refreshes status so WPos/WCO are visible to the host.
     /// Fire-and-forget G10 left the UI on stale MPos and looked like “home never set”.
     public func setWorkZero() throws {
-        stopPolling()
-        defer { startPolling() }
-        try sendLine("G10 L20 P1 X0 Y0")
-        let response = try collectUntilOk(timeout: 2.0, requireOk: true)
-        let lower = response.lowercased()
-        if lower.contains("error:") {
-            throw GRBLClientError.settingRejected("G10 L20 work zero rejected: \(response)")
+        try conversation("setting work zero") {
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            try ask("G10 L20 P1 X0 Y0", timeout: 3.0)
+            try requestStatus()
+            _ = try nextStatus(within: 0.35)
         }
-        try requestStatus()
-        Thread.sleep(forTimeInterval: 0.1)
-        _ = try drain(timeout: 0.25)
     }
 
     /// Pen up, then rapid to work origin.
@@ -218,42 +348,141 @@ public final class GRBLClient: @unchecked Sendable {
     }
 
     /// Write a GRBL `$` setting (e.g. `$100=80`) and wait for `ok`.
-    /// Waiting is required so a lagged `ok` cannot be consumed as acknowledgement of a later job line.
+    ///
+    /// GRBL refuses settings while it is moving, so this first waits for it to stand still.
     public func setSetting(_ key: String, value: Double) throws {
-        stopPolling()
-        defer { startPolling() }
-        let name = key.hasPrefix("$") ? key : "$\(key)"
-        try sendLine("\(name)=\(fmt(value))")
-        let response = try collectUntilOk(timeout: 2.0, requireOk: true)
-        let lower = response.lowercased()
-        if lower.contains("error:") {
-            throw GRBLClientError.settingRejected("\(name)=\(fmt(value)) rejected: \(response)")
+        try conversation("saving a setting") {
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            try write(setting: key, value: value)
         }
     }
 
     /// Soft max travel in mm (`$130` / `$131`).
     public func applyTravelLimits(x: Double, y: Double) throws {
-        try setSetting("$130", value: x)
-        try setSetting("$131", value: y)
+        try conversation("saving travel limits") {
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            try write(setting: "$130", value: x)
+            try write(setting: "$131", value: y)
+        }
     }
 
     /// Steps per mm (`$100` / `$101`).
     public func applyStepsPerMm(x: Double?, y: Double?) throws {
-        if let x { try setSetting("$100", value: x) }
-        if let y { try setSetting("$101", value: y) }
+        try conversation("saving steps per mm") {
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            if let x { try write(setting: "$100", value: x) }
+            if let y { try write(setting: "$101", value: y) }
+        }
     }
 
     /// Write steps/mm, then read `$$` back and return the confirmed values.
     public func applyStepsPerMmWithReadback(x: Double?, y: Double?) throws -> (x: Double?, y: Double?) {
-        stopPolling()
-        defer { startPolling() }
-        try applyStepsPerMm(x: x, y: y)
-        Thread.sleep(forTimeInterval: 0.15)
-        _ = try drain(timeout: 0.2)
-        try sendLine("$$")
-        let text = try collectUntilOk(timeout: 3.0)
-        let settings = GRBLProbeResult.parseSettings(text)
-        return (settings["$100"], settings["$101"])
+        try conversation("saving steps per mm") { () throws -> (x: Double?, y: Double?) in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            if let x { try write(setting: "$100", value: x) }
+            if let y { try write(setting: "$101", value: y) }
+            let settings = try askSettings()
+            return (settings["$100"], settings["$101"])
+        }
+    }
+
+    /// Writes settings, reads `$$` back and checks that each one took.
+    ///
+    /// Returns the settings as the plotter now reports them. Throws `notApplied` when a
+    /// value reads back different from what was written.
+    public func writeSettings(_ changes: [(key: String, value: Double)]) throws -> [String: Double] {
+        try conversation("saving settings") { () throws -> [String: Double] in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            for change in changes {
+                try write(setting: change.key, value: change.value)
+            }
+            let settings = try askSettings()
+            for change in changes {
+                let name = Self.settingName(change.key)
+                try verify(settings, name, equals: change.value)
+            }
+            return settings
+        }
+    }
+
+    /// Reverses, or sets, the direction of one axis (`$3`), working from the plotter's own
+    /// value rather than a remembered one, so the other axes are never touched.
+    ///
+    /// - Parameters:
+    ///   - axisBit: 0 for X, 1 for Y, 2 for Z.
+    ///   - inverted: the wanted state of the bit, or nil to reverse whatever it is now.
+    ///   - keepHomeEnd: also flip the axis's homing direction bit (`$23`). The motor's
+    ///     real direction is the commanded one combined with `$3`, so reversing `$3` alone
+    ///     would send Home to the opposite end, away from the switch.
+    ///
+    /// Both values are read back afterwards. If either write fails, the direction is put
+    /// back, so the two settings never end up half changed.
+    public func setDirectionInverted(
+        axisBit: Int,
+        inverted: Bool? = nil,
+        keepHomeEnd: Bool = true
+    ) throws -> GRBLDirectionChange {
+        try conversation("reversing an axis") { () throws -> GRBLDirectionChange in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            let before = try askSettings()
+            guard let oldDirection = before["$3"].map({ Int($0) }) else {
+                throw GRBLClientError.notApplied(
+                    "The plotter did not report its direction setting ($3), so nothing was changed."
+                )
+            }
+            let bit = 1 << axisBit
+            let isInverted = oldDirection & bit != 0
+            if let inverted, inverted == isInverted {
+                return GRBLDirectionChange(settings: before, changed: false, homingDirectionFollowed: false)
+            }
+            let newDirection = oldDirection ^ bit
+            let oldHoming = before["$23"].map { Int($0) }
+            let newHoming: Int?
+            if keepHomeEnd, let oldHoming {
+                newHoming = oldHoming ^ bit
+            } else {
+                newHoming = nil
+            }
+
+            try write(setting: "$3", value: Double(newDirection))
+            do {
+                if let newHoming { try write(setting: "$23", value: Double(newHoming)) }
+                let after = try askSettings()
+                try verify(after, "$3", equals: Double(newDirection))
+                if let newHoming { try verify(after, "$23", equals: Double(newHoming)) }
+                return GRBLDirectionChange(
+                    settings: after,
+                    changed: true,
+                    homingDirectionFollowed: newHoming != nil
+                )
+            } catch {
+                appendConsole("--- Putting direction ($3) back to \(oldDirection) ---")
+                try? write(setting: "$3", value: Double(oldDirection))
+                if let oldHoming, newHoming != nil {
+                    try? write(setting: "$23", value: Double(oldHoming))
+                }
+                throw error
+            }
+        }
+    }
+
+    /// Reverses which end Home seeks on one axis (`$23`), from the plotter's own value,
+    /// and reads it back. Returns the settings as the plotter now reports them.
+    public func flipHomingDirection(axisBit: Int) throws -> [String: Double] {
+        try conversation("changing the home direction") { () throws -> [String: Double] in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            let before = try askSettings()
+            guard let old = before["$23"].map({ Int($0) }) else {
+                throw GRBLClientError.notApplied(
+                    "The plotter did not report its homing direction ($23), so nothing was changed."
+                )
+            }
+            let wanted = old ^ (1 << axisBit)
+            try write(setting: "$23", value: Double(wanted))
+            let after = try askSettings()
+            try verify(after, "$23", equals: Double(wanted))
+            return after
+        }
     }
 
     /// Brief pen-down mark on paper, then lift (for calibration dots).
@@ -264,42 +493,266 @@ public final class GRBLClient: @unchecked Sendable {
     }
 
     public func probe() throws -> GRBLProbeResult {
-        stopPolling()
-        defer { startPolling() }
+        try conversation("reading the firmware", wait: 4.0) { () throws -> GRBLProbeResult in
+            try softReset()
+            Thread.sleep(forTimeInterval: 0.5)
+            let banner = try drain(timeout: 0.8)
+            continueAfterOwnReset()
 
-        try softReset()
-        Thread.sleep(forTimeInterval: 0.5)
-        let banner = try drain(timeout: 0.8)
+            let build = try ask("$I", timeout: 2.0).joined(separator: "\n")
+            let settingsText = try ask("$$", timeout: 3.0).joined(separator: "\n")
 
-        try sendLine("$I")
-        let build = try collectUntilOk(timeout: 2.0)
-
-        try sendLine("$$")
-        let settingsText = try collectUntilOk(timeout: 3.0)
-
-        let result = GRBLProbeResult(
-            buildInfo: build,
-            settingsText: settingsText,
-            settings: GRBLProbeResult.parseSettings(settingsText),
-            banner: banner
-        )
-        appendConsole(result.buildInfo)
-        appendConsole(result.settingsText)
-        return result
+            return GRBLProbeResult(
+                buildInfo: build,
+                settingsText: settingsText,
+                settings: GRBLProbeResult.parseSettings(settingsText),
+                banner: banner
+            )
+        }
     }
 
     /// Read `$$` only — no soft-reset. Safe during an open calibration wizard.
+    /// Waits for the plotter to stand still first: it refuses `$$` while moving.
     public func readSettings() throws -> [String: Double] {
-        stopPolling()
-        defer { startPolling() }
-        _ = try drain(timeout: 0.15)
-        try sendLine("$$")
-        let text = try collectUntilOk(timeout: 3.0)
-        appendConsole(text)
+        try conversation("reading settings") { () throws -> [String: Double] in
+            _ = try waitUntilStill(timeout: standstillTimeout)
+            return try askSettings()
+        }
+    }
+
+    // MARK: - Conversations
+
+    private static func busyMessage(_ label: String) -> String {
+        "The plotter is busy (\(label)). Try again when it has finished."
+    }
+
+    /// Runs `body` as the only reader of the link. Lines from `sendLine` are refused
+    /// meanwhile, and the replies still owed to earlier lines are collected first.
+    private func conversation<T>(
+        _ label: String,
+        wait: TimeInterval = 1.5,
+        _ body: () throws -> T
+    ) throws -> T {
+        guard transport.isOpen else { throw SerialPortError.notOpen }
+        guard readLock.lock(before: Date().addingTimeInterval(wait)) else {
+            writeLock.lock()
+            let running = conversationLabel
+            writeLock.unlock()
+            throw GRBLClientError.busy(Self.busyMessage(running ?? "another command"))
+        }
+        defer { readLock.unlock() }
+        writeLock.lock()
+        conversationLabel = label
+        writeLock.unlock()
+        defer {
+            writeLock.lock()
+            conversationLabel = nil
+            writeLock.unlock()
+        }
+        conversationResetCount = currentResetCount
+        try settle()
+        return try body()
+    }
+
+    private var currentResetCount: Int {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return resetCount
+    }
+
+    /// A reset, from Emergency Stop or the plotter itself, ends the conversation: what it
+    /// was about to send must not start new motion after a stop.
+    private func ensureNotReset() throws {
+        guard currentResetCount == conversationResetCount else {
+            throw GRBLClientError.interrupted("The plotter was reset, so the command was abandoned.")
+        }
+    }
+
+    /// For a conversation that resets the plotter itself, once the restart has been read.
+    private func continueAfterOwnReset() {
+        conversationResetCount = currentResetCount
+    }
+
+    /// Collects the replies owed to lines sent before the conversation began.
+    private func settle(timeout: TimeInterval = 1.0) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while pendingReplies > 0 {
+            guard try nextLine(until: deadline, mine: false) != nil else { break }
+        }
+        // Whatever is still unanswered is given up on, so it cannot be confused with the
+        // reply to the conversation's own command.
+        stateLock.lock()
+        awaitingReply.removeAll()
+        stateLock.unlock()
+    }
+
+    private var pendingReplies: Int {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return awaitingReply.count
+    }
+
+    /// Sends a line and waits for its `ok`. Returns the lines that came before it.
+    @discardableResult
+    private func ask(_ line: String, timeout: TimeInterval) throws -> [String] {
+        try ensureNotReset()
+        try writeLine(line, awaitReply: false)
+        var deadline = Date().addingTimeInterval(timeout)
+        var lines: [String] = []
+        var alarm: String?
+        while let reply = try nextLine(until: deadline, mine: true) {
+            if reply == "ok" {
+                if let alarm { throw GRBLClientError.alarm(command: line, reply: alarm) }
+                return lines
+            }
+            if reply.hasPrefix("error:") {
+                throw GRBLClientError.rejected(command: line, reply: reply)
+            }
+            if reply.hasPrefix("ALARM:") {
+                // GRBL usually follows a failed cycle with `ok`; don't wait long for it.
+                alarm = reply
+                deadline = min(deadline, Date().addingTimeInterval(0.5))
+                continue
+            }
+            if reply.hasPrefix("Grbl ") {
+                if let alarm { throw GRBLClientError.alarm(command: line, reply: alarm) }
+                throw GRBLClientError.interrupted("The plotter restarted before it answered “\(line)”.")
+            }
+            if GRBLStatus.parse(reply) == nil {
+                lines.append(reply)
+            }
+        }
+        if let alarm { throw GRBLClientError.alarm(command: line, reply: alarm) }
+        throw GRBLClientError.commandTimeout(
+            "The plotter did not answer “\(line)” within \(Self.seconds(timeout)) seconds."
+        )
+    }
+
+    private func askSettings() throws -> [String: Double] {
+        let text = try ask("$$", timeout: 3.0).joined(separator: "\n")
         return GRBLProbeResult.parseSettings(text)
     }
 
+    private static func settingName(_ key: String) -> String {
+        key.hasPrefix("$") ? key : "$\(key)"
+    }
+
+    private func write(setting key: String, value: Double) throws {
+        try ask("\(Self.settingName(key))=\(fmt(value))", timeout: 3.0)
+    }
+
+    private func verify(_ settings: [String: Double], _ name: String, equals wanted: Double) throws {
+        guard let got = settings[name] else {
+            throw GRBLClientError.notApplied(
+                "The plotter did not report \(name) after it was changed, so the change is not confirmed."
+            )
+        }
+        // GRBL stores single-precision values and prints three decimals.
+        let tolerance = max(0.002, abs(wanted) * 0.000_01)
+        guard abs(got - wanted) <= tolerance else {
+            throw GRBLClientError.notApplied(
+                "The plotter kept \(name)=\(fmt(got)) instead of \(fmt(wanted))."
+            )
+        }
+    }
+
+    /// Waits until the plotter reports that it is standing still.
+    ///
+    /// Idle has to be reported twice in a row, so a move that is queued but has not started
+    /// is not mistaken for rest. Returns `.idle` or `.alarm`, or nil when the plotter does
+    /// not answer status requests at all, in which case the command's own reply decides.
+    @discardableResult
+    private func waitUntilStill(timeout: TimeInterval) throws -> GRBLActivity? {
+        let deadline = Date().addingTimeInterval(timeout)
+        var idleReports = 0
+        var unanswered = 0
+        while Date() < deadline {
+            try ensureNotReset()
+            try requestStatus()
+            guard let status = try nextStatus(within: 0.4) else {
+                unanswered += 1
+                if unanswered >= 3 { return nil }
+                continue
+            }
+            unanswered = 0
+            switch status.activity {
+            case .idle:
+                idleReports += 1
+                if idleReports >= 2 { return .idle }
+            case .alarm:
+                return .alarm
+            case .moving:
+                idleReports = 0
+            case .held:
+                throw GRBLClientError.notReady(
+                    "The plotter is paused part-way through a move. Resume or stop it, then try again."
+                )
+            case .other:
+                throw GRBLClientError.notReady(
+                    "The plotter reports “\(status.state)” and cannot take this command now."
+                )
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        throw GRBLClientError.notReady(
+            "The plotter is still moving. Wait for it to stop, then try again."
+        )
+    }
+
+    private func nextStatus(within timeout: TimeInterval) throws -> GRBLStatus? {
+        let deadline = Date().addingTimeInterval(timeout)
+        while let line = try nextLine(until: deadline, mine: false) {
+            if let status = GRBLStatus.parse(line) { return status }
+        }
+        return nil
+    }
+
+    private func drain(timeout: TimeInterval) throws -> String {
+        let deadline = Date().addingTimeInterval(timeout)
+        var lines: [String] = []
+        while let line = try nextLine(until: deadline, mine: false) {
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The next line from the plotter, waiting until `deadline` for one. Only for the
+    /// holder of `readLock`. `mine` marks a reply to the conversation's own command.
+    private func nextLine(until deadline: Date, mine: Bool) throws -> String? {
+        while true {
+            while let line = popLine() {
+                guard !line.isEmpty else { continue }
+                handleIncoming(line, mine: mine)
+                return line
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { return nil }
+            let data = try transport.read(maxLength: 4096, timeout: min(0.05, remaining))
+            if data.isEmpty {
+                // A transport that returns at once with nothing must not spin the CPU.
+                Thread.sleep(forTimeInterval: 0.002)
+            } else {
+                readBuffer.append(data)
+            }
+        }
+    }
+
     // MARK: - Internals
+
+    private func writeLine(_ line: String, awaitReply: Bool) throws {
+        guard transport.isOpen else { throw SerialPortError.notOpen }
+        let payload = line.hasSuffix("\n") ? line : line + "\n"
+        guard let data = payload.data(using: .utf8) else { throw SerialPortError.writeFailed }
+        appendConsole("> \(line)")
+        if awaitReply {
+            stateLock.lock()
+            awaitingReply.append(line)
+            // A plotter that has stopped answering must not grow this without end.
+            if awaitingReply.count > 256 {
+                awaitingReply.removeFirst(awaitingReply.count - 256)
+            }
+            stateLock.unlock()
+        }
+        try transport.write(data)
+    }
 
     private func startPolling() {
         stopPolling()
@@ -318,15 +771,22 @@ public final class GRBLClient: @unchecked Sendable {
     }
 
     private func poll() {
+        // A conversation is reading: it handles everything that arrives.
+        guard readLock.try() else { return }
+        defer { readLock.unlock() }
         do {
             let chunk = try transport.read(maxLength: 4096, timeout: 0.0)
-            guard !chunk.isEmpty else { return }
-            readBuffer.append(chunk)
+            if !chunk.isEmpty { readBuffer.append(chunk) }
             while let line = popLine() {
-                handleIncoming(line)
+                handleIncoming(line, mine: false)
             }
         } catch {
-            setConnection(.fault(error.localizedDescription))
+            stateLock.lock()
+            let wasClosing = closing
+            stateLock.unlock()
+            if !wasClosing {
+                setConnection(.fault(error.localizedDescription))
+            }
         }
     }
 
@@ -340,75 +800,60 @@ public final class GRBLClient: @unchecked Sendable {
         return line
     }
 
-    private func handleIncoming(_ line: String) {
+    private func handleIncoming(_ line: String, mine: Bool) {
+        guard !line.isEmpty else { return }
         appendConsole(line)
+
+        var refused: (sent: String?, reply: String)?
+        if line.hasPrefix("Grbl ") {
+            // The plotter restarted: nothing sent before this will be answered.
+            stateLock.lock()
+            awaitingReply.removeAll()
+            resetCount += 1
+            stateLock.unlock()
+        } else if !mine, line == "ok" || line.hasPrefix("error:") {
+            stateLock.lock()
+            let sent = awaitingReply.isEmpty ? nil : awaitingReply.removeFirst()
+            stateLock.unlock()
+            if line != "ok" { refused = (sent, line) }
+        }
+
         onLine?(line)
+        if let refused {
+            onCommandRejected?(refused.sent, refused.reply)
+        }
         if let status = GRBLStatus.parse(line) {
-            lastStatus = status
+            stateLock.lock()
+            _lastStatus = status
+            stateLock.unlock()
             onStatus?(status)
         }
     }
 
-    private func drain(timeout: TimeInterval) throws -> String {
-        let deadline = Date().addingTimeInterval(timeout)
-        var chunks: [String] = []
-        while Date() < deadline {
-            let data = try transport.read(maxLength: 4096, timeout: 0.05)
-            if !data.isEmpty {
-                readBuffer.append(data)
-                while let line = popLine() {
-                    handleIncoming(line)
-                    chunks.append(line)
-                }
-            }
-        }
-        return chunks.joined(separator: "\n")
-    }
-
-    private func collectUntilOk(timeout: TimeInterval, requireOk: Bool = false) throws -> String {
-        let deadline = Date().addingTimeInterval(timeout)
-        var lines: [String] = []
-        while Date() < deadline {
-            let data = try transport.read(maxLength: 4096, timeout: 0.05)
-            if !data.isEmpty {
-                readBuffer.append(data)
-            }
-            while let line = popLine() {
-                handleIncoming(line)
-                if line == "ok" {
-                    return lines.joined(separator: "\n")
-                }
-                if line.hasPrefix("error:") || line.hasPrefix("ALARM") {
-                    lines.append(line)
-                    if requireOk {
-                        return lines.joined(separator: "\n")
-                    }
-                } else {
-                    lines.append(line)
-                }
-            }
-        }
-        if requireOk {
-            throw GRBLClientError.commandTimeout("Timed out waiting for ok from controller.")
-        }
-        return lines.joined(separator: "\n")
-    }
-
     private func setConnection(_ state: GRBLConnectionState) {
-        connectionState = state
-        onConnectionChange?(state)
+        stateLock.lock()
+        let changed = _connectionState != state
+        _connectionState = state
+        stateLock.unlock()
+        if changed { onConnectionChange?(state) }
     }
 
     private func appendConsole(_ line: String) {
         guard !line.isEmpty else { return }
-        consoleLines.append(line)
-        if consoleLines.count > 500 {
-            consoleLines.removeFirst(consoleLines.count - 500)
+        stateLock.lock()
+        _consoleLines.append(line)
+        if _consoleLines.count > 500 {
+            _consoleLines.removeFirst(_consoleLines.count - 500)
         }
+        stateLock.unlock()
         onConsole?(line)
     }
 
     private func fmt(_ v: Double) -> String {
         String(format: "%.3f", v)
+    }
+
+    private static func seconds(_ interval: TimeInterval) -> String {
+        interval == interval.rounded() ? String(Int(interval)) : String(format: "%.1f", interval)
     }
 }
