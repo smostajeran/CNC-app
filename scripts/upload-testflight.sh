@@ -58,7 +58,7 @@ revision=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null) || fail "Could not id
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/penlift-testflight.XXXXXXXX" 2>/dev/null) \
   || fail "Could not create a private directory for TestFlight signing."
 keychain_path="$work/signing.keychain-db"
-profile_created=''
+profiles_created=("")
 keychain_created=false
 search_list_changed=false
 previous_keychains=("")
@@ -70,9 +70,12 @@ cleanup() {
   local failed=false
   trap - EXIT
   set +e
-  if [[ -n "$profile_created" ]]; then
-    rm -f "$profile_created" || failed=true
-  fi
+  local created_profile
+  for created_profile in "${profiles_created[@]}"; do
+    if [[ -n "$created_profile" ]]; then
+      rm -f "$created_profile" || failed=true
+    fi
+  done
   if $search_list_changed; then
     if (( previous_keychain_count > 0 )); then
       security list-keychains -d user -s "${previous_keychains[@]}" >/dev/null 2>&1 || failed=true
@@ -185,12 +188,17 @@ try:
     profile_id = str(uuid.UUID(profile.get('UUID', ''))).upper()
 except ValueError:
     sys.exit('Error: The provisioning profile has no valid UUID.')
+profile_name = profile.get('Name')
+if not isinstance(profile_name, str) or not profile_name.strip() or '\n' in profile_name or '\r' in profile_name:
+    sys.exit('Error: The provisioning profile has no valid name.')
 print(teams[0])
 print(profile_id)
+print(profile_name)
 PY
 {
   read -r team_id
   read -r profile_id
+  IFS= read -r profile_name
 } < "$work/profile-settings"
 
 keychain_password=$(openssl rand -hex 32 2>/dev/null) || fail "Could not generate a temporary keychain password."
@@ -243,17 +251,19 @@ print(matching[0])
 PY
 )
 
-profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-mkdir -p "$profile_dir" 2>/dev/null || fail "Could not open Xcode's provisioning profile directory."
-profile_path="$profile_dir/$profile_id.mobileprovision"
-if [[ -e "$profile_path" || -L "$profile_path" ]]; then
-  cmp -s "$work/app.mobileprovision" "$profile_path" \
-    || fail "A different provisioning profile already exists at the supplied UUID."
-else
-  profile_created=$profile_path
-  cp "$work/app.mobileprovision" "$profile_path" 2>/dev/null \
-    || fail "Could not install the supplied provisioning profile for Xcode."
-fi
+for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+  "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+  mkdir -p "$profile_dir" 2>/dev/null || fail "Could not open Xcode's provisioning profile directory."
+  profile_path="$profile_dir/$profile_id.mobileprovision"
+  if [[ -e "$profile_path" || -L "$profile_path" ]]; then
+    cmp -s "$work/app.mobileprovision" "$profile_path" \
+      || fail "A different provisioning profile already exists at the supplied UUID."
+  else
+    profiles_created+=("$profile_path")
+    cp "$work/app.mobileprovision" "$profile_path" 2>/dev/null \
+      || fail "Could not install the supplied provisioning profile for Xcode."
+  fi
+done
 
 # Generate from the immutable commit in scratch space. Only the mobile Release target
 # receives manual signing settings, leaving the Swift package and macOS target alone.
@@ -262,7 +272,7 @@ mkdir "$source_dir" || fail "Could not create a directory for the archived sourc
 git -C "$repo_root" archive "$revision" 2>/dev/null | tar -xf - -C "$source_dir" 2>/dev/null \
   || fail "Could not prepare the exact release source revision for Xcode."
 validate_python "Could not create the Xcode signing configuration." - "$source_dir" "$scheme" \
-  "$team_id" "$profile_id" "$build_number" "$bundle_id" "$certificate_hash" "$work" <<'PY'
+  "$team_id" "$profile_name" "$build_number" "$bundle_id" "$certificate_hash" "$work" <<'PY'
 import json
 from pathlib import Path
 import plistlib
@@ -334,16 +344,16 @@ fi
 
 report_xcode_errors() {
   local diagnostics
-  diagnostics=$(python3 - "$1" "$source_dir" "$work" "$team_id" "$profile_id" "$certificate_hash" <<'PY'
+  diagnostics=$(python3 - "$1" "$source_dir" "$work" "$team_id" "$profile_id" "$profile_name" "$certificate_hash" <<'PY'
 import os
 from pathlib import Path
 import re
 import sys
 
-log, source, work, team, profile, identity = sys.argv[1:]
+log, source, work, team, profile, profile_name, identity = sys.argv[1:]
 replacements = [
     (source + '/', ''), (work, '<temporary build directory>'), (str(Path.home()), '<home>'),
-    (team, '<team ID>'), (profile, '<profile ID>'), (identity, '<certificate hash>'),
+    (team, '<team ID>'), (profile, '<profile ID>'), (profile_name, '<profile name>'), (identity, '<certificate hash>'),
     (os.environ.get('APP_STORE_CONNECT_KEY_ID', ''), '<API key ID>'),
     (os.environ.get('APP_STORE_CONNECT_ISSUER_ID', ''), '<API issuer ID>'),
 ]
@@ -371,7 +381,10 @@ PY
 
 printf 'Archiving Penlift commit %s, build %s.\n' "$revision" "$build_number"
 archive="$work/Penlift.xcarchive"
-if ! xcodebuild "${project_options[@]}" -archivePath "$archive" archive > "$work/archive.log" 2>&1; then
+xcode_auth=(-authenticationKeyPath "$work/app-store-connect.p8"
+  -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID")
+if ! xcodebuild "${project_options[@]}" -archivePath "$archive" -allowProvisioningUpdates \
+  "${xcode_auth[@]}" archive > "$work/archive.log" 2>&1; then
   report_xcode_errors "$work/archive.log"
   fail "The signed PenliftMobile Release archive failed."
 fi
@@ -401,9 +414,7 @@ plutil -lint "$app/PrivacyInfo.xcprivacy" >/dev/null 2>&1 \
 
 if ! xcodebuild -exportArchive -archivePath "$archive" -exportPath "$work/export" \
   -exportOptionsPlist "$work/export-options.plist" -allowProvisioningUpdates \
-  -authenticationKeyPath "$work/app-store-connect.p8" \
-  -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-  -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" > "$work/upload.log" 2>&1; then
+  "${xcode_auth[@]}" > "$work/upload.log" 2>&1; then
   # Report Apple diagnostic identifiers without printing the private upload log.
   apple_errors=$(grep -Eo 'ITMS-[0-9]+' "$work/upload.log" | sort -u | paste -s -d ',' - || true)
   if [[ -n "$apple_errors" ]]; then
