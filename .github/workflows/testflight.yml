@@ -1,0 +1,67 @@
+name: Upload Penlift to TestFlight
+
+on:
+  push:
+    tags:
+      - 'penlift-testflight-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: penlift-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: penlift-testflight
+    steps:
+      - name: Read build number from tag
+        id: release
+        shell: bash
+        run: |
+          build_number="${GITHUB_REF_NAME#penlift-testflight-}"
+          if [[ ! "$build_number" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'Expected a tag such as penlift-testflight-14.' >&2
+            exit 1
+          fi
+          printf 'build_number=%s\n' "$build_number" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26.3
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Install the App Store Connect signing library
+        run: |
+          python3 -m venv "$RUNNER_TEMP/penlift-testflight-python"
+          "$RUNNER_TEMP/penlift-testflight-python/bin/python" -m pip install --only-binary=:all: cryptography==50.0.0
+      - name: Verify the app and private tester group
+        env:
+          PENLIFT_TESTFLIGHT_BUILD_NUMBER: ${{ steps.release.outputs.build_number }}
+          TESTFLIGHT_GROUP_NAME: ${{ vars.TESTFLIGHT_GROUP_NAME }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: '"$RUNNER_TEMP/penlift-testflight-python/bin/python" scripts/testflight-release.py preflight'
+      - name: Sign, archive, and upload Penlift
+        env:
+          PENLIFT_TESTFLIGHT_BUILD_NUMBER: ${{ steps.release.outputs.build_number }}
+          IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: ./scripts/upload-testflight.sh
+      - name: Deliver the processed build to the private group
+        env:
+          PENLIFT_TESTFLIGHT_BUILD_NUMBER: ${{ steps.release.outputs.build_number }}
+          TESTFLIGHT_GROUP_NAME: ${{ vars.TESTFLIGHT_GROUP_NAME }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: '"$RUNNER_TEMP/penlift-testflight-python/bin/python" scripts/testflight-release.py distribute'
