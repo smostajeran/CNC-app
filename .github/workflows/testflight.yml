@@ -18,16 +18,25 @@ jobs:
     timeout-minutes: 60
     environment: penlift-testflight
     steps:
-      - name: Read build number from tag
+      - name: Read release intent from tag
         id: release
         shell: bash
         run: |
-          build_number="${GITHUB_REF_NAME#penlift-testflight-}"
+          case "$GITHUB_REF_NAME" in
+            penlift-testflight-check-*)
+              mode=check
+              build_number="${GITHUB_REF_NAME#penlift-testflight-check-}"
+              ;;
+            penlift-testflight-*)
+              mode=upload
+              build_number="${GITHUB_REF_NAME#penlift-testflight-}"
+              ;;
+          esac
           if [[ ! "$build_number" =~ ^[1-9][0-9]*$ ]]; then
-            echo 'Expected a tag such as penlift-testflight-14.' >&2
+            echo '::error::Expected a tag such as penlift-testflight-14 or penlift-testflight-check-14.' >&2
             exit 1
           fi
-          printf 'build_number=%s\n' "$build_number" >> "$GITHUB_OUTPUT"
+          printf 'build_number=%s\nmode=%s\n' "$build_number" "$mode" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -41,14 +50,19 @@ jobs:
           "$RUNNER_TEMP/penlift-testflight-python/bin/python" -m pip install --only-binary=:all: cryptography==50.0.0
       - name: Verify the app and private tester group
         env:
+          PENLIFT_TESTFLIGHT_MODE: ${{ steps.release.outputs.mode }}
           PENLIFT_TESTFLIGHT_BUILD_NUMBER: ${{ steps.release.outputs.build_number }}
           TESTFLIGHT_GROUP_NAME: ${{ vars.TESTFLIGHT_GROUP_NAME }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-        run: '"$RUNNER_TEMP/penlift-testflight-python/bin/python" scripts/testflight-release.py preflight'
-      - name: Sign, archive, and upload Penlift
+        run: |
+          command=preflight
+          if [[ "$PENLIFT_TESTFLIGHT_MODE" == check ]]; then command=status; fi
+          "$RUNNER_TEMP/penlift-testflight-python/bin/python" scripts/testflight-release.py "$command"
+      - name: Validate signing or upload Penlift
         env:
+          PENLIFT_TESTFLIGHT_MODE: ${{ steps.release.outputs.mode }}
           PENLIFT_TESTFLIGHT_BUILD_NUMBER: ${{ steps.release.outputs.build_number }}
           IOS_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_BASE64 }}
           IOS_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
@@ -56,8 +70,14 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-        run: ./scripts/upload-testflight.sh
+        run: |
+          if [[ "$PENLIFT_TESTFLIGHT_MODE" == check ]]; then
+            ./scripts/upload-testflight.sh --verify-only
+          else
+            ./scripts/upload-testflight.sh
+          fi
       - name: Deliver the processed build to the private group
+        if: steps.release.outputs.mode == 'upload'
         env:
           PENLIFT_TESTFLIGHT_BUILD_NUMBER: ${{ steps.release.outputs.build_number }}
           TESTFLIGHT_GROUP_NAME: ${{ vars.TESTFLIGHT_GROUP_NAME }}

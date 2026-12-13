@@ -134,12 +134,19 @@ def distribute(api, app_id, group_id, number):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in {"preflight", "distribute"}:
-        raise ValueError("Usage: testflight-release.py preflight|distribute")
+    if len(sys.argv) != 2 or sys.argv[1] not in {"preflight", "distribute", "status"}:
+        raise ValueError("Usage: testflight-release.py preflight|distribute|status")
     number = required_variable("PENLIFT_TESTFLIGHT_BUILD_NUMBER")
     api = AppStoreConnect()
     app_id, group_id = destination(api)
-    if sys.argv[1] == "preflight":
+    if sys.argv[1] == "status":
+        build = find_build(api, app_id, number)
+        if build:
+            state = build["attributes"]["processingState"]
+            print(f"::notice title=Penlift build status::Apple has build {number} with processing state {state}.")
+        else:
+            print(f"::notice title=Penlift build status::Apple did not list build {number}.")
+    elif sys.argv[1] == "preflight":
         if find_build(api, app_id, number):
             raise ValueError(f"Apple already has Penlift build {number}. Use a new release tag with an unused build number.")
         print(f"Verified the Penlift app record, internal group and unused build number {number}.")
@@ -151,4 +158,5 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, RuntimeError, ValueError, KeyError) as error:
-        sys.exit(str(error))
+        message = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        sys.exit(f"::error title=Penlift TestFlight API::{message}")
