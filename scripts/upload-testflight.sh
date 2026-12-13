@@ -332,10 +332,49 @@ if $verify_only; then
   exit 0
 fi
 
+report_xcode_errors() {
+  local diagnostics
+  diagnostics=$(python3 - "$1" "$source_dir" "$work" "$team_id" "$profile_id" "$certificate_hash" <<'PY'
+import os
+from pathlib import Path
+import re
+import sys
+
+log, source, work, team, profile, identity = sys.argv[1:]
+replacements = [
+    (source + '/', ''), (work, '<temporary build directory>'), (str(Path.home()), '<home>'),
+    (team, '<team ID>'), (profile, '<profile ID>'), (identity, '<certificate hash>'),
+    (os.environ.get('APP_STORE_CONNECT_KEY_ID', ''), '<API key ID>'),
+    (os.environ.get('APP_STORE_CONNECT_ISSUER_ID', ''), '<API issuer ID>'),
+]
+seen = set()
+for line in Path(log).read_text(errors='replace').splitlines():
+    if not re.search(r'\b(?:fatal )?error:|errSecInternalComponent|unable to build chain to self-signed root', line, re.I):
+        continue
+    for old, new in replacements:
+        if old:
+            line = re.sub(re.escape(old), lambda _: new, line, flags=re.I)
+    line = re.sub(r'''(["“])Apple Distribution:[^"”]*["”]''', r'\1Apple Distribution:<redacted>"', line)
+    line = re.sub(r'https?://\S+', '<URL>', line)
+    line = re.sub(r'[^\x20-\x7e]+', ' ', line).strip()[:480]
+    if line and line not in seen:
+        print(line)
+        seen.add(line)
+        if len(seen) >= 8:
+            break
+PY
+  ) || return 0
+  while IFS= read -r line; do
+    [[ -z "$line" ]] || report error "$line"
+  done <<< "$diagnostics"
+}
+
 printf 'Archiving Penlift commit %s, build %s.\n' "$revision" "$build_number"
 archive="$work/Penlift.xcarchive"
-xcodebuild "${project_options[@]}" -archivePath "$archive" archive > "$work/archive.log" 2>&1 \
-  || fail "The signed PenliftMobile Release archive failed. Check Xcode CI validation and the supplied signing assets."
+if ! xcodebuild "${project_options[@]}" -archivePath "$archive" archive > "$work/archive.log" 2>&1; then
+  report_xcode_errors "$work/archive.log"
+  fail "The signed PenliftMobile Release archive failed."
+fi
 app="$archive/Products/Applications/Penlift.app"
 codesign --verify --deep --strict "$app" > "$work/codesign.log" 2>&1 \
   || fail "The archived Penlift app did not pass code signature verification."
@@ -370,6 +409,7 @@ if ! xcodebuild -exportArchive -archivePath "$archive" -exportPath "$work/export
   if [[ -n "$apple_errors" ]]; then
     report error "Apple upload diagnostics: $apple_errors."
   fi
+  report_xcode_errors "$work/upload.log"
   fail "The internal-only TestFlight upload failed. Verify App Store Connect access, the app record and the build number."
 fi
 grep -qF '** EXPORT SUCCEEDED **' "$work/upload.log" \
