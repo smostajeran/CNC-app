@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_16.4.app || sudo xcode-select -s /Applications/Xcode.app
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Choose a simulator
@@ -78,3 +78,5 @@ jobs:
           if-no-files-found: warn
       - name: Compile Penlift for an iOS device
         run: ./scripts/build-ios.sh device
+      - name: Verify iOS privacy manifest is bundled
+        run: plutil -lint build/DerivedData-iOS/Build/Products/Debug-iphoneos/Penlift.app/PrivacyInfo.xcprivacy

@@ -311,24 +311,31 @@ struct PlotterSetupView: View {
                 Text("Home was not found")
                     .font(WS.font(14, .semibold))
                     .foregroundColor(Tone.danger.foreground)
-                Text(problem + " If the pen went away from a switch instead of toward it, say which rail and Penlift turns it around. Otherwise just try again.")
+                Text(problem.message)
                     .font(WS.font(13))
                     .foregroundColor(WS.steel)
                     .fixedSize(horizontal: false, vertical: true)
-                WrappingRow(spacing: 8) {
-                    ForEach(SetupAxis.allCases) { axis in
-                        Button("\(axis.title) went the wrong way") { model.setupHomeWentWrongWay(axis) }
-                            .buttonStyle(WorkspaceButtonStyle(height: 36))
+                if problem.canReverseDirection {
+                    WrappingRow(spacing: 8) {
+                        ForEach(SetupAxis.allCases) { axis in
+                            Button("\(axis.title) went the wrong way") { model.setupHomeWentWrongWay(axis) }
+                                .buttonStyle(WorkspaceButtonStyle(height: 36))
+                        }
                     }
+                    .disabled(busy || !facts.connected || facts.switchPressed)
                 }
-                .disabled(busy || !facts.connected)
             }
         }
-        Button(facts.homed ? "Find home again" : "Find home") {
-            model.setupFindHome()
+        WrappingRow(spacing: 8) {
+            Button(facts.homed ? "Find home again" : "Find home") {
+                model.setupFindHome()
+            }
+            .buttonStyle(WorkspaceButtonStyle(kind: stepDone ? .secondary : .primary, height: 40, expands: narrow))
+            .disabled(!canAct)
+            Button("Check switches") { model.setupCheckHomeSwitches() }
+                .buttonStyle(WorkspaceButtonStyle(height: 40, expands: narrow))
+                .disabled(busy || !facts.connected || facts.jobRunning)
         }
-        .buttonStyle(WorkspaceButtonStyle(kind: stepDone ? .secondary : .primary, height: 40, expands: narrow))
-        .disabled(!canAct)
     }
 
     @ViewBuilder

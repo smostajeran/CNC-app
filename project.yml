@@ -78,6 +78,9 @@ targets:
       - path: PenliftMobile
         excludes:
           - Info.plist
+          - PrivacyInfo.xcprivacy
+      - path: PenliftMobile/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: CNCCore
         product: CNCCore

@@ -108,12 +108,60 @@ public struct SetupFacts: Equatable, Sendable {
     public var guardSettled: Bool { guardStopsPen ? !guardOn : guardOn }
 }
 
+/// A guided homing failure, keeping command refusals distinct from switch alarms.
+public enum SetupHomeFailure: Equatable, Sendable {
+    case stopped
+    case switchDidNotRelease
+    case switchNotFound
+    case hardLimit
+    case other(String)
+
+    public init(_ error: Error) {
+        guard let error = error as? GRBLClientError else {
+            self = .other(error.localizedDescription)
+            return
+        }
+        switch error {
+        case .interrupted:
+            self = .stopped
+        case let .alarm(command, reply) where command == "$H":
+            switch GRBLCodes.number(in: reply) {
+            case 1: self = .hardLimit
+            case 6: self = .stopped
+            case 8: self = .switchDidNotRelease
+            case 9: self = .switchNotFound
+            default: self = .other(error.localizedDescription)
+            }
+        default:
+            self = .other(error.localizedDescription)
+        }
+    }
+
+    public var message: String {
+        switch self {
+        case .stopped:
+            return "Homing was stopped before it finished."
+        case .switchDidNotRelease:
+            return "A switch stayed active after the head backed away (ALARM:8). Check that the switch clicks and releases, then check the inputs here. If it stays active with the head clear, check the wiring and homing pull-off."
+        case .switchNotFound:
+            return "Homing did not find an end switch (ALARM:9). If the head moved toward the switch, check the switch input and wiring. If it moved away, choose that rail below."
+        case .hardLimit:
+            return "An end switch was hit (ALARM:1). Check the switch inputs before finding home again."
+        case .other(let message):
+            return message
+        }
+    }
+
+    public var requiresSwitchCheck: Bool { self == .switchDidNotRelease || self == .hardLimit }
+    public var canReverseDirection: Bool { self == .switchNotFound }
+}
+
 /// What has been done in the setup that is open now.
 public struct SetupProgress: Equatable, Sendable {
     public var directionX = DirectionCheck.untested
     public var directionY = DirectionCheck.untested
     /// Why home was not found on the last try.
-    public var homeProblem: String?
+    public var homeProblem: SetupHomeFailure?
     /// The rail that was turned around after home went the wrong way.
     public var homeTurned: SetupAxis?
     /// The far corner is being measured.
@@ -237,8 +285,8 @@ public enum PlotterSetup {
         case .power, .finish:
             return nil
         case .home:
-            if facts.switchPressed, !facts.homed {
-                return "A switch is pressed already. Push the pen gently away from the end of the rail, then find home."
+            if facts.switchPressed || progress.homeProblem?.requiresSwitchCheck == true {
+                return "Check the X and Y switch inputs. Both must be clear before finding home."
             }
             return nil
         case .direction, .pen:

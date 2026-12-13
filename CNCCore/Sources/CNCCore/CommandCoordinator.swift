@@ -230,6 +230,11 @@ public final class CommandCoordinator: @unchecked Sendable {
         return try client.prepareHoming()
     }
 
+    public func readSwitchStatus() throws -> GRBLStatus {
+        try requireManual()
+        return try client.readSwitchStatus()
+    }
+
     /// Draws one line of `length` along each axis, for measuring with a ruler.
     public func drawRulerLines(machine: MachineProfile, length: Double) throws {
         try requireManual()
@@ -270,9 +275,9 @@ public final class CommandCoordinator: @unchecked Sendable {
 
     /// Home X/Y to the physical end switches via GRBL `$H`. Returns when the plotter
     /// reports the cycle complete, and throws when it fails or is stopped.
-    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240) throws {
+    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240, requireClearSwitches: Bool = false) throws {
         try requireManual()
-        try client.homeXY(machine: machine, timeout: timeout)
+        try client.homeXY(machine: machine, timeout: timeout, requireClearSwitches: requireClearSwitches)
     }
 
     /// Always allowed — emergency / hold / status / unlock recovery.

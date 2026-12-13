@@ -140,14 +140,32 @@ enum CalibrationRehearsal {
             "Direction is not done after both rails were confirmed"
         )
 
-        // Home. Homing is off on the plotter, and the first try finds no switch.
+        // A switch that does not release needs a fresh input check, not a direction change.
         plotter.set("$22", 0)
-        plotter.homingOutcome = .findsNoSwitch
         model.setupStep = .home
+        plotter.homingOutcome = .switchDoesNotRelease
+        model.setupFindHome()
+        check(await idle(), "the failed switch pull-off never finished")
+        check(model.setupProgress.homeProblem == .switchDidNotRelease, "the switch pull-off failure was misclassified")
+        let directionBeforeCheck = plotter.setting("$3")
+        model.setupHomeWentWrongWay(.x)
+        check(plotter.setting("$3") == directionBeforeCheck, "the app reversed a rail after a switch pull-off failure")
+        model.setupCheckHomeSwitches()
+        check(await idle(), "checking the pressed switch never finished")
+        check(model.status.pins.x && model.lastError?.contains("inputs: X") == true, "the active X switch was not shown")
+        model.setupFindHome()
+        check(plotter.homingCycles == 1, "the app retried homing with a switch still active")
+        plotter.limitPins = ""
+        model.setupCheckHomeSwitches()
+        check(await idle(), "checking the released switch never finished")
+        check(model.setupProgress.homeProblem == nil && !model.status.pins.anyXYLimit, "a clear report did not allow retry")
+
+        // The next try seeks the wrong end and finds no switch.
+        plotter.homingOutcome = .findsNoSwitch
         model.setupFindHome()
         check(await idle(), "the failed search for home never finished")
         check(!model.xyHomedThisSession, "a failed search left the app showing home as found")
-        check(model.setupProgress.homeProblem != nil, "the failed search was not explained in the step")
+        check(model.setupProgress.homeProblem == .switchNotFound, "the failed search was not explained in the step")
         check(plotter.setting("$22") == 1, "homing was not switched on")
         check(Int(plotter.setting("$23") ?? 0) & 3 == 3, "home does not seek the low end of both rails")
         await shot?("home-not-found", model)
@@ -166,9 +184,9 @@ enum CalibrationRehearsal {
         model.setupFindHome()
         check(!model.xyHomedThisSession, "the app showed home as found before the cycle ended")
         check(await idle(), "finding home never finished")
-        check(model.xyHomedThisSession, "the plotter found home but the app does not show it: \(model.setupProgress.homeProblem ?? "")")
+        check(model.xyHomedThisSession, "the plotter found home but the app does not show it: \(model.setupProgress.homeProblem?.message ?? "")")
         check(model.workZeroKnown, "work zero was not set at home")
-        check(plotter.homingCycles == 2, "the plotter ran \(plotter.homingCycles) homing cycles, not two")
+        check(plotter.homingCycles == 3, "the plotter ran \(plotter.homingCycles) homing cycles, not three")
         check(!plotter.homingBeganDuringMove, "homing was sent while the head was still moving")
 
         // A stock GRBL build homes to a negative machine position. The app must still
@@ -213,7 +231,7 @@ enum CalibrationRehearsal {
         check(model.machine.travelX == 285 && model.machine.travelY == 190, "the app does not show the saved bed size")
         check(plotter.setting("$20") == 0 && !model.machine.softLimitsEnabled, "the guard was left on although it stops the pen")
         check(model.machine.softLimitsBlockPenLift && model.machine.softLimitsSetForPlotting, "the app does not accept the guard as settled")
-        check(model.xyHomedThisSession && plotter.homingCycles == 3, "home was not found again with the new bed size")
+        check(model.xyHomedThisSession && plotter.homingCycles == 4, "home was not found again with the new bed size")
         check(await settled { headIs(0, 0) }, "the head is not shown at the home corner after saving")
         check(alarms() == alarmsBefore, "saving the bed size locked the plotter")
         check(!model.setupProgress.measuring, "measuring did not end with the save")

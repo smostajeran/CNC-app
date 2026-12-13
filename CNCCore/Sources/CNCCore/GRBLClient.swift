@@ -324,6 +324,20 @@ public final class GRBLClient: @unchecked Sendable {
         try sendRealtime(GRBLRealtime.status)
     }
 
+    /// Reads the switch inputs from a new report without issuing a motion command.
+    public func readSwitchStatus() throws -> GRBLStatus {
+        guard readLock.lock(before: Date().addingTimeInterval(1)) else {
+            throw GRBLClientError.busy("The plotter is answering another command. Check the switches when it finishes.")
+        }
+        defer { readLock.unlock() }
+        try absorbArrivedLines()
+        try requestStatus()
+        guard try nextStatus(within: 1) != nil else {
+            throw GRBLClientError.commandTimeout("The plotter did not report its switch inputs. Check the connection. If it stopped in a limit alarm, use Soft Reset in Advanced once it is stationary, then check the switches again.")
+        }
+        return lastStatus
+    }
+
     /// Clear Alarm (`$X`).
     ///
     /// If the controller is already in Alarm (typical after E-Stop → ALARM:3), send `$X`
@@ -397,9 +411,18 @@ public final class GRBLClient: @unchecked Sendable {
     /// plotter refuses, raises an alarm, restarts, or does not finish within `timeout`.
     ///
     /// In Alarm the pen is not lifted: a locked plotter refuses every move but homing.
-    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240) throws {
+    /// The guided setup requires a fresh status with both XY switch inputs clear.
+    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240, requireClearSwitches: Bool = false) throws {
         try conversation("homing") {
             let activity = try waitUntilStill(timeout: max(standstillTimeout, 20))
+            if requireClearSwitches {
+                guard activity != nil else {
+                    throw GRBLClientError.commandTimeout("The plotter did not report its switch inputs. Check the switches before finding home.")
+                }
+                guard !lastStatus.pins.anyXYLimit else {
+                    throw GRBLClientError.notReady("An X or Y switch is active. Check the switch inputs before finding home.")
+                }
+            }
             if activity != .alarm, try !raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) {
                 appendConsole(String(
                     format: "--- The plotter's soft limits do not let the pen rise to Z %.1f mm: homing without lifting it ---",

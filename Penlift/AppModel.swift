@@ -1101,6 +1101,7 @@ final class AppModel: ObservableObject {
     /// Home ran away from the switch on this rail: turn the rail around, so that home
     /// then runs the other way.
     func setupHomeWentWrongWay(_ axis: SetupAxis) {
+        guard setupProgress.homeProblem?.canReverseDirection == true, !setupFacts.switchPressed else { return }
         setupTurnAround(axis, keepHomeEnd: false) {
             self.setupProgress.homeProblem = nil
             self.setupProgress.homeTurned = axis
@@ -1133,9 +1134,28 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func setupCheckHomeSwitches() {
+        guard isConnected else { return }
+        let coordinator = self.coordinator
+        runOnController("Checking the end switches") {
+            try coordinator.readSwitchStatus()
+        } done: { fresh in
+            self.status = fresh
+            let activeAxes = [(fresh.pins.x, "X"), (fresh.pins.y, "Y")].compactMap { active, name in active ? name : nil }
+            if activeAxes.isEmpty {
+                if self.setupProgress.homeProblem?.requiresSwitchCheck == true {
+                    self.setupProgress.homeProblem = nil
+                }
+                self.calibrationNote = "The X and Y switch inputs are clear. You can try Find home."
+            } else {
+                self.lastError = "Active switch inputs: \(activeAxes.joined(separator: ", ")). If the head is clear of the switches, check their wiring before retrying."
+            }
+        }
+    }
+
     /// Switches homing on where it is not, finds home, and sets work zero at that corner.
     func setupFindHome() {
-        guard setupReady(.home) else { return }
+        guard controllerTask == nil, setupReady(.home) else { return }
         xyHomedThisSession = false
         awaitingHomeCompletion = true
         frameGate.invalidate()
@@ -1149,7 +1169,7 @@ final class AppModel: ObservableObject {
             let settings = try coordinator.prepareHoming()
             var profile = machine
             profile.applyGRBLSettings(settings)
-            try coordinator.homeXY(machine: profile, timeout: timeout)
+            try coordinator.homeXY(machine: profile, timeout: timeout, requireClearSwitches: true)
             let status = try coordinator.setWorkZero()
             return SetupHome(settings: settings, status: status)
         } done: { result in
@@ -1159,15 +1179,7 @@ final class AppModel: ObservableObject {
             self.awaitingHomeCompletion = false
             self.xyHomedThisSession = false
             self.console.append("--- Home was not found: \(failure.message) ---")
-            if failure.stoppedByReset {
-                self.setupProgress.homeProblem = "It was stopped before the pen reached the switches."
-            } else if failure.code == 9 {
-                self.setupProgress.homeProblem = "The plotter looked for the switches and did not reach one."
-            } else if failure.code == 8 {
-                self.setupProgress.homeProblem = "A switch stayed pressed after the pen backed away from it."
-            } else {
-                self.setupProgress.homeProblem = failure.message
-            }
+            self.setupProgress.homeProblem = failure.homeFailure
             self.requestStatus()
         }
     }
@@ -2730,6 +2742,7 @@ final class AppModel: ObservableObject {
 /// Why a command that waits for the plotter's answer did not succeed.
 struct ControllerFailure: Sendable {
     let message: String
+    let homeFailure: SetupHomeFailure
     /// The number of the plotter's `error:N` or `ALARM:N`, when it gave one.
     let code: Int?
     /// A reset ended the command: Emergency Stop, or the plotter restarting.
@@ -2739,6 +2752,7 @@ struct ControllerFailure: Sendable {
 
     init(_ error: Error) {
         message = error.localizedDescription
+        homeFailure = SetupHomeFailure(error)
         if case .penLiftRefused(let height)? = error as? GRBLClientError {
             refusedPenHeight = height
         } else {

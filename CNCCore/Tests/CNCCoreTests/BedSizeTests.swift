@@ -90,6 +90,32 @@ final class BedSizeTests: XCTestCase {
         XCTAssertEqual(grbl.workOffset.x, -389, accuracy: 0.001)
     }
 
+    func testFailedSwitchPullOffReportsWhichInputIsStillActive() throws {
+        let grbl = SimulatedPlotter()
+        grbl.homingOutcome = .switchDoesNotRelease
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+
+        XCTAssertFalse(try client.readSwitchStatus().pins.anyXYLimit)
+        XCTAssertThrowsError(try client.homeXY(machine: .ta4, requireClearSwitches: true)) { error in
+            XCTAssertEqual(SetupHomeFailure(error), .switchDidNotRelease)
+        }
+        let active = try client.readSwitchStatus()
+        XCTAssertTrue(active.pins.x)
+        XCTAssertFalse(active.pins.y)
+        XCTAssertThrowsError(try client.homeXY(machine: .ta4, requireClearSwitches: true)) { error in
+            XCTAssertEqual(error as? GRBLClientError, .notReady("An X or Y switch is active. Check the switch inputs before finding home."))
+        }
+
+        grbl.limitPins = ""
+        XCTAssertFalse(try client.readSwitchStatus().pins.anyXYLimit)
+        XCTAssertEqual(grbl.homingCycles, 1, "checking switches must not retry homing")
+        XCTAssertEqual(grbl.setting("$3"), 0, "checking switches must not reverse an axis")
+        grbl.homingOutcome = .succeeds
+        try client.homeXY(machine: .ta4, requireClearSwitches: true)
+        XCTAssertEqual(grbl.homingCycles, 2)
+    }
+
     // MARK: Saving the bed size
 
     /// A stock build lets nothing rise above the height the pen had at power-up, so its

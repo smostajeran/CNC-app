@@ -27,7 +27,7 @@ import Foundation
 ///
 /// Moves take real time (`moveSeconds`), and replies can be delayed (`replyDelay`).
 public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
-    public enum HomingOutcome: Sendable { case succeeds, findsNoSwitch }
+    public enum HomingOutcome: Sendable { case succeeds, findsNoSwitch, switchDoesNotRelease }
 
     private enum State { case idle, run, jog, hold, homing, alarm }
 
@@ -623,9 +623,14 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             }
             state = .idle
             say("ok")
-        case .findsNoSwitch:
+        case .findsNoSwitch, .switchDoesNotRelease:
             state = .alarm
-            say("ALARM:9")
+            if case .switchDoesNotRelease = _homingOutcome {
+                if _limitPins.isEmpty { _limitPins = "X" }
+                say("ALARM:8")
+            } else {
+                say("ALARM:9")
+            }
             say("ok")
             say("Grbl 1.1h ['$' for help]")
             say("[MSG:'$H'|'$X' to unlock]")

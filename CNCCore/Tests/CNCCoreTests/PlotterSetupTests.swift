@@ -152,6 +152,28 @@ final class PlotterSetupTests: XCTestCase {
         XCTAssertNil(PlotterSetup.blocker(.home, facts, SetupProgress()))
     }
 
+    func testHomingRefusalsDoNotSuggestReversingTheRail() {
+        for reply in ["error:8", "error:9"] {
+            let failure = SetupHomeFailure(GRBLClientError.rejected(command: "$H", reply: reply))
+            XCTAssertFalse(failure.canReverseDirection)
+            XCTAssertFalse(failure.requiresSwitchCheck)
+            XCTAssertTrue(failure.message.contains(reply))
+        }
+        XCTAssertTrue(SetupHomeFailure(GRBLClientError.alarm(command: "$H", reply: "ALARM:9")).canReverseDirection)
+        XCTAssertFalse(SetupHomeFailure(GRBLClientError.alarm(command: "$$", reply: "ALARM:9")).canReverseDirection)
+    }
+
+    func testFailedPullOffRequiresSwitchCheckBeforeRetry() {
+        var facts = connected()
+        facts.powerConfirmed = true
+        var progress = SetupProgress()
+        progress.homeProblem = SetupHomeFailure(GRBLClientError.alarm(command: "$H", reply: "ALARM:8"))
+        XCTAssertFalse(progress.homeProblem!.canReverseDirection)
+        XCTAssertNotNil(PlotterSetup.blocker(.home, facts, progress))
+        progress.homeProblem = nil
+        XCTAssertNil(PlotterSetup.blocker(.home, facts, progress))
+    }
+
     func testARunningPlotStopsEveryMove() {
         var facts = finished()
         facts.jobRunning = true
