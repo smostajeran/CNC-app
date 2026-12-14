@@ -65,6 +65,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private var _homingBeganDuringMove = false
     private var _lineSentBeforeEarlierReply = false
     private var _homingCycles = 0
+    private var _alarmCount = 0
     private var _realtime: [UInt8] = []
     private var _moveSeconds = 0.25
     private var _homingSeconds = 0.3
@@ -134,6 +135,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     public var homingBeganDuringMove: Bool { locked { _homingBeganDuringMove } }
     public var lineSentBeforeEarlierReply: Bool { locked { _lineSentBeforeEarlierReply } }
     public var homingCycles: Int { locked { _homingCycles } }
+    /// All alarms raised during the simulation, including those rotated out of the console.
+    public var alarmCount: Int { locked { _alarmCount } }
     /// The realtime commands received, in order, without the status requests.
     public var realtimeCommands: [UInt8] { locked { _realtime } }
     /// Where the plotter holds the head, in its own machine coordinates.
@@ -214,6 +217,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     }
 
     private func say(_ text: String, after delay: TimeInterval = 0) {
+        if text.hasPrefix("ALARM:") { _alarmCount += 1 }
         outbox.append((Date().addingTimeInterval(_replyDelay + delay), Data((text + "\n").utf8)))
     }
 

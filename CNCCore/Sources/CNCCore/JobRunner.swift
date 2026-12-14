@@ -25,6 +25,7 @@ public final class JobRunner: @unchecked Sendable {
     /// Completed-hold reports in a row while a pause line is in flight.
     private var holdReportsDuringPause = 0
     private var holdConfirmed = false
+    private var awaitingResume = false
     private var completionIdleReports = 0
     /// The stop sequence is running because the controller refused a line, not because
     /// the user asked for a stop.
@@ -192,6 +193,7 @@ public final class JobRunner: @unchecked Sendable {
         queue.sync {
             guard stopSequence.phase == .idle, streamer.state == .running else { return }
             holdConfirmed = false
+            awaitingResume = false
             streamer.pause()
             try? feedHold()
             emit(force: true)
@@ -206,13 +208,18 @@ public final class JobRunner: @unchecked Sendable {
                 return
             }
             do {
-                if streamer.state == .waitingForPenChange, let coordinator {
-                    try coordinator.resumeStreamingAfterPenChange()
-                }
-                streamer.resume()
-                if streamer.state != .waitingForPenChange {
+                if streamer.state == .paused {
+                    // Cycle start is a realtime byte with no acknowledgement. Keep
+                    // the stream paused until the controller leaves Hold.
                     try cycleStart()
+                    awaitingResume = true
+                    holdConfirmed = false
+                    try? requestStatus()
+                    return
                 }
+                try coordinator?.resumeStreamingAfterPenChange()
+                streamer.resume()
+                try cycleStart()
                 emit(force: true)
                 pump()
             } catch {
@@ -346,6 +353,10 @@ public final class JobRunner: @unchecked Sendable {
         if let status {
             if previous == .paused {
                 holdConfirmed = GRBLStatus.isSettledHold(status.state)
+                if awaitingResume, status.state.lowercased() == "run" || status.activity == .idle {
+                    awaitingResume = false
+                    streamer.resume()
+                }
             }
             // GRBL holds for `M0` and answers it only after the resume, so the hold is
             // the sign that the pen change has begun. Two reports in a row: one could be
@@ -389,6 +400,8 @@ public final class JobRunner: @unchecked Sendable {
         stopPump()
         completionIdleReports = 0
         holdReportsDuringPause = 0
+        awaitingResume = false
+        holdConfirmed = false
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 0.02)
         timer.setEventHandler { [weak self] in
@@ -416,7 +429,7 @@ public final class JobRunner: @unchecked Sendable {
         // Watch for idle at the end and for a settled hold during manual or program pauses.
         let watching = streamer.awaitingIdleForCompletion
             || (streamer.pauseInFlight && streamer.state == .running)
-            || (streamer.state == .paused && !holdConfirmed)
+            || (streamer.state == .paused && (!holdConfirmed || awaitingResume))
         if watching, statusPollCount % 10 == 0 {
             try? requestStatus()
         }

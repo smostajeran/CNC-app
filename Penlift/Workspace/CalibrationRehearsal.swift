@@ -32,7 +32,6 @@ enum CalibrationRehearsal {
         model.machine = .ta4
 
         let client = model.client
-        func alarms() -> Int { client.consoleLines.filter { $0.hasPrefix("ALARM") }.count }
         func jogsSent() -> Int { plotter.lines.filter { $0.hasPrefix("$J=") }.count }
         func idle() async -> Bool { await settled { model.controllerTask == nil } }
         func headIs(_ x: Double, _ y: Double) -> Bool {
@@ -86,7 +85,7 @@ enum CalibrationRehearsal {
         )
         check(model.setupFacts.guardStopsPen && model.setupFacts.guardOn, "the setup does not show that the guard stops the pen")
         check(model.setupProgress.directionX == .untested, "a move that was refused counts as made")
-        check(alarms() == 0, "the refused pen lift locked the plotter")
+        check(plotter.alarmCount == 0, "the refused pen lift locked the plotter")
         model.lastError = nil
         model.turnSoftLimitsOff()
         check(await idle(), "turning the guard off never finished")
@@ -239,7 +238,7 @@ enum CalibrationRehearsal {
 
         // Saving: home is found again, and the guard is tried and left off, because on
         // this build it refuses the pen.
-        let alarmsBefore = alarms()
+        let alarmsBefore = plotter.alarmCount
         model.setupSaveBed(x: 285, y: 190)
         check(!model.xyHomedThisSession, "home showed as found while the bed size was being saved")
         check(await idle(), "saving the bed size never finished")
@@ -250,7 +249,7 @@ enum CalibrationRehearsal {
         check(model.machine.softLimitsBlockPenLift && model.machine.softLimitsSetForPlotting, "the app does not accept the guard as settled")
         check(model.xyHomedThisSession && plotter.homingCycles == 4, "home was not found again with the new bed size")
         check(await settled { headIs(0, 0) }, "the head is not shown at the home corner after saving")
-        check(alarms() == alarmsBefore, "saving the bed size locked the plotter")
+        check(plotter.alarmCount == alarmsBefore, "saving the bed size locked the plotter")
         check(!model.setupProgress.measuring, "measuring did not end with the save")
         check(
             PlotterSetup.isDone(.bedSize, model.setupFacts, model.setupProgress),
@@ -341,11 +340,9 @@ enum CalibrationRehearsal {
             if !condition { failures.append(message) }
         }
         let client = model.client
-        // The setup's failed search for home raised the one alarm there is so far.
-        let alarmsBefore = client.consoleLines.filter { $0.hasPrefix("ALARM") }.count
-        func alarmed() -> Bool {
-            client.consoleLines.filter { $0.hasPrefix("ALARM") }.count != alarmsBefore
-        }
+        // Check alarms emitted during this test, even if the console drops old lines.
+        let alarmsBefore = plotter.alarmCount
+        func alarmed() -> Bool { plotter.alarmCount != alarmsBefore }
 
         // The firmware's own word on its travel is read at every connection.
         check(

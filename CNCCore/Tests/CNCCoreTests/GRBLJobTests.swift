@@ -62,7 +62,10 @@ final class GRBLJobTests: XCTestCase {
         XCTAssertFalse(grbl.realtimeCommands.contains(GRBLRealtime.cycleStart))
 
         waitUntil(2, "the controller is fully held") { client.lastStatus.state == "Hold:0" }
+        grbl.replyDelay = 0.1
         runner.resume()
+        XCTAssertEqual(runner.streamer.state, .paused, "no fresh status has confirmed the resume yet")
+        waitUntil(2, "the controller confirms motion") { runner.streamer.state == .running }
         waitUntil(4, "the resumed job finishes") { runner.streamer.state == .completed }
         XCTAssertEqual(grbl.realtimeCommands.filter { $0 == GRBLRealtime.cycleStart }.count, 1)
         XCTAssertNil(coordinator.busyReason)
