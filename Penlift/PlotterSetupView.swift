@@ -61,6 +61,7 @@ struct PlotterSetupView: View {
         }
         .background(Color.white)
         .environment(\.colorScheme, .light)
+        .interactiveDismissDisabled(busy || progress.measuring)
     }
 
     // MARK: - Frame
@@ -82,6 +83,7 @@ struct PlotterSetupView: View {
             }
             .buttonStyle(WorkspaceButtonStyle(height: 32, horizontalPadding: 14))
             .keyboardShortcut(.cancelAction)
+            .disabled(busy)
         }
         .padding(.horizontal, narrow ? 16 : 20)
         .padding(.vertical, 12)
@@ -108,6 +110,7 @@ struct PlotterSetupView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Step \(item.rawValue + 1), \(item.name)")
+                .disabled(busy || progress.measuring)
                 if item != .finish {
                     Rectangle()
                         .fill(WS.mist)
@@ -143,7 +146,7 @@ struct PlotterSetupView: View {
                 if let previous = step.previous { model.setupStep = previous }
             }
             .buttonStyle(WorkspaceButtonStyle(height: 36, minWidth: 84))
-            .disabled(step.previous == nil)
+            .disabled(step.previous == nil || busy || progress.measuring)
             Spacer(minLength: 8)
             if step == .finish {
                 Button("Done") { model.finishSetup() }
@@ -393,7 +396,7 @@ struct PlotterSetupView: View {
                     }
                 }
             }
-            .disabled(blocker != nil)
+            .disabled(!canAct)
         }
         switch measured {
         case .ready(let x, let y):

@@ -411,24 +411,19 @@ public final class GRBLClient: @unchecked Sendable {
     /// plotter refuses, raises an alarm, restarts, or does not finish within `timeout`.
     ///
     /// In Alarm the pen is not lifted: a locked plotter refuses every move but homing.
-    /// The guided setup requires a fresh status with both XY switch inputs clear.
-    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240, requireClearSwitches: Bool = false) throws {
+    /// Check the switches before lifting, then again immediately before homing.
+    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240, requireClearSwitches: Bool = true) throws {
         try conversation("homing") {
-            let activity = try waitUntilStill(timeout: max(standstillTimeout, 20))
-            if requireClearSwitches {
-                guard activity != nil else {
-                    throw GRBLClientError.commandTimeout("The plotter did not report its switch inputs. Check the switches before finding home.")
-                }
-                guard !lastStatus.pins.anyXYLimit else {
-                    throw GRBLClientError.notReady("An X or Y switch is active. Check the switch inputs before finding home.")
-                }
-            }
+            let activity = try requireClearSwitches
+                ? waitForClearSwitches().activity
+                : waitUntilStill(timeout: max(standstillTimeout, 20))
             if activity != .alarm, try !raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) {
                 appendConsole(String(
                     format: "--- The plotter's soft limits do not let the pen rise to Z %.1f mm: homing without lifting it ---",
                     machine.penUpZ
                 ))
             }
+            if requireClearSwitches { _ = try waitForClearSwitches() }
             appendConsole("--- Homing X/Y ($H) — seeking end switches ---")
             do {
                 try ask("$H", timeout: timeout)
@@ -438,6 +433,18 @@ public final class GRBLClient: @unchecked Sendable {
                 )
             }
         }
+    }
+
+    /// Called inside a conversation, so the status belongs to this check.
+    private func waitForClearSwitches() throws -> GRBLStatus {
+        guard try waitUntilStill(timeout: max(standstillTimeout, 20)) != nil else {
+            throw GRBLClientError.commandTimeout("The plotter did not report its switch inputs. Check the switches before finding home.")
+        }
+        let status = lastStatus
+        guard !status.pins.anyXYLimit else {
+            throw GRBLClientError.notReady("An X or Y switch is active. Check the switch inputs before finding home.")
+        }
+        return status
     }
 
     public func halt() throws {
@@ -451,13 +458,16 @@ public final class GRBLClient: @unchecked Sendable {
     /// (Host-side negation while `$3` is set made jog look correct but sent Start jobs the opposite way.)
     public func jog(dx: Double, dy: Double, dz: Double = 0, feed: Double, machine: MachineProfile) throws {
         // `machine` kept for API stability; jog feed is passed explicitly by callers.
+        try sendManualLine(relativeJog(dx: dx, dy: dy, dz: dz, feed: feed))
+    }
+
+    private func relativeJog(dx: Double, dy: Double, dz: Double = 0, feed: Double) -> String {
         var parts = ["$J=G91 G21"]
         if dx != 0 { parts.append("X\(fmt(dx))") }
         if dy != 0 { parts.append("Y\(fmt(dy))") }
         if dz != 0 { parts.append("Z\(fmt(dz))") }
         parts.append("F\(fmt(feed))")
-        try sendManualLine(parts.joined(separator: " "))
-        _ = machine
+        return parts.joined(separator: " ")
     }
 
     /// Lifts the pen, waits for the lift to finish, then jogs.
@@ -474,11 +484,7 @@ public final class GRBLClient: @unchecked Sendable {
             guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
                 throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
             }
-            var parts = ["$J=G91 G21"]
-            if dx != 0 { parts.append("X\(fmt(dx))") }
-            if dy != 0 { parts.append("Y\(fmt(dy))") }
-            parts.append("F\(fmt(feed))")
-            try ask(parts.joined(separator: " "), timeout: 5)
+            try ask(relativeJog(dx: dx, dy: dy, feed: feed), timeout: 5)
         }
     }
 
@@ -520,7 +526,7 @@ public final class GRBLClient: @unchecked Sendable {
     /// Returns the settings as the plotter reports them afterwards.
     public func prepareHoming() throws -> [String: Double] {
         try conversation("getting ready to find home") { () throws -> [String: Double] in
-            _ = try waitUntilStill(timeout: standstillTimeout)
+            _ = try waitForClearSwitches()
             let before = try askSettings()
             guard let oldHoming = before["$23"].map({ Int($0) }) else {
                 throw GRBLClientError.notApplied(
@@ -528,14 +534,88 @@ public final class GRBLClient: @unchecked Sendable {
                 )
             }
             let wantedHoming = oldHoming | 0b11
-            let homingOn = (before["$22"] ?? 0) >= 1
-            if homingOn, wantedHoming == oldHoming { return before }
-            if !homingOn { try write(setting: "$22", value: 1) }
-            if wantedHoming != oldHoming { try write(setting: "$23", value: Double(wantedHoming)) }
-            let after = try askSettings()
-            try verify(after, "$22", equals: 1)
-            try verify(after, "$23", equals: Double(wantedHoming))
+            return try applySetupSettings([("$22", 1), ("$23", Double(wantedHoming))], from: before)
+        }
+    }
+
+    /// Keep the guard change and lift together. A failed lift must undo the change
+    /// before the app returns to the bed-size step.
+    public func beginBedMeasurement(machine: MachineProfile) throws -> (settings: [String: Double], guardWasOn: Bool) {
+        try conversation("getting ready to measure") {
+            guard try waitForClearSwitches().activity == .idle else {
+                throw GRBLClientError.notReady("Find home again before measuring the bed.")
+            }
+            let before = try askSettings()
+            let settings = try applySetupSettings([("$20", 0)], from: before) {
+                guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                    throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+                }
+            }
+            return (settings, before["$20"] == 1)
+        }
+    }
+
+    /// Measurement runs without soft limits. Each step must start from the settled
+    /// position of the last one, even when two taps arrive between status polls.
+    public func jogWhileMeasuring(dx: Double, dy: Double, feed: Double) throws -> GRBLStatus {
+        try conversation("measuring the bed") {
+            let start = try measurementPosition()
+            var facts = SetupFacts()
+            facts.headX = start.wpos.x
+            facts.headY = start.wpos.y
+            let move = PlotterSetup.measuringMove(dx: dx, dy: dy, facts: facts)
+            guard move.dx != 0 || move.dy != 0 else { return start }
+            try ask(relativeJog(dx: move.dx, dy: move.dy, feed: feed), timeout: 5)
+            return try measurementPosition()
+        }
+    }
+
+    private func measurementPosition() throws -> GRBLStatus {
+        let status = try waitForClearSwitches()
+        guard status.activity == .idle, status.hasReliableWorkOffset,
+              status.wpos.x.isFinite, status.wpos.y.isFinite else {
+            throw GRBLClientError.notReady("The pen position could not be confirmed. Find home again before measuring the bed.")
+        }
+        return status
+    }
+
+    /// GRBL persists each write individually. Restore changes in reverse order so
+    /// the old travel and scale are back in place before restoring the edge guard.
+    private func applySetupSettings(
+        _ changes: [(key: String, value: Double)],
+        from before: [String: Double],
+        prepare: () throws -> Void = {}
+    ) throws -> [String: Double] {
+        guard changes.allSatisfy({ before[$0.key] != nil }) else {
+            throw GRBLClientError.notApplied("The plotter did not report all the settings needed for this change.")
+        }
+        let writes = changes.filter { before[$0.key] != $0.value }
+        do {
+            for (key, value) in writes { try write(setting: key, value: value) }
+            let after = writes.isEmpty ? before : try askSettings()
+            for (key, value) in changes { try verify(after, key, equals: value) }
+            try prepare()
             return after
+        } catch {
+            guard !writes.isEmpty else { throw error }
+            try ensureNotReset()
+            do {
+                let current = try askSettings()
+                for (key, _) in writes.reversed() {
+                    if let previous = before[key], current[key] != previous {
+                        try write(setting: key, value: previous)
+                    }
+                }
+                let restored = try askSettings()
+                for (key, _) in writes {
+                    if let previous = before[key] { try verify(restored, key, equals: previous) }
+                }
+            } catch let recovery {
+                throw GRBLClientError.notApplied(
+                    "\(error.localizedDescription) Restoring the previous settings could not be confirmed. \(recovery.localizedDescription) Check the bed size and edge guard before moving."
+                )
+            }
+            throw error
         }
     }
 
@@ -560,25 +640,31 @@ public final class GRBLClient: @unchecked Sendable {
         travelX: Double,
         travelY: Double,
         machine: MachineProfile,
+        stepsX: Double? = nil,
+        stepsY: Double? = nil,
+        guardWasOn: Bool = false,
         homingTimeout: TimeInterval = 240
     ) throws -> BedSizeResult {
         try conversation("saving the bed size") { () throws -> BedSizeResult in
-            let activity = try waitUntilStill(timeout: max(standstillTimeout, 20))
-            // Off first, so that nothing below is judged by the size being replaced.
-            try write(setting: "$20", value: 0)
-            try write(setting: "$22", value: 1)
-            try write(setting: "$130", value: travelX)
-            try write(setting: "$131", value: travelY)
-            var settings = try askSettings()
-            try verify(settings, "$20", equals: 0)
-            try verify(settings, "$22", equals: 1)
-            try verify(settings, "$130", equals: travelX)
-            try verify(settings, "$131", equals: travelY)
-
-            // A locked plotter refuses every move but homing.
-            if activity != .alarm {
-                _ = try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed)
+            let status = try waitForClearSwitches()
+            var before = try askSettings()
+            // Measuring temporarily disabled the guard. A cancelled save must
+            // restore the value from before the measurement began.
+            if guardWasOn { before["$20"] = 1 }
+            var changes: [(String, Double)] = [("$20", 0), ("$22", 1)]
+            if let stepsX { changes.append(("$100", stepsX)) }
+            if let stepsY { changes.append(("$101", stepsY)) }
+            changes += [("$130", travelX), ("$131", travelY)]
+            _ = try applySetupSettings(changes, from: before) {
+                if status.activity != .alarm {
+                    guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                        throw GRBLClientError.notReady("The pen could not be raised before saving the bed size.")
+                    }
+                }
+                _ = try waitForClearSwitches()
             }
+            // Once homing starts, positions may belong to the new travel. A
+            // failed homing cycle must leave the guard off until home is found.
             appendConsole("--- Finding home again with the new bed size ($H) ---")
             do {
                 try ask("$H", timeout: homingTimeout)
@@ -593,7 +679,7 @@ public final class GRBLClient: @unchecked Sendable {
             let homed = lastStatus
 
             try write(setting: "$20", value: 1)
-            settings = try askSettings()
+            var settings = try askSettings()
             try verify(settings, "$20", equals: 1)
             if try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) {
                 return BedSizeResult(settings: settings, guardOn: true, guardStopsPen: false, homed: homed)
@@ -754,9 +840,12 @@ public final class GRBLClient: @unchecked Sendable {
     public func prepareForJob(
         penHeights: ClosedRange<Double>?,
         liftFeed: Double,
-        timeout: TimeInterval = 3
+        timeout: TimeInterval = 3,
+        expectedStatus: GRBLStatus? = nil,
+        checkStart: () throws -> Void = {}
     ) throws {
         try conversation("starting the job") {
+            try checkStart()
             switch try waitUntilStill(timeout: timeout) {
             case .alarm?:
                 throw GRBLClientError.notReady(
@@ -765,7 +854,11 @@ public final class GRBLClient: @unchecked Sendable {
             default:
                 break
             }
+            try checkStart()
             try ask(Self.jobModalState, timeout: 3)
+            // G54 or an earlier queued jog may have changed the coordinates used
+            // during preflight. Verify before lifting the pen and again after it.
+            if let expectedStatus { try confirmJobPosition(expectedStatus, timeout: timeout) }
             guard let penHeights else { return }
             let top = penHeights.upperBound
             if penHeights.lowerBound == top {
@@ -774,9 +867,24 @@ public final class GRBLClient: @unchecked Sendable {
             }
             // From a pen already at that height the jog goes nowhere, and GRBL still
             // checks its target against the soft limits.
+            try checkStart()
             if try !raisePen(to: top, feed: liftFeed) {
                 throw GRBLClientError.penLiftRefused(height: top)
             }
+            if let expectedStatus { try confirmJobPosition(expectedStatus, timeout: timeout) }
+        }
+    }
+
+    private func confirmJobPosition(_ expected: GRBLStatus, timeout: TimeInterval) throws {
+        guard try waitUntilStill(timeout: timeout) == .idle else {
+            throw GRBLClientError.notReady("The plotter did not confirm it was idle. Check the connection and position.")
+        }
+        let live = lastStatus
+        guard live.hasReliableWorkOffset, expected.hasReliableWorkOffset,
+              abs(live.wpos.x - expected.wpos.x) <= 0.001,
+              abs(live.wpos.y - expected.wpos.y) <= 0.001,
+              (0..<3).allSatisfy({ abs(live.wco[$0] - expected.wco[$0]) <= 0.001 }) else {
+            throw GRBLClientError.notReady("The plotter position or work offset changed. Check the preview and frame again.")
         }
     }
 
@@ -1015,6 +1123,7 @@ public final class GRBLClient: @unchecked Sendable {
         }
         // A restart that arrived since the last conversation, as after a home that found
         // no switch, belongs to that one and must not end this one.
+        try Task.checkCancellation()
         try absorbArrivedLines()
         conversationResetCount = currentResetCount
         try settle()
@@ -1108,7 +1217,7 @@ public final class GRBLClient: @unchecked Sendable {
         }
     }
 
-    private var currentResetCount: Int {
+    var currentResetCount: Int {
         stateLock.lock(); defer { stateLock.unlock() }
         return resetCount
     }
@@ -1116,6 +1225,7 @@ public final class GRBLClient: @unchecked Sendable {
     /// A reset, from Emergency Stop or the plotter itself, ends the conversation: what it
     /// was about to send must not start new motion after a stop.
     private func ensureNotReset() throws {
+        try Task.checkCancellation()
         guard currentResetCount == conversationResetCount else {
             throw GRBLClientError.interrupted("The plotter was reset, so the command was abandoned.")
         }

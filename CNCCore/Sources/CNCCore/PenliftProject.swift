@@ -42,6 +42,10 @@ public struct PenliftProject: Equatable, Sendable, Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var project = try decoder.decode(PenliftProject.self, from: data)
+        // A run cannot survive reopening a project, including an older autosave.
+        for index in project.batch.pages.indices where project.batch.pages[index].status == .plotting {
+            project.batch.pages[index].status = .ready
+        }
         project.page.migrateLegacyText()
         project.page.applyTextBoxSizing()
         if project.version < currentVersion {

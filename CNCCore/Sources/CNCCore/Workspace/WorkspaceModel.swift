@@ -165,6 +165,7 @@ public struct WorkspaceInputs: Equatable, Sendable {
     public var softLimitsBlockPen = false
     /// Calibration or a probe owns the port.
     public var busyElsewhere = false
+    public var preparingStream = false
     public var penRaised: Bool?
     public var bedWidthMm: Double = 390
     public var bedHeightMm: Double = 200

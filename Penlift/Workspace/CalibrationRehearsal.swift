@@ -205,14 +205,31 @@ enum CalibrationRehearsal {
 
         // Bed size. The pen is taken to the far corner; it is never sent back past home.
         model.setupStep = .bedSize
+        plotter.set("$20", 1)
+        model.setupBeginMeasuring()
+        model.setCalibrationWizardOpen(false)
+        check(model.showCalibrationWizard, "Close abandoned an in-flight guard change")
+        check(await idle(), "the trial measurement never began")
+        check(plotter.setting("$20") == 0 && model.setupProgress.guardWasOn, "the plotter's actual guard setting was lost")
+        model.setupCancelMeasuring()
+        check(await idle(), "cancelling the trial measurement never finished")
+        check(plotter.setting("$20") == 1 && !model.setupProgress.measuring, "cancelling left the guard off")
         model.setupBeginMeasuring()
         check(await idle(), "getting ready to measure never finished")
         check(model.setupProgress.measuring, "measuring did not begin: \(model.lastError ?? "")")
         check(plotter.machinePosition.z == 5, "the pen was not raised before measuring")
         let jogsBefore = jogsSent()
         model.setupJog(dx: -10, dy: 0)
+        check(await idle(), "checking the home corner never finished")
         check(jogsSent() == jogsBefore, "the pen was sent back past the home corner")
+        model.setupJog(dx: 10, dy: 0)
+        check(await idle(), "the first measurement step never finished")
+        model.setupJog(dx: -10, dy: 0)
+        model.setupJog(dx: -10, dy: 0)
+        check(await idle(), "returning to the home corner never finished")
+        check(headIs(0, 0) && jogsSent() == jogsBefore + 2, "two quick taps moved the pen past home")
         model.setupJog(dx: 285.6, dy: 190.3)
+        check(await idle(), "moving to the far corner never finished")
         check(await settled { headIs(285.6, 190.3) }, "the pen did not reach the far corner")
         check(
             PlotterSetup.measuredBed(model.setupFacts) == .ready(x: 285, y: 190),
@@ -368,7 +385,8 @@ enum CalibrationRehearsal {
         let job = "G0 Z5\nG0 X20 Y20\nG1 Z0 F1500\nG1 X30 Y20\nG0 Z5\n"
         let linesBefore = plotter.lines.count
         _ = await settled(within: 2) { model.status.state == "Idle" && model.status.hasReliableWorkOffset }
-        check(!model.startStream(gcode: job), "a job whose pen lift the soft limits forbid was started")
+        check(model.startStream(gcode: job), "the pen lift check did not begin")
+        check(await settled { !model.preparingStream }, "the pen lift check did not finish")
         check(model.machine.softLimitsBlockPenLift, "the refused pen lift was not remembered")
         check(
             model.lastError?.contains("does not let the pen rise") == true,
@@ -416,6 +434,26 @@ enum CalibrationRehearsal {
         )
         check(!alarmed(), "the job locked the plotter")
         check(model.lastError == nil, "the job reported: \(model.lastError ?? "")")
+        // Frame a relative file from (30, 20) on a 100 × 50 mm sheet. The end
+        // of the outline is not the start of the file.
+        model.page.bedOriginX = 0
+        model.page.bedOriginY = 0
+        let relative = "G90 G0 Z5\nG91 G0 X30 Y-10\nG90 G1 Z0 F500\nG91 G1 X30 Y10\nG90 G0 Z5"
+        check(model.importArtwork(text: relative, name: "Relative.gcode", isSVG: false, url: nil),
+              "the relative file did not load")
+        model.openCheck()
+        let expected = PlotBounds(minX: 60, minY: 10, maxX: 90, maxY: 20)
+        check(model.artworkDrawBounds == expected, "the relative preview started at the wrong position")
+        model.framePlotArea()
+        check(model.preparingStream && model.run == nil, "the frame was marked running before preparation finished")
+        check(await settled { model.run?.phase == .completed && model.busyReason == nil },
+              "the frame did not complete: \(model.lastError ?? "")")
+        check(plotter.machinePosition - offset == SIMD3(30, 20, 5), "the frame changed the relative starting point")
+        model.startPlot()
+        check(await settled { model.run?.kind == .plot && model.run?.phase == .completed },
+              "the relative plot did not finish: \(model.lastError ?? "")")
+        check(model.runParse?.plotJob.drawBounds == expected, "the run preview disagreed with the frame")
+        check(plotter.machinePosition - offset == SIMD3(90, 20, 5), "the plot left its frame")
         model.lastError = nil
         return failures
     }

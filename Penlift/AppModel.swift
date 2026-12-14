@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
     @Published var previewJob: PlotJob?
     @Published var streamProgress: Double = 0
     @Published var streamState: StreamerState = .idle
+    @Published private var pendingStartID: UUID?
+    var preparingStream: Bool { pendingStartID != nil }
+
     @Published var lastError: String?
     @Published var recentJobs: [String] = []
     @Published var watchJobFile: Bool = false
@@ -56,6 +59,7 @@ final class AppModel: ObservableObject {
     @Published var calibrationNote: String?
     /// A command that waits for the plotter's answer is running. Names it for the UI.
     @Published var controllerTask: String?
+    private var controllerWork: Task<Void, Never>?
     /// `$$` has been read from the plotter on this connection, so the profile's
     /// direction, homing and limit values are the plotter's own.
     @Published var controllerSettingsRead = false
@@ -100,6 +104,7 @@ final class AppModel: ObservableObject {
     /// Off by default — serpentine/nearest-neighbor reorder can look like flipped letters.
     @Published var optimizePaths = false
     @Published var batch = BatchDocument()
+    private var queuedBatchPage: (id: UUID, signature: String)?
     @Published var csvHeaders: [String] = []
     @Published var newTextContent = ""
     @Published var newTextHeight = 10.0
@@ -109,14 +114,19 @@ final class AppModel: ObservableObject {
     @Published var canvasZoom: Double = 1
     @Published var showTravelPaths = true
     @Published var plotOnlySelectedLayer = false
-    @Published var pendingAutosaveRecovery: PenliftProject?
+    var pendingAutosaveRecovery: (project: PenliftProject, destination: URL?)?
     @Published var showAutosaveRecoveryAlert = false
 
     // Plot workspace
-    @Published var stage: WorkspaceStage = .connect
+    @Published var stage: WorkspaceStage = .connect {
+        didSet {
+            if stage == .prepare || stage == .plot { queuedBatchPage = nil }
+        }
+    }
     @Published var prepareTool: PrepareTool = .overview
     @Published var deviceTool: DeviceTool? {
         didSet {
+            if deviceTool == .compose || deviceTool == .inkCanvas || deviceTool == .design { queuedBatchPage = nil }
             // However the design studio is left, what was being typed is settled first.
             if oldValue == .design, deviceTool != .design { studioFlush() }
         }
@@ -131,7 +141,15 @@ final class AppModel: ObservableObject {
     var studioDrawingID: UUID?
     var studioRecomposeTask: Task<Void, Never>?
     /// The frame pass or plot started from the workspace. Nil for calibration jobs.
-    @Published var run: PlotRun?
+    @Published var run: PlotRun? {
+        didSet {
+            // Only the start and end of this plot change its batch record.
+            guard let run, run.batchPageID != nil, oldValue?.isActive != run.isActive else { return }
+            if batch.update(for: run) {
+                penChangeMessage = "Page done — replace paper, then Queue next page"
+            }
+        }
+    }
     @Published var showStopConfirmation = false
     @Published var paperOriginConfirmed = false
     /// A status report has arrived on this connection.
@@ -260,7 +278,6 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.status = status
-                self.runner.noteStatus(status)
                 self.workspaceHeardStatus(status)
                 let alarm = status.state.localizedCaseInsensitiveContains("alarm")
                 if alarm {
@@ -325,16 +342,23 @@ final class AppModel: ObservableObject {
                 if state == .running {
                     self.penChangeMessage = nil
                 }
-                // A finished frame pass has not plotted the page.
-                if state == .completed, self.run?.kind != .frame {
-                    self.markCurrentBatchPageCompleted()
-                }
                 self.workspaceStreamReported(state, progress: progress)
             }
         }
         runner.onStopOutcome = { [weak self] outcome in
             Task { @MainActor in
                 self?.workspaceStopResolved(outcome)
+            }
+        }
+        runner.onUnexpectedRestart = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.xyHomedThisSession = false
+                self.awaitingHomeCompletion = false
+                self.controllerSettingsRead = false
+                self.frameGate.invalidate()
+                self.frameSignatureInFlight = nil
+                self.penChangeMessage = nil
             }
         }
         runner.onPenChange = { [weak self] in
@@ -487,11 +511,10 @@ final class AppModel: ObservableObject {
     }
 
     func disconnect() {
-        switch streamState {
-        case .running, .paused, .waitingForPenChange:
+        controllerWork?.cancel()
+        if preparingStream || coordinator.isJobActive {
+            clearPendingStart()
             runner.cancel()
-        default:
-            break
         }
         workspaceLinkClosed()
         coordinator.endStreaming()
@@ -546,6 +569,10 @@ final class AppModel: ObservableObject {
     }
 
     func softReset() {
+        if preparingStream {
+            halt()
+            return
+        }
         guard isConnected else {
             lastError = "Connect first"
             return
@@ -569,6 +596,7 @@ final class AppModel: ObservableObject {
     /// Clear Locked/Alarm via `$X`. Runs off the main thread so the UI stays responsive.
     /// Does **not** call job cancel/halt — that soft-resets and re-triggers ALARM:3.
     func unlock() {
+        guard !preparingStream else { return }
         lastError = nil
         penChangeMessage = nil
         // Clear Fault: ALARM:3 in the Run panel without soft-resetting again.
@@ -656,40 +684,27 @@ final class AppModel: ObservableObject {
 
     /// Emergency stop: cancel any job, feed-hold, then soft-reset the controller.
     func halt() {
+        controllerWork?.cancel()
         penChangeMessage = nil
         workspaceEmergencyStopped()
-        runner.cancel()
-        // Position may be wrong after a mid-motion reset — block Start until re-homed.
+        clearPendingStart()
         xyHomedThisSession = false
         awaitingHomeCompletion = false
-        guard isConnected else {
-            lastError = "Connect first"
-            noticeTitle = "Emergency stop"
-            return
-        }
-        let coordinator = self.coordinator
+        workZeroKnown = false
         noticeTitle = "Emergency stop"
-        motionWarning = "Stopping…"
-        Task.detached(priority: .userInitiated) {
-            do {
-                try coordinator.halt()
-                await MainActor.run {
-                    self.xyHomedThisSession = false
-                    self.awaitingHomeCompletion = false
-                    self.motionWarning = "Motion halted. Unlock if Locked, then Home X/Y before Start — do not plot on an untrusted origin."
-                    self.console.append("--- Emergency stop (feed hold + soft reset) — re-home required ---")
-                    self.lastError = nil
-                    self.requestStatus()
-                }
-            } catch {
-                await MainActor.run {
-                    self.lastError = error.localizedDescription
-                    self.motionWarning = error.localizedDescription
-                    self.console.append("--- Emergency stop failed: \(error.localizedDescription) ---")
-                }
-            }
+        do {
+            try runner.cancelAndHalt()
+            motionWarning = "Stop sent. Check that motion has stopped, then unlock if needed and find home again."
+            console.append("--- Emergency stop sent (feed hold + soft reset) — re-home required ---")
+            lastError = nil
+            requestStatus()
+        } catch {
+            lastError = error.localizedDescription
+            motionWarning = "Stop could not be confirmed. Check the plotter immediately."
+            console.append("--- Emergency stop failed: \(error.localizedDescription) ---")
         }
     }
+
     func feedHold() { try? coordinator.feedHold() }
     func requestStatus() { try? coordinator.requestStatus() }
 
@@ -853,10 +868,11 @@ final class AppModel: ObservableObject {
         controllerTask = label
         lastError = nil
         calibrationNote = nil
-        Task.detached(priority: .userInitiated) {
+        controllerWork = Task.detached(priority: .userInitiated) {
             let value: T?
             let failure: ControllerFailure?
             do {
+                try Task.checkCancellation()
                 value = try work()
                 failure = nil
             } catch {
@@ -864,7 +880,10 @@ final class AppModel: ObservableObject {
                 failure = ControllerFailure(error)
             }
             await MainActor.run {
+                self.controllerWork = nil
                 self.controllerTask = nil
+                // A reply queued before Emergency Stop must never restore trust in home.
+                guard !Task.isCancelled, self.isConnected else { return }
                 if let value {
                     done(value)
                 } else if let failure {
@@ -981,36 +1000,14 @@ final class AppModel: ObservableObject {
         let coordinator = self.coordinator
         let machine = self.machine
         let timeout = Self.homingTimeout
-        runOnController("Homing X and Y — keep clear") { () throws -> HomeResult in
+        workZeroKnown = false
+        runOnController("Homing X and Y — keep clear") {
             try coordinator.homeXY(machine: machine, timeout: timeout)
-            // Compose emits bed coordinates from the homed corner. Sync G54 here so
-            // WPos matches MPos — otherwise an old work offset drives jobs off the bed.
-            do {
-                return HomeResult(status: try coordinator.setWorkZero(), workZeroError: nil)
-            } catch {
-                return HomeResult(status: nil, workZeroError: error.localizedDescription)
-            }
-        } done: { result in
-            self.awaitingHomeCompletion = false
-            self.xyHomedThisSession = true
-            self.frameGate.invalidate()
-            self.console.append("--- Homing complete — machine position trusted for Start ---")
-            if let fresh = result.status {
-                self.status = fresh
-                if fresh.sawMPos {
-                    // Where the plotter puts the head after homing shows which machine
-                    // positions its soft limits allow.
-                    self.machine.homingForcesOrigin = MotionSafety.homingForcesOrigin(homedMachinePosition: fresh.mpos)
-                    self.persistMachine()
-                }
-                self.workZeroKnown = true
-                self.console.append("--- Work zero synced to homed corner (G10 L20) ---")
-                self.calibrationNote = "Homed. Work zero is at the switch corner. Jog to the paper corner and tap “Paper corner is here” — do not shift G54 for Compose."
-            } else {
-                self.workZeroKnown = false
-                self.lastError = "Homed, but work zero was not set. Tap “Sync work zero here” at the switch corner before Start. \(result.workZeroError ?? "")"
-            }
-            self.requestStatus()
+            // A failed work-zero sync leaves the starting position untrusted.
+            return try coordinator.setWorkZero()
+        } done: { fresh in
+            self.homeFound(fresh)
+            self.calibrationNote = "Homed. Work zero is at the switch corner. Jog to the paper corner and tap “Paper corner is here” — do not shift G54 for Compose."
         } failed: { failure in
             self.awaitingHomeCompletion = false
             self.xyHomedThisSession = false
@@ -1062,6 +1059,7 @@ final class AppModel: ObservableObject {
 
     /// False, with the reason shown, when the controls of `step` cannot be used now.
     private func setupReady(_ step: SetupStep) -> Bool {
+        guard controllerTask == nil else { return false }
         if let blocker = PlotterSetup.blocker(step, setupFacts, setupProgress) {
             lastError = blocker
             return false
@@ -1204,21 +1202,16 @@ final class AppModel: ObservableObject {
     /// Starts measuring the bed: the pen is raised, and the plotter's edge guard is
     /// switched off so that it does not refuse a move past the size it has saved.
     func setupBeginMeasuring() {
-        guard setupReady(.bedSize) else { return }
+        guard !setupProgress.measuring, setupReady(.bedSize) else { return }
         let coordinator = self.coordinator
         let machine = self.machine
-        let guardWasOn = machine.softLimitsEnabled
-        runOnController("Getting ready to measure") { () throws -> [String: Double] in
-            var settings: [String: Double] = [:]
-            if guardWasOn {
-                settings = try coordinator.writeSettings([(key: "$20", value: 0)])
-            }
-            try coordinator.liftPen(machine)
-            return settings
-        } done: { settings in
-            self.controllerSettingsConfirmed(settings)
-            self.setupProgress.guardWasOn = guardWasOn
+        runOnController("Getting ready to measure") {
+            try coordinator.beginBedMeasurement(machine: machine)
+        } done: { result in
+            self.controllerSettingsConfirmed(result.settings)
+            self.setupProgress.guardWasOn = result.guardWasOn
             self.setupProgress.measuring = true
+            if !self.showCalibrationWizard { self.setupCancelMeasuring() }
         } failed: { failure in
             self.lastError = "Measuring could not begin. \(failure.message)"
             self.refreshControllerSettingsLight()
@@ -1226,16 +1219,22 @@ final class AppModel: ObservableObject {
     }
 
     /// Stops measuring without saving. The edge guard goes back on if it was on before.
-    func setupCancelMeasuring() {
+    func setupCancelMeasuring(closeAfter: Bool = false) {
+        guard controllerTask == nil else { return }
+        let restoreGuard = setupProgress.guardWasOn
         setupProgress.measuring = false
-        guard setupProgress.guardWasOn else { return }
         setupProgress.guardWasOn = false
-        guard isConnected else { return }
+        guard restoreGuard, isConnected else {
+            if closeAfter { showCalibrationWizard = false }
+            if restoreGuard { lastError = "Reconnect and check the edge guard. Measuring left it off." }
+            return
+        }
         let coordinator = self.coordinator
         runOnController("Turning the edge guard back on") {
             try coordinator.writeSettings([(key: "$20", value: 1)])
         } done: { settings in
             self.controllerSettingsConfirmed(settings)
+            if closeAfter { self.showCalibrationWizard = false }
         } failed: { failure in
             self.lastError = "The plotter's edge guard was not turned back on. Save the bed size to settle it. \(failure.message)"
             self.refreshControllerSettingsLight()
@@ -1245,9 +1244,13 @@ final class AppModel: ObservableObject {
     /// An arrow of the measuring pad. Never moves the pen back past the home corner.
     func setupJog(dx: Double, dy: Double) {
         guard setupProgress.measuring, setupReady(.bedSize) else { return }
-        let move = PlotterSetup.measuringMove(dx: dx, dy: dy, facts: setupFacts)
-        guard move.dx != 0 || move.dy != 0 else { return }
-        jog(dx: move.dx, dy: move.dy)
+        let coordinator = self.coordinator
+        let feed = machine.jogFeed
+        runOnController("Moving the pen") {
+            try coordinator.jogWhileMeasuring(dx: dx, dy: dy, feed: feed)
+        } done: { fresh in
+            self.status = fresh
+        }
     }
 
     /// Saves the bed size. The plotter finds home once more and its edge guard is
@@ -1258,20 +1261,23 @@ final class AppModel: ObservableObject {
             lastError = "That bed is too small to save. Measure it again."
             return
         }
-        saveBed(x: x, y: y, scale: [], label: "Saving the bed size — the pen goes back home")
+        saveBed(x: x, y: y, label: "Saving the bed size — the pen goes back home")
     }
 
-    private func saveBed(x: Double, y: Double, scale: [(key: String, value: Double)], label: String) {
+    private func saveBed(x: Double, y: Double, stepsX: Double? = nil, stepsY: Double? = nil, label: String) {
         xyHomedThisSession = false
         awaitingHomeCompletion = true
         frameGate.invalidate()
         let coordinator = self.coordinator
         let machine = self.machine
         let timeout = Self.homingTimeout
-        let corrected = !scale.isEmpty
+        let corrected = stepsX != nil || stepsY != nil
+        let guardWasOn = setupProgress.guardWasOn
         runOnController(label) { () throws -> BedSizeResult in
-            if corrected { _ = try coordinator.writeSettings(scale) }
-            return try coordinator.saveBedSize(travelX: x, travelY: y, machine: machine, homingTimeout: timeout)
+            try coordinator.saveBedSize(
+                travelX: x, travelY: y, machine: machine,
+                stepsX: stepsX, stepsY: stepsY, guardWasOn: guardWasOn, homingTimeout: timeout
+            )
         } done: { result in
             self.machine.softLimitsBlockPenLift = result.guardStopsPen
             self.controllerSettingsConfirmed(result.settings)
@@ -1290,7 +1296,15 @@ final class AppModel: ObservableObject {
         } failed: { failure in
             self.awaitingHomeCompletion = false
             self.xyHomedThisSession = false
-            self.lastError = "The bed size was not saved. \(failure.message) Find home again, then save it once more."
+            self.setupProgress.measuring = false
+            self.setupProgress.guardWasOn = false
+            self.setupProgress.bedSaved = false
+            self.setupProgress.linesDrawn = false
+            if failure.homeFailure.requiresSwitchCheck || failure.homeFailure.canReverseDirection {
+                self.setupProgress.homeProblem = failure.homeFailure
+                self.setupStep = .home
+            }
+            self.lastError = "Bed setup stopped. \(failure.message) Find home again, then check the size and edge guard before moving."
             self.refreshControllerSettingsLight()
             self.requestStatus()
         }
@@ -1347,10 +1361,7 @@ final class AppModel: ObservableObject {
             lastError = why
         case .correct(let stepsX, let stepsY, let bedX, let bedY):
             guard setupReady(.bedSize) else { return }
-            var scale: [(key: String, value: Double)] = []
-            if let stepsX { scale.append((key: "$100", value: stepsX)) }
-            if let stepsY { scale.append((key: "$101", value: stepsY)) }
-            saveBed(x: bedX, y: bedY, scale: scale, label: "Correcting the drawing size — the pen goes back home")
+            saveBed(x: bedX, y: bedY, stepsX: stepsX, stepsY: stepsY, label: "Correcting the drawing size — the pen goes back home")
         }
     }
 
@@ -1444,6 +1455,13 @@ final class AppModel: ObservableObject {
     }
 
     func setCalibrationWizardOpen(_ open: Bool) {
+        if !open {
+            guard controllerTask == nil else { return }
+            if setupProgress.measuring {
+                setupCancelMeasuring(closeAfter: true)
+                return
+            }
+        }
         showCalibrationWizard = open
     }
 
@@ -1615,6 +1633,7 @@ final class AppModel: ObservableObject {
 
     private func applyProject(_ project: PenliftProject, recordHistory: Bool) {
         suppressHistory = true
+        queuedBatchPage = nil
         var next = project
         next.page.migrateLegacyText()
         next.page.migrateFormatToFitBed(machine)
@@ -2119,7 +2138,6 @@ final class AppModel: ObservableObject {
     private func projectSaved(to dest: URL) {
         if Self.keepsDocumentLocations {
             projectURL = dest
-            UserDefaults.standard.set(dest.path, forKey: Self.lastProjectPathKey)
             rememberRecentProject(dest)
         }
         try? FileManager.default.removeItem(at: autosaveURL())
@@ -2146,7 +2164,6 @@ final class AppModel: ObservableObject {
                 self.applyProject(project, recordHistory: false)
                 if Self.keepsDocumentLocations {
                     self.projectURL = url
-                    UserDefaults.standard.set(url.path, forKey: Self.lastProjectPathKey)
                     self.rememberRecentProject(url)
                 }
                 self.console.append("--- Opened \(url.lastPathComponent) ---")
@@ -2210,9 +2227,14 @@ final class AppModel: ObservableObject {
     }
 
     private func performAutosave() {
+        guard pendingAutosaveRecovery == nil else { return }
         var project = currentProject
         project.touch()
-        try? project.save(to: autosaveURL())
+        guard (try? project.save(to: autosaveURL())) != nil else { return }
+        // The destination belongs to this autosave, even for an untitled project.
+        if Self.keepsDocumentLocations {
+            UserDefaults.standard.set(projectURL?.path, forKey: Self.lastProjectPathKey)
+        }
     }
 
     private func recoverAutosaveIfNeeded() {
@@ -2224,7 +2246,8 @@ final class AppModel: ObservableObject {
         let autosaveDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))
             .flatMap(\.contentModificationDate) ?? autosaved.modifiedAt
 
-        if let path = UserDefaults.standard.string(forKey: Self.lastProjectPathKey) {
+        var destination: URL?
+        if Self.keepsDocumentLocations, let path = UserDefaults.standard.string(forKey: Self.lastProjectPathKey) {
             let projectURL = URL(fileURLWithPath: path)
             if FileManager.default.fileExists(atPath: projectURL.path),
                let saved = try? PenliftProject.load(from: projectURL) {
@@ -2232,18 +2255,19 @@ final class AppModel: ObservableObject {
                     .flatMap(\.contentModificationDate) ?? saved.modifiedAt
                 // Only offer recovery when autosave is newer than the last saved project.
                 guard autosaveDate > savedDate.addingTimeInterval(1) else { return }
-                self.projectURL = projectURL
+                destination = projectURL
             }
         }
 
-        pendingAutosaveRecovery = autosaved
+        pendingAutosaveRecovery = (autosaved, destination)
         showAutosaveRecoveryAlert = true
     }
 
     func acceptAutosaveRecovery() {
-        guard let project = pendingAutosaveRecovery else { return }
+        guard let recovery = pendingAutosaveRecovery else { return }
         documentHistory.clear()
-        applyProject(project, recordHistory: false)
+        applyProject(recovery.project, recordHistory: false)
+        projectURL = recovery.destination
         pendingAutosaveRecovery = nil
         showAutosaveRecoveryAlert = false
         console.append("--- Recovered autosave ---")
@@ -2325,7 +2349,8 @@ final class AppModel: ObservableObject {
         return "Add text, SVG, ink, or a shape to the page before running."
     }
 
-    func applyPageToJob() {
+    func applyPageToJob(batchPageID: UUID? = nil) {
+        queuedBatchPage = nil
         if let msg = pageFitBlockingMessage {
             lastError = msg
             return
@@ -2347,6 +2372,9 @@ final class AppModel: ObservableObject {
             runPreviewJob = nil
         }
         openCheck()
+        if let batchPageID, stage == .check {
+            queuedBatchPage = (batchPageID, plotSignature)
+        }
     }
 
     func importCSVForBatch() {
@@ -2388,20 +2416,26 @@ final class AppModel: ObservableObject {
 
     func previewBatchPage(_ pageID: UUID) {
         guard let material = VariableData.materialize(batch: batch, pageID: pageID) else { return }
+        queuedBatchPage = nil
         page = material
         selectedLayerID = page.defaultLayerID
         recomposePage()
     }
 
     func skipBatchPage(_ pageID: UUID) {
-        guard let idx = batch.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        guard let idx = batch.pages.firstIndex(where: { $0.id == pageID }), batch.pages[idx].canQueue else { return }
         batch.pages[idx].status = .skipped
     }
 
+    var queuedBatchPageID: UUID? {
+        guard let queuedBatchPage, queuedBatchPage.signature == plotSignature,
+              batch.nextPage?.id == queuedBatchPage.id else { return nil }
+        return queuedBatchPage.id
+    }
+
     func queueNextBatchPage() {
-        guard let next = batch.pages.first(where: {
-            $0.status == .ready || $0.status == .pending || $0.status == .pausedForPaper
-        }) else {
+        guard Workspace.lockedStage(workspaceInputs) == nil else { return }
+        guard let next = batch.nextPage else {
             lastError = "Batch queue is empty"
             return
         }
@@ -2425,23 +2459,8 @@ final class AppModel: ObservableObject {
             lastError = "Batch record #\(record.index + 1) blocked: \(batch.pages[idx].errorMessage ?? "overflow")"
             return
         }
-        batch.pages[idx].status = .plotting
-        batch.currentIndex = idx
-        applyPageToJob()
-    }
-
-    func markCurrentBatchPageCompleted() {
-        guard !batch.pages.isEmpty,
-              batch.pages.indices.contains(batch.currentIndex),
-              batch.pages[batch.currentIndex].status == .plotting else { return }
-        batch.pages[batch.currentIndex].status = .completed
-        if batch.pauseBetweenPages,
-           let next = batch.pages.first(where: { $0.status == .ready || $0.status == .pending }) {
-            if let idx = batch.pages.firstIndex(where: { $0.id == next.id }) {
-                batch.pages[idx].status = .pausedForPaper
-            }
-            penChangeMessage = "Page done — replace paper, then Queue next page"
-        }
+        penChangeMessage = nil
+        applyPageToJob(batchPageID: record.id)
     }
 
     func applyInkToJob() {
@@ -2590,7 +2609,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Start-grade preflight: homing, soft limits, and machine-space travel envelope.
-    func assessJobPreflight(gcode: String) -> JobPreflightReport {
+    func assessJobPreflight(gcode: String, paperBounds: PlotBounds? = nil) -> JobPreflightReport {
         JobPreflight.assess(
             gcode: gcode,
             profile: machine,
@@ -2602,7 +2621,8 @@ final class AppModel: ObservableObject {
             machinePosition: status.mpos,
             workPosition: status.wpos,
             status: status,
-            requireSoftLimits: true
+            requireSoftLimits: true,
+            paperBounds: paperBounds
         )
     }
 
@@ -2618,10 +2638,25 @@ final class AppModel: ObservableObject {
         return startStream(gcode: jobText)
     }
 
-    /// Preflights and streams `gcode`. Returns false, with `lastError` set, when it did not start.
-    func startStream(gcode: String) -> Bool {
+    func clearPendingStart() {
+        guard preparingStream else { return }
+        pendingStartID = nil
+        controllerTask = nil
+    }
+
+    /// Returns true when preparation is underway. Only `started` means the controller
+    /// accepted preparation and the runner has committed to sending the loaded file.
+    @discardableResult
+    func startStream(
+        gcode: String, paperBounds: PlotBounds? = nil,
+        started: @escaping @MainActor (GCodeParseResult) -> Void = { _ in }
+    ) -> Bool {
         guard isConnected else {
             lastError = "Connect first"
+            return false
+        }
+        guard motorsPowerConfirmed, !controllerQuiet, !linkWatchPaused else {
+            lastError = "Check the plotter connection and confirm motor power before starting."
             return false
         }
         if let msg = pageFitBlockingMessage {
@@ -2641,7 +2676,7 @@ final class AppModel: ObservableObject {
             return false
         }
         try? coordinator.requestStatus()
-        let report = assessJobPreflight(gcode: gcode)
+        let report = assessJobPreflight(gcode: gcode, paperBounds: paperBounds)
         preflightReport = report
         if !report.okToStart {
             lastError = report.issues.first(where: { $0.severity == .error })?.message
@@ -2652,19 +2687,41 @@ final class AppModel: ObservableObject {
         penChangeMessage = nil
         runner.loadGCode(gcode)
         runner.penLiftFeed = machine.penLiftFeed
+        let id = UUID()
+        let checkedSignature = plotSignature
+        let checkedMachine = machine
+        pendingStartID = id
+        controllerTask = "Preparing the plotter"
         do {
-            // Before the first line the plotter is put in the state the job was checked
-            // against and the pen is raised as a test move (`GRBLClient.prepareForJob`).
-            try runner.start()
+            try runner.startInBackground(expectedStatus: status, validate: { [weak self] in
+                guard let self, self.pendingStartID == id else { throw CancellationError() }
+                guard self.isConnected, !self.controllerQuiet, self.xyHomedThisSession, !self.isAlarm,
+                      self.motorsPowerConfirmed, !self.linkWatchPaused,
+                      self.machine == checkedMachine, self.plotSignature == checkedSignature else {
+                    throw GRBLClientError.notReady("The plotter or artwork changed. Check the job and frame again.")
+                }
+            }, completion: { [weak self] result in
+                guard let self, self.pendingStartID == id else { return }
+                self.clearPendingStart()
+                switch result {
+                case .success:
+                    started(report.parse)
+                case .failure(let error):
+                    self.frameGate.invalidate()
+                    if case GRBLClientError.interrupted = error { self.xyHomedThisSession = false }
+                    let failure = ControllerFailure(error)
+                    if let height = failure.refusedPenHeight {
+                        self.penLiftWasRefused(height: height)
+                    } else {
+                        self.lastError = failure.message
+                    }
+                    self.refreshJobCheck()
+                }
+            })
             return true
         } catch {
-            let failure = ControllerFailure(error)
-            if let height = failure.refusedPenHeight {
-                penLiftWasRefused(height: height)
-                refreshJobCheck()
-            } else {
-                lastError = failure.message
-            }
+            clearPendingStart()
+            lastError = error.localizedDescription
             return false
         }
     }
@@ -2774,12 +2831,6 @@ struct ControllerFailure: Sendable {
             stoppedByReset = false
         }
     }
-}
-
-/// Homing finished; `status` is nil when work zero could not be set afterwards.
-struct HomeResult: Sendable {
-    let status: GRBLStatus?
-    let workZeroError: String?
 }
 
 /// Home was found by the setup: the settings it left, and the plotter's report at the corner.

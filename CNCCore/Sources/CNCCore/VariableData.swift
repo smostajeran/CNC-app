@@ -21,6 +21,10 @@ public struct BatchPage: Equatable, Sendable, Codable, Identifiable {
     public var missingFields: [String]
     public var copies: Int
 
+    public var canQueue: Bool {
+        status == .pending || status == .ready || status == .pausedForPaper
+    }
+
     public init(
         id: UUID = UUID(),
         index: Int,
@@ -68,22 +72,47 @@ public struct BatchDocument: Equatable, Sendable, Codable {
     }
 
     public var remainingCount: Int {
-        pages.filter { $0.status == .pending || $0.status == .ready || $0.status == .pausedForPaper }.count
+        pages.filter(\.canQueue).count
+    }
+
+    public var nextPage: BatchPage? {
+        pages.first(where: \.canQueue)
+    }
+
+    /// Only a started plot owns a record. Return true when the next sheet needs paper.
+    public mutating func update(for run: PlotRun) -> Bool {
+        guard let id = run.batchPageID, let index = pages.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        if run.isActive {
+            guard pages[index].canQueue else { return false }
+            if VariableData.isBlocked(pages[index]) {
+                pages[index].status = .failed
+                return false
+            }
+            currentIndex = index
+            pages[index].status = .plotting
+            return false
+        }
+        guard pages[index].status == .plotting else { return false }
+        guard run.phase == .completed else {
+            pages[index].status = .ready
+            return false
+        }
+        pages[index].status = .completed
+        guard pauseBetweenPages, let next = pages.firstIndex(where: \.canQueue) else { return false }
+        pages[next].status = .pausedForPaper
+        return true
     }
 }
 
 public enum VariableData {
-    /// Minimal CSV parser (comma-separated, optional header row).
+    /// Parses comma-separated records with a header row and quoted fields.
     public static func parseCSV(_ text: String) -> (headers: [String], rows: [[String: String]]) {
-        let lines = text
-            .split(whereSeparator: \.isNewline)
-            .map { String($0).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        guard let headerLine = lines.first else { return ([], []) }
-        let headers = splitCSVLine(headerLine)
+        let records = csvRecords(text)
+        guard let headers = records.first else { return ([], []) }
         var rows: [[String: String]] = []
-        for line in lines.dropFirst() {
-            let cols = splitCSVLine(line)
+        for cols in records.dropFirst() {
             var row: [String: String] = [:]
             for (i, h) in headers.enumerated() {
                 row[h] = i < cols.count ? cols[i] : ""
@@ -234,21 +263,54 @@ public enum VariableData {
         }
     }
 
-    private static func splitCSVLine(_ line: String) -> [String] {
-        var result: [String] = []
-        var current = ""
-        var inQuotes = false
-        for ch in line {
-            if ch == "\"" {
-                inQuotes.toggle()
-            } else if ch == "," && !inQuotes {
-                result.append(current.trimmingCharacters(in: .whitespaces))
-                current = ""
+    private static func csvRecords(_ text: String) -> [[String]] {
+        enum FieldState { case unquoted, quoted, afterQuote }
+        var records: [[String]] = []
+        var record: [String] = []
+        var field = ""
+        var state = FieldState.unquoted
+
+        func finishField() {
+            record.append(state == .unquoted ? field.trimmingCharacters(in: .whitespaces) : field)
+            field = ""
+            state = .unquoted
+        }
+
+        func finishRecord() {
+            // Keep explicit empty fields, while skipping blank lines as before.
+            if !record.isEmpty || state != .unquoted || !field.allSatisfy(\.isWhitespace) {
+                finishField()
+                records.append(record)
+                record = []
             } else {
-                current.append(ch)
+                field = ""
             }
         }
-        result.append(current.trimmingCharacters(in: .whitespaces))
-        return result
+
+        for ch in text {
+            switch state {
+            case .quoted:
+                if ch == "\"" { state = .afterQuote } else { field.append(ch) }
+                continue
+            case .afterQuote where ch == "\"":
+                field.append(ch)
+                state = .quoted
+                continue
+            default: break
+            }
+
+            if ch == "," {
+                finishField()
+            } else if ch.isNewline {
+                finishRecord()
+            } else if state == .unquoted, ch == "\"", field.allSatisfy(\.isWhitespace) {
+                field = ""
+                state = .quoted
+            } else if state == .unquoted || !ch.isWhitespace {
+                field.append(ch)
+            }
+        }
+        finishRecord()
+        return records
     }
 }

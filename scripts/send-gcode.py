@@ -11,10 +11,13 @@ from __future__ import annotations
 
 import argparse
 import glob
+import re
 import sys
 import time
 
 RX_BUFFER = 127
+PROGRAM_END = re.compile(r"M\+?0*(?:2|30)(?:\.0*)?(?=[A-Z]|$)")
+PARENTHESIZED_COMMENT = re.compile(r"\([^)]*(?:\)|$)")
 
 CANDIDATE_GLOBS = (
     "/dev/cu.usbserial*",
@@ -44,6 +47,21 @@ def sanitize(line: str) -> str:
 def load_lines(path: str) -> list[str]:
     with open(path, encoding="utf-8", errors="replace") as fh:
         return [ln for ln in (sanitize(raw) for raw in fh) if ln]
+
+
+def has_commands_after_program_end(lines: list[str]) -> bool:
+    ended = False
+    for line in lines:
+        code = "".join(
+            ch for ch in PARENTHESIZED_COMMENT.sub("", line)
+            if " " < ch < "\x7f" and ch not in "/%?!~"
+        ).upper()
+        if not code:
+            continue
+        if ended:
+            return True
+        ended = PROGRAM_END.search(code) is not None
+    return False
 
 
 def stream(port: str, baud: int, lines: list[str]) -> int:
@@ -106,6 +124,9 @@ def main() -> int:
     lines = load_lines(args.file)
     if not lines:
         print("No G-code lines to send", file=sys.stderr)
+        return 1
+    if has_commands_after_program_end(lines):
+        print("G-code contains commands after M2/M30. Use one program per file.", file=sys.stderr)
         return 1
 
     if args.dry_run:

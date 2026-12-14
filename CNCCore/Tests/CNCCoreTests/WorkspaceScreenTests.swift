@@ -41,6 +41,17 @@ final class WorkspaceScreenTests: XCTestCase {
 
     // MARK: Main flow
 
+    func testWhilePreparingTheOperatorCanStopButCannotStartAnotherJob() {
+        var inputs = readyJob()
+        inputs.framed = true
+        inputs.preparingStream = true
+        XCTAssertEqual(Workspace.check(inputs).id, "check.preparing")
+        XCTAssertEqual(Workspace.lockedStage(inputs), .check)
+        XCTAssertFalse(Workspace.canStart(inputs))
+        XCTAssertFalse(Workspace.canFrame(inputs))
+        XCTAssertTrue(Workspace.chrome(inputs, selected: .check).emergencyStopEnabled)
+    }
+
     func test01Offline() {
         let screen = Workspace.connect(WorkspaceInputs())
         XCTAssertEqual(screen.id, "connect.offline")
@@ -301,6 +312,10 @@ final class WorkspaceScreenTests: XCTestCase {
         let pausing = Workspace.plot(inputs)
         XCTAssertEqual(pausing.id, "plot.pausing")
         XCTAssertEqual(pausing.badge, Badge("Pausing", .warning))
+        XCTAssertEqual(pausing.bar.button(.resumePlot)?.enabled, false)
+        inputs.run?.controllerReported(state: "Hold:1")
+        XCTAssertEqual(Workspace.plot(inputs).progress?.rows[1].value, "Pausing")
+        XCTAssertEqual(Workspace.plot(inputs).bar.button(.resumePlot)?.enabled, false)
 
         inputs.run?.controllerReported(state: "Hold:0")
         let screen = Workspace.plot(inputs)

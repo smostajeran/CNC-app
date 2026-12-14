@@ -236,7 +236,7 @@ public enum PlotterSetup {
         case .direction:
             return SetupAxis.allCases.allSatisfy { directionDone($0, facts, progress) }
         case .home:
-            return facts.homed && !facts.locked
+            return facts.homed && !facts.locked && !facts.switchPressed && progress.homeProblem?.requiresSwitchCheck != true
         case .bedSize:
             guard !progress.measuring else { return false }
             return (progress.bedSaved || facts.completedBefore) && facts.guardSettled
@@ -281,13 +281,11 @@ public enum PlotterSetup {
         if facts.jobRunning {
             return "A plot is running. Wait until it has finished."
         }
+        if (step == .home || step == .bedSize), facts.switchPressed || progress.homeProblem?.requiresSwitchCheck == true {
+            return "Check the X and Y switch inputs in Home. Both must be clear before finding home or measuring the bed."
+        }
         switch step {
-        case .power, .finish:
-            return nil
-        case .home:
-            if facts.switchPressed || progress.homeProblem?.requiresSwitchCheck == true {
-                return "Check the X and Y switch inputs. Both must be clear before finding home."
-            }
+        case .power, .finish, .home:
             return nil
         case .direction, .pen:
             return facts.locked ? "The plotter is locked. Unlock it to go on." : nil

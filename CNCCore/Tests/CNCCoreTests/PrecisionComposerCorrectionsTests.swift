@@ -235,17 +235,62 @@ final class PrecisionComposerCorrectionsTests: XCTestCase {
         XCTAssertTrue(VariableData.isBlocked(batch.pages[1]))
         XCTAssertTrue(batch.pages[1].overflows)
 
-        // Simulate queue gate: blocked records become failed, never plotting.
-        for i in batch.pages.indices {
-            if VariableData.isBlocked(batch.pages[i]) {
-                batch.pages[i].status = .failed
-            } else {
-                batch.pages[i].status = .plotting
-            }
+        for record in batch.pages {
+            let run = PlotRun(kind: .plot, now: 0, batchPageID: record.id)
+            XCTAssertFalse(batch.update(for: run))
         }
         XCTAssertEqual(batch.pages[0].status, .plotting)
         XCTAssertEqual(batch.pages[1].status, .failed)
         XCTAssertNotEqual(batch.pages[1].status, .plotting)
+    }
+
+    func testBatchAdvancesOnlyForTheRecordWhosePlotStarted() throws {
+        var batch = VariableData.makeBatch(
+            template: PageDocument(), fieldMap: [:], rows: [["name": "Ada"], ["name": "Grace"]]
+        )
+        let first = try XCTUnwrap(batch.nextPage)
+        for _ in 0..<2 {
+            XCTAssertNotNil(VariableData.materialize(batch: batch, pageID: first.id))
+            XCTAssertEqual(batch.nextPage?.id, first.id)
+            XCTAssertEqual(batch.remainingCount, 2)
+        }
+        var frame = PlotRun(kind: .frame, now: 0, batchPageID: first.id)
+        XCTAssertFalse(batch.update(for: frame))
+        frame.streamerReported(.completed, progress: 1, now: 1)
+        XCTAssertFalse(batch.update(for: frame))
+        XCTAssertEqual(batch.remainingCount, 2)
+
+        var run = PlotRun(kind: .plot, now: 2, batchPageID: first.id)
+        XCTAssertFalse(batch.update(for: run))
+        XCTAssertEqual(batch.pages.map(\.status), [.plotting, .ready])
+        batch.pages.reverse()
+        run.streamerReported(.completed, progress: 1, now: 3)
+        XCTAssertTrue(batch.update(for: run))
+        XCTAssertFalse(batch.update(for: run))
+        XCTAssertEqual(batch.pages.map(\.status), [.pausedForPaper, .completed])
+        XCTAssertEqual(batch.remainingCount, 1)
+    }
+
+    func testInterruptedBatchRecordIsAvailableForRetry() throws {
+        var batch = BatchDocument(pages: [BatchPage(index: 0, values: [:], status: .pausedForPaper)])
+        let id = batch.pages[0].id
+        var run = PlotRun(kind: .plot, now: 0, batchPageID: id)
+        XCTAssertFalse(batch.update(for: run))
+        let saved = try PenliftProject(batch: batch).jsonData()
+        XCTAssertEqual(try PenliftProject.load(from: saved).batch.nextPage?.id, id)
+        run.stopRequested(now: 1)
+        run.stopResolved(.unconfirmed, now: 2)
+        XCTAssertFalse(batch.update(for: run))
+        XCTAssertNil(batch.nextPage)
+        run.stopResolved(.acknowledged(alarm: false), now: 3)
+        XCTAssertFalse(batch.update(for: run))
+        XCTAssertEqual(batch.nextPage?.id, id)
+
+        run = PlotRun(kind: .plot, now: 4, batchPageID: id)
+        XCTAssertFalse(batch.update(for: run))
+        run.streamerReported(.fault("error:2"), progress: 0.5, now: 5)
+        XCTAssertFalse(batch.update(for: run))
+        XCTAssertEqual(batch.nextPage?.id, id)
     }
 
     func testMultilineParagraphBreaksSurvivePenliftRoundTrip() throws {

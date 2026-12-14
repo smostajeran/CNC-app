@@ -76,6 +76,11 @@ public enum PageComposer {
                 .filter { $0.visible && $0.layerID == layer.id }
                 .sorted { $0.zOrder < $1.zOrder }
             guard !elems.isEmpty else { continue }
+            guard layer.pen.drawFeed.isFinite, layer.pen.drawFeed >= 1 else {
+                throw PageComposerError.elementFailed("“\(layer.name)” needs a feed of at least 1 mm/min.")
+            }
+            var instrument = PenProfile.profile(for: layer.pen.writingInstrument)
+            instrument.nominalFeedMmMin = layer.pen.drawFeed
             var commands: [PlotCommand] = []
             if layer.pen.pauseBefore {
                 commands.append(.penChange("Pause before \(layer.name)"))
@@ -128,7 +133,7 @@ public enum PageComposer {
                         )
                     }
                 }
-                let withPressure: PlotJob
+                var planned = placed
                 if layer.pen.handwritingMotion {
                     // Pressure/velocity planning is on by default; geometric jitter is opt-in
                     // so Compose preview and streamed G-code stay on the same XY layout.
@@ -136,20 +141,25 @@ public enum PageComposer {
                         ? .neat
                         : .off
                     let config = HandwritingConfig(
-                        instrument: layer.pen.writingInstrument,
+                        pen: instrument,
                         variation: variation,
                         seed: UInt64(truncatingIfNeeded: layer.id.uuidString.hashValue)
                             ^ UInt64(truncatingIfNeeded: el.id.uuidString.hashValue),
                         applyGeometryVariation: layer.pen.handwritingGeometryVariation,
                         annotatePlotJob: true
                     )
-                    // Scale planner output around the layer's pressure bias.
-                    let enriched = HandwritingSimulator.enrich(job: placed, config: config)
-                    withPressure = rescalePressures(enriched, around: layer.pen.pressure, pen: config.pen)
-                } else {
-                    withPressure = placed.applyingPressure(layer.pen.pressure)
+                    planned = HandwritingSimulator.enrich(
+                        job: placed, config: config, useRecordedPressure: el.isInkSketch
+                    )
                 }
-                commands.append(contentsOf: withPressure.commands)
+                if layer.pen.handwritingMotion || el.isInkSketch {
+                    // Only synthesized strokes need centring on the preset's pressure.
+                    let offset = el.isInkSketch ? 0 : layer.pen.pressure - instrument.basePressure
+                    planned = applyPenLimits(planned, pressureOffset: offset, pen: instrument)
+                } else {
+                    planned = placed.applyingPressure(layer.pen.pressure)
+                }
+                commands.append(contentsOf: planned.commands)
             }
             if layer.pen.pauseAfter {
                 commands.append(.penChange("Pause after \(layer.name)"))
@@ -413,19 +423,18 @@ public enum PageComposer {
         String(format: "%.3f", v)
     }
 
-    /// Keep handwriting dynamics but centre the band on the layer pressure bias.
-    private static func rescalePressures(_ job: PlotJob, around bias: Double, pen: PenProfile) -> PlotJob {
+    /// The planner can speed up connecting strokes. The layer feed is the upper limit.
+    private static func applyPenLimits(_ job: PlotJob, pressureOffset: Double, pen: PenProfile) -> PlotJob {
         let cmds = job.commands.map { cmd -> PlotCommand in
             switch cmd {
             case .move(let p):
                 return .move(p)
             case .line(let p):
-                guard let pr = p.pressure else {
-                    return .line(p.with(pressure: bias))
-                }
-                let delta = pr - pen.basePressure
-                let scaled = HandwritingMath.clamp(bias + delta, 0, pen.maxPressureSafety)
-                return .line(p.with(pressure: scaled))
+                let pressure = (p.pressure ?? pen.basePressure) + pressureOffset
+                var point = p
+                point.pressure = HandwritingMath.clamp(pressure, 0, pen.maxPressureSafety)
+                point.feedMmMin = min(p.feedMmMin ?? pen.nominalFeedMmMin, pen.nominalFeedMmMin)
+                return .line(point)
             case .penChange(let label):
                 return .penChange(label)
             }

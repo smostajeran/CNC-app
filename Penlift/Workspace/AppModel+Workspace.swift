@@ -27,6 +27,7 @@ struct FileArtwork: Equatable {
     var gcode: String
     var job: PlotJob
     var drawBounds: PlotBounds?
+    var dependsOnStartXY: Bool
 }
 
 extension AppModel {
@@ -123,6 +124,7 @@ extension AppModel {
         inputs.softLimitsEnabled = machine.softLimitsEnabled
         inputs.softLimitsBlockPen = machine.softLimitsBlockPenLift
         inputs.busyElsewhere = busyElsewhere
+        inputs.preparingStream = preparingStream
         if isConnected, controllerResponded {
             inputs.penRaised = status.wpos.z >= (machine.penUpZ + machine.penDownZ) / 2
         }
@@ -187,6 +189,15 @@ extension AppModel {
     /// to zero, and only a build that makes home machine zero counts up from the corner.
     var bedPosition: SIMD3<Double>? {
         status.hasReliableWorkOffset ? status.wpos : nil
+    }
+
+    private var usesRelativeArtworkStart: Bool {
+        isGCodeArtwork && fileArtwork?.dependsOnStartXY == true
+    }
+
+    private var relativeArtworkStart: SIMD3<Double>? {
+        guard usesRelativeArtworkStart, linkState == .connected, controllerResponded else { return nil }
+        return bedPosition
     }
 
     /// The running job split at the last acknowledged line.
@@ -418,7 +429,8 @@ extension AppModel {
                 name: name,
                 gcode: normalized.text,
                 job: parse.plotJob.simplified(),
-                drawBounds: parse.plotJob.drawBounds
+                drawBounds: parse.plotJob.drawBounds,
+                dependsOnStartXY: parse.dependsOnStartXY
             )
             jobName = name
             jobURL = url
@@ -544,8 +556,16 @@ extension AppModel {
                 ArtworkPlacement.boundsOnSheet(of: $0, profile: machine)
             }
         } else if let file = fileArtwork {
-            artworkPreview = file.job
-            artworkDrawBounds = file.drawBounds
+            if let start = relativeArtworkStart {
+                let parse = GCodeParser.parse(
+                    file.gcode, defaultFeed: machine.drawFeed, defaultRapid: machine.jogFeed, start: start
+                )
+                artworkPreview = parse.plotJob.simplified()
+                artworkDrawBounds = parse.plotJob.drawBounds
+            } else {
+                artworkPreview = file.job
+                artworkDrawBounds = file.drawBounds
+            }
             placementBounds = nil
         } else {
             artworkPreview = nil
@@ -553,13 +573,28 @@ extension AppModel {
             placementBounds = nil
         }
         artworkFit = ArtworkPlacement.fit(drawBounds: artworkDrawBounds, page: page, profile: machine)
-        plotSignature = [
+        plotSignature = workspacePlotSignature
+        refreshJobCheck()
+    }
+
+    private var workspacePlotSignature: String {
+        var parts = [
             String(plotGCode?.hashValue ?? 0),
             "\(page.format.widthMm)x\(page.format.heightMm)",
             "\(page.bedOriginX),\(page.bedOriginY)",
             "\(machine.penUpZ),\(machine.penDownZ)",
-        ].joined(separator: "|")
-        refreshJobCheck()
+        ]
+        if let start = relativeArtworkStart {
+            parts.append(String(format: "%.3f,%.3f", start.x, start.y))
+            parts.append(String(format: "%.3f,%.3f", status.mpos.x - start.x, status.mpos.y - start.y))
+        }
+        return parts.joined(separator: "|")
+    }
+
+    private func refreshRelativeArtworkPlacement() {
+        guard usesRelativeArtworkStart, run?.isActive != true, plotSignature != workspacePlotSignature else { return }
+        frameGate.invalidate()
+        refreshWorkspaceArtwork()
     }
 
     /// Blocking preflight findings, split into those about the job and those about the
@@ -576,7 +611,7 @@ extension AppModel {
             lastMachineReady = machineReadyForMotion
             // With a ready machine, check against its live position and work offset too.
             let report = lastMachineReady
-                ? assessJobPreflight(gcode: gcode)
+                ? assessJobPreflight(gcode: gcode, paperBounds: page.pageBoundsOnBed)
                 : JobPreflight.assess(gcode: gcode, profile: machine, workZeroKnown: true)
             let errors = report.issues.filter { $0.severity == .error }
             issues += errors.filter { $0.scope == .job }.map(\.message)
@@ -660,40 +695,48 @@ extension AppModel {
 
     /// Traces the drawing's outline with the pen raised. Refused until the artwork fits.
     func framePlotArea() {
+        refreshRelativeArtworkPlacement()
         refreshJobCheck()
         guard Workspace.canFrame(workspaceInputs), let bounds = artworkDrawBounds else { return }
-        let frame = JobPreflight.frameGCode(bounds: bounds, profile: machine)
+        let start = relativeArtworkStart.map { PlotPoint(x: $0.x, y: $0.y) }
+        let frame = JobPreflight.frameGCode(bounds: bounds, profile: machine, returnTo: start)
         let signature = plotSignature
         lastError = nil
-        guard startStream(gcode: frame) else { return }
         frameGate.invalidate()
-        frameSignatureInFlight = signature
-        runParse = nil
-        runPreviewJob = nil
-        beginRun(.frame, estimatedTotal: nil)
+        startStream(gcode: frame) { [weak self] _ in
+            guard let self else { return }
+            self.frameSignatureInFlight = signature
+            self.runParse = nil
+            self.runPreviewJob = nil
+            self.beginRun(.frame, estimatedTotal: nil)
+        }
     }
 
     /// Starts the plot. Refused until a frame pass has finished for this exact job.
     func startPlot() {
+        refreshRelativeArtworkPlacement()
         refreshJobCheck()
         guard Workspace.canStart(workspaceInputs), let gcode = plotGCode else { return }
         lastError = nil
-        guard startStream(gcode: gcode) else { return }
-        // The next plot, on the next sheet, needs its own frame pass.
-        frameGate.invalidate()
-        frameSignatureInFlight = nil
-        let parse = GCodeParser.parse(gcode, defaultFeed: machine.drawFeed, defaultRapid: machine.jogFeed)
-        runParse = parse
-        runPreviewJob = parse.plotJob.simplified()
-        runLineCount = GCodeStreamer.normalize(gcode).count
-        beginRun(.plot, estimatedTotal: parse.estimatedSeconds > 1 ? parse.estimatedSeconds : nil)
-        deviceTool = nil
-        stage = .plot
+        let batchPageID = queuedBatchPageID
+        startStream(gcode: gcode, paperBounds: page.pageBoundsOnBed) { [weak self] parse in
+            guard let self else { return }
+            // The next plot, on the next sheet, needs its own frame pass.
+            self.frameGate.invalidate()
+            self.frameSignatureInFlight = nil
+            self.runParse = parse
+            self.runPreviewJob = parse.plotJob.simplified()
+            self.runLineCount = self.runner.streamer.lines.count
+            self.beginRun(.plot, estimatedTotal: parse.estimatedSeconds > 1 ? parse.estimatedSeconds : nil,
+                          batchPageID: batchPageID)
+            self.deviceTool = nil
+            self.stage = .plot
+        }
     }
 
-    private func beginRun(_ kind: RunKind, estimatedTotal: TimeInterval?) {
+    private func beginRun(_ kind: RunKind, estimatedTotal: TimeInterval?, batchPageID: UUID? = nil) {
         let now = Self.now()
-        run = PlotRun(kind: kind, estimatedTotal: estimatedTotal, now: now)
+        run = PlotRun(kind: kind, estimatedTotal: estimatedTotal, now: now, batchPageID: batchPageID)
         linkWatchdog.arm(now: now)
         showStopConfirmation = false
     }
@@ -807,6 +850,7 @@ extension AppModel {
             }
         }
         if controllerQuiet { controllerQuiet = false }
+        refreshRelativeArtworkPlacement()
         if var current = run, case .holding(confirmed: false) = current.phase {
             current.controllerReported(state: status.state)
             if current != run { run = current }
@@ -835,6 +879,10 @@ extension AppModel {
 
     /// The plotter went away mid-session. Keep the last reported progress; send nothing.
     func workspaceLinkDropped(portOpen: Bool) {
+        if preparingStream {
+            clearPendingStart()
+            runner.abandonKeepingProgress()
+        }
         if var current = run, current.isActive {
             current.linkLost(portOpen: portOpen, now: Self.now())
             run = current
@@ -890,6 +938,7 @@ extension AppModel {
     /// or send a stop, so nothing is left moving unattended: a plot is held, to be
     /// resumed deliberately, and a frame pass is ended.
     func appMovedToBackground() {
+        if preparingStream { halt() }
         if let current = run, current.isActive {
             if current.kind == .frame {
                 stopRun()

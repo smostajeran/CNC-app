@@ -345,4 +345,96 @@ final class JobPreparationTests: XCTestCase {
         XCTAssertFalse(client.consoleLines.contains { $0.hasPrefix("ALARM") })
         XCTAssertTrue(client.consoleLines.contains { $0.contains("homing without lifting") })
     }
+
+    @MainActor
+    func testEmergencyStopDuringPreparationCancelsBeforeFirstJobLine() async throws {
+        let plotter = SimulatedPlotter()
+        plotter.moveSeconds = 2
+        let (runner, coordinator, client) = try makeRunner(plotter, job: ["G0 Z5", "G0 X12", "G1 Z0 F100"])
+        defer { client.disconnect() }
+        let initial = try XCTUnwrap(GRBLStatus.parse("<Idle|MPos:0,0,0|WCO:0,0,0>"))
+        let done = expectation(description: "pending start cancelled")
+        let resets = plotter.realtimeCommands.filter { $0 == GRBLRealtime.softReset }.count
+
+        try runner.startInBackground(expectedStatus: initial, validate: {}, completion: { result in
+            if case .success = result { XCTFail("The job started despite cancellation") }
+            done.fulfill()
+        })
+        XCTAssertTrue(coordinator.isJobActive)
+        XCTAssertThrowsError(try coordinator.sendManualLine("G0 X50"))
+        XCTAssertThrowsError(try runner.start())
+        let deadline = Date().addingTimeInterval(3)
+        while !plotter.lines.contains(where: { $0.hasPrefix("$J=") }) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        // This code runs on the UI actor while the two-second lift is still in flight.
+        XCTAssertTrue(plotter.lines.contains(where: { $0.hasPrefix("$J=") }))
+        XCTAssertFalse(plotter.lines.contains("G0 Z5"))
+        try runner.cancelAndHalt()
+        await fulfillment(of: [done], timeout: 4)
+        XCTAssertFalse(plotter.lines.contains("G0 X12"))
+        XCTAssertFalse(plotter.lines.contains("G0 Z5"))
+        XCTAssertFalse(plotter.lines.contains("G0 X50"))
+        XCTAssertEqual(plotter.realtimeCommands.filter { $0 == GRBLRealtime.softReset }.count, resets + 1)
+        XCTAssertNil(coordinator.busyReason)
+    }
+
+    @MainActor
+    func testAsyncStartRejectsStalePositionOrOffsetAndReleasesThePort() async throws {
+        let plotter = SimulatedPlotter()
+        let (runner, coordinator, client) = try makeRunner(plotter, job: ["G91", "G0 X12"])
+        defer { client.disconnect() }
+        for report in ["<Idle|MPos:10,0,0|WCO:0,0,0>", "<Idle|MPos:5,0,0|WCO:5,0,0>"] {
+            let done = expectation(description: "position rechecked")
+            let checked = try XCTUnwrap(GRBLStatus.parse(report))
+            try runner.startInBackground(expectedStatus: checked, validate: {}, completion: { result in
+                if case .success = result { XCTFail("Started from a different position or offset") }
+                done.fulfill()
+            })
+            await fulfillment(of: [done], timeout: 3)
+            XCTAssertNil(coordinator.busyReason)
+            XCTAssertFalse(plotter.lines.contains("G91"))
+        }
+    }
+
+    @MainActor
+    func testAsyncStartRechecksApprovalAndPreservesReservedFile() async throws {
+        let plotter = SimulatedPlotter()
+        let (runner, coordinator, client) = try makeRunner(plotter, job: ["G0 X12"])
+        defer { client.disconnect() }
+        let checked = try XCTUnwrap(GRBLStatus.parse("<Idle|MPos:0,0,0|WCO:0,0,0>"))
+        let blocked = expectation(description: "artwork changed")
+        try runner.startInBackground(expectedStatus: checked, validate: { throw CancellationError() }) { result in
+            if case .success = result { XCTFail("The changed job must be rechecked") }
+            blocked.fulfill()
+        }
+        await fulfillment(of: [blocked], timeout: 3)
+        XCTAssertNil(coordinator.busyReason)
+        XCTAssertFalse(plotter.lines.contains("G0 X12"))
+
+        let started = expectation(description: "plot started")
+        try runner.startInBackground(expectedStatus: checked, validate: {}) { result in
+            if case .failure(let error) = result { XCTFail(error.localizedDescription) }
+            started.fulfill()
+        }
+        runner.loadGCode("G0 X40")
+        await fulfillment(of: [started], timeout: 3)
+        XCTAssertTrue(plotter.lines.contains("G0 X12"))
+        XCTAssertFalse(plotter.lines.contains("G0 X40"))
+        let deadline = Date().addingTimeInterval(3)
+        while coordinator.isJobActive && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(runner.streamer.state, .completed)
+    }
+
+    func testRunnerRejectsCommandsAfterProgramEndBeforePreparing() throws {
+        let plotter = SimulatedPlotter()
+        let (runner, coordinator, client) = try makeRunner(plotter, job: [])
+        defer { client.disconnect() }
+        for end in ["M2", "M30"] {
+            runner.loadGCode("G91\nG0 X40\n\(end)\nG0 X-5")
+            XCTAssertThrowsError(try runner.start())
+            XCTAssertNil(coordinator.busyReason)
+        }
+        XCTAssertTrue(plotter.lines.isEmpty)
+    }
 }

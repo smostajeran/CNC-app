@@ -211,16 +211,30 @@ public final class CommandCoordinator: @unchecked Sendable {
         return try client.setDirectionInverted(axisBit: axisBit, inverted: inverted, keepHomeEnd: keepHomeEnd)
     }
 
+    public func beginBedMeasurement(machine: MachineProfile) throws -> (settings: [String: Double], guardWasOn: Bool) {
+        try requireManual()
+        return try client.beginBedMeasurement(machine: machine)
+    }
+
+    public func jogWhileMeasuring(dx: Double, dy: Double, feed: Double) throws -> GRBLStatus {
+        try requireManual()
+        return try client.jogWhileMeasuring(dx: dx, dy: dy, feed: feed)
+    }
+
     /// Saves the bed size and settles the plotter's own travel guard.
     public func saveBedSize(
         travelX: Double,
         travelY: Double,
         machine: MachineProfile,
+        stepsX: Double? = nil,
+        stepsY: Double? = nil,
+        guardWasOn: Bool = false,
         homingTimeout: TimeInterval = 240
     ) throws -> BedSizeResult {
         try requireManual()
         return try client.saveBedSize(
-            travelX: travelX, travelY: travelY, machine: machine, homingTimeout: homingTimeout
+            travelX: travelX, travelY: travelY, machine: machine,
+            stepsX: stepsX, stepsY: stepsY, guardWasOn: guardWasOn, homingTimeout: homingTimeout
         )
     }
 
@@ -275,7 +289,7 @@ public final class CommandCoordinator: @unchecked Sendable {
 
     /// Home X/Y to the physical end switches via GRBL `$H`. Returns when the plotter
     /// reports the cycle complete, and throws when it fails or is stopped.
-    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240, requireClearSwitches: Bool = false) throws {
+    public func homeXY(machine: MachineProfile, timeout: TimeInterval = 240, requireClearSwitches: Bool = true) throws {
         try requireManual()
         try client.homeXY(machine: machine, timeout: timeout, requireClearSwitches: requireClearSwitches)
     }

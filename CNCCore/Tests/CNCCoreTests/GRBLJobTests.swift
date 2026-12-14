@@ -22,6 +22,73 @@ final class GRBLJobTests: XCTestCase {
         XCTFail("timed out waiting until \(what)")
     }
 
+    func testDelayedPreparationIdleCannotCompleteAMovingFrame() throws {
+        let grbl = SimulatedPlotter()
+        grbl.moveSeconds = 0.25
+        let frame = JobPreflight.frameGCode(
+            bounds: PlotBounds(minX: 10, minY: 15, maxX: 80, maxY: 65), profile: .ta4
+        )
+        let (runner, coordinator, client) = try makeRunner(grbl, job: GCodeStreamer.normalize(frame))
+        defer { client.disconnect() }
+
+        try runner.start()
+        let preparationIdle = client.lastStatus
+        XCTAssertEqual(preparationIdle.activity, .idle)
+        waitUntil(2, "all frame lines are acknowledged") { runner.streamer.awaitingIdleForCompletion }
+
+        // A UI observer can receive the preparation reports after the last ok.
+        runner.noteStatus(preparationIdle)
+        runner.noteStatus(preparationIdle)
+        waitUntil(1, "the controller reports motion") { client.lastStatus.activity == .moving }
+        XCTAssertEqual(runner.streamer.state, .running)
+        XCTAssertTrue(coordinator.isJobActive)
+        waitUntil(4, "the frame finishes at rest") { runner.streamer.state == .completed }
+        XCTAssertEqual(client.lastStatus.activity, .idle)
+    }
+
+    func testEarlyResumeWaitsForTheHoldToSettle() throws {
+        let grbl = SimulatedPlotter()
+        grbl.moveSeconds = 1
+        grbl.holdSeconds = 0.6
+        let (runner, coordinator, client) = try makeRunner(grbl, job: ["G1 X10 F200"])
+        defer { client.disconnect() }
+
+        try runner.start()
+        runner.pause()
+        runner.resume()
+        waitUntil(1, "the controller is slowing down") { client.lastStatus.state == "Hold:1" }
+        runner.resume()
+        XCTAssertEqual(runner.streamer.state, .paused)
+        XCTAssertFalse(grbl.realtimeCommands.contains(GRBLRealtime.cycleStart))
+
+        waitUntil(2, "the controller is fully held") { client.lastStatus.state == "Hold:0" }
+        runner.resume()
+        waitUntil(4, "the resumed job finishes") { runner.streamer.state == .completed }
+        XCTAssertEqual(grbl.realtimeCommands.filter { $0 == GRBLRealtime.cycleStart }.count, 1)
+        XCTAssertNil(coordinator.busyReason)
+    }
+
+    func testRestartDuringPenChangeFaultsAndDiscardsTheUnansweredPause() throws {
+        let grbl = SimulatedPlotter()
+        let (runner, coordinator, client) = try makeRunner(grbl, job: ["M0", "G0 X11"])
+        defer { client.disconnect() }
+        let restart = expectation(description: "the session must be homed again")
+        runner.onUnexpectedRestart = { restart.fulfill() }
+
+        try runner.start()
+        waitUntil(3, "the controller is waiting at M0") { runner.streamer.state == .waitingForPenChange }
+        XCTAssertTrue(runner.streamer.pauseInFlight)
+        try grbl.write(Data([GRBLRealtime.softReset]))
+        wait(for: [restart], timeout: 2)
+
+        guard case .fault = runner.streamer.state else { return XCTFail("restart did not end the job") }
+        XCTAssertEqual(runner.streamer.inFlightCount, 0)
+        XCTAssertNil(coordinator.busyReason)
+        runner.resume()
+        XCTAssertFalse(grbl.realtimeCommands.contains(GRBLRealtime.cycleStart))
+        XCTAssertFalse(grbl.lines.contains("G0 X11"))
+    }
+
     /// GRBL answers `M0` only after the cycle start that ends the pause. Waiting for
     /// that `ok` before asking for the pen change would mean never asking.
     func testThePenChangeIsAskedForWhileThePlotterHoldsForIt() throws {

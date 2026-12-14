@@ -57,6 +57,10 @@ public struct GCodeParseResult: Equatable, Sendable {
     /// The job moves relative to wherever the head is when it starts (`G91` before any
     /// absolute move on that axis), so its path is only known once that position is.
     public var dependsOnStartPosition: Bool
+    public var dependsOnStartXY: Bool
+    public var dependsOnStartZ: Bool
+    /// An executable block followed M2 or M30 and cannot share the first program's modal state.
+    public var hasCommandsAfterProgramEnd: Bool
 
     public init(
         segments: [GCodeSegment],
@@ -73,7 +77,10 @@ public struct GCodeParseResult: Equatable, Sendable {
         commandLineIndices: [Int] = [],
         highestCommandedZ: Double? = nil,
         lowestCommandedZ: Double? = nil,
-        dependsOnStartPosition: Bool = false
+        dependsOnStartPosition: Bool = false,
+        dependsOnStartXY: Bool = false,
+        dependsOnStartZ: Bool = false,
+        hasCommandsAfterProgramEnd: Bool = false
     ) {
         self.segments = segments
         self.bounds = bounds
@@ -90,6 +97,9 @@ public struct GCodeParseResult: Equatable, Sendable {
         self.highestCommandedZ = highestCommandedZ
         self.lowestCommandedZ = lowestCommandedZ
         self.dependsOnStartPosition = dependsOnStartPosition
+        self.dependsOnStartXY = dependsOnStartXY
+        self.dependsOnStartZ = dependsOnStartZ
+        self.hasCommandsAfterProgramEnd = hasCommandsAfterProgramEnd
     }
 
     /// Share of the plot commands produced by the first `ackedLines` streamed lines.
@@ -133,7 +143,10 @@ public enum GCodeParser {
         var x = start.x, y = start.y, z = start.z
         // An axis is placed once an absolute move has named it.
         var placedX = false, placedY = false, placedZ = false
-        var dependsOnStart = false
+        var dependsOnStartXY = false
+        var dependsOnStartZ = false
+        var programEnded = false
+        var hasCommandsAfterProgramEnd = false
         var highestCommandedZ: Double?
         var lowestCommandedZ: Double?
         var feed = defaultFeed
@@ -157,6 +170,11 @@ public enum GCodeParser {
         let downThreshold = penDownZThreshold
 
         for (idx, raw) in lines.enumerated() {
+            if programEnded {
+                hasCommandsAfterProgramEnd = true
+                blocking.append("\(raw.prefix(79)) (after M2/M30; use one program per file)")
+                break
+            }
             let upper = raw.uppercased()
             // Settings, homing, unlock and jogs have no place in a job: they change what
             // the travel check was made against, or are refused while a job runs.
@@ -204,7 +222,13 @@ public enum GCodeParser {
                 case "M":
                     switch Int(word.value.rounded()) {
                     case 0: pause = true
-                    case 1, 2, 30: break
+                    case 1: break
+                    case 2, 30:
+                        if word.value == 2 || word.value == 30 {
+                            programEnded = true
+                        } else {
+                            blocked = true
+                        }
                     case 7, 8, 9: warned = true
                     default: blocked = true
                     }
@@ -250,8 +274,9 @@ public enum GCodeParser {
                     if wx != nil { placedX = true }
                     if wy != nil { placedY = true }
                     if wz != nil { placedZ = true }
-                } else if (wx != nil && !placedX) || (wy != nil && !placedY) || (wz != nil && !placedZ) {
-                    dependsOnStart = true
+                } else {
+                    if (wx != nil && !placedX) || (wy != nil && !placedY) { dependsOnStartXY = true }
+                    if wz != nil && !placedZ { dependsOnStartZ = true }
                 }
                 let scale = inches ? 25.4 : 1.0
                 if absolute, let wz {
@@ -266,6 +291,7 @@ public enum GCodeParser {
                 let rate = motion == 0 ? defaultRapid : max(feed, 1)
                 estSeconds += (dist / rate) * 60.0
 
+                let previous = PlotPoint(x: x, y: y)
                 x = nx; y = ny; z = nz
                 if !haveZ { minZ = z; maxZ = z; haveZ = true }
                 minZ = min(minZ, z)
@@ -280,7 +306,18 @@ public enum GCodeParser {
                 }
                 if wx != nil || wy != nil {
                     let p = PlotPoint(x: x, y: y)
-                    plotCommands.append(penDown && motion == 1 ? .line(p) : .move(p))
+                    let drawing = penDown && motion == 1
+                    if drawing {
+                        switch plotCommands.last {
+                        case nil, .some(.penChange(_)):
+                            // A first stroke (or one resumed after a pause) starts at
+                            // the previous position, even without a separate XY move.
+                            plotCommands.append(.move(previous))
+                            commandLines.append(idx)
+                        default: break
+                        }
+                    }
+                    plotCommands.append(drawing ? .line(p) : .move(p))
                     commandLines.append(idx)
                 }
             }
@@ -310,7 +347,10 @@ public enum GCodeParser {
             commandLineIndices: commandLines,
             highestCommandedZ: highestCommandedZ,
             lowestCommandedZ: lowestCommandedZ,
-            dependsOnStartPosition: dependsOnStart
+            dependsOnStartPosition: dependsOnStartXY || dependsOnStartZ,
+            dependsOnStartXY: dependsOnStartXY,
+            dependsOnStartZ: dependsOnStartZ,
+            hasCommandsAfterProgramEnd: hasCommandsAfterProgramEnd
         )
     }
 

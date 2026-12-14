@@ -67,11 +67,19 @@ public enum JobPreflight {
         /// Parsed status with WCO when available — preferred over raw mpos/wpos pair.
         status: GRBLStatus? = nil,
         /// When true, Start requires soft limits enabled on the profile (`$20`).
-        requireSoftLimits: Bool = false
+        requireSoftLimits: Bool = false,
+        /// Drawn strokes must stay on the selected sheet, which can be smaller than the bed.
+        paperBounds: PlotBounds? = nil
     ) -> JobPreflightReport {
         var issues: [PreflightIssue] = []
         var parse = GCodeParser.parse(gcode, defaultFeed: profile.drawFeed, defaultRapid: profile.jogFeed)
-        if parse.dependsOnStartPosition {
+        if parse.dependsOnStartZ {
+            issues.append(.init(
+                severity: .error,
+                message: "Set an absolute pen height (G90 with a Z move) before the first relative Z move. Starting a job can change the pen height."
+            ))
+        }
+        if parse.dependsOnStartXY {
             // The job begins with relative moves: it draws from wherever the head is.
             let head: SIMD3<Double>?
             if let status {
@@ -158,6 +166,11 @@ public enum JobPreflight {
                 severity: .info,
                 message: "Job uses relative mode (G91) in places — preview interprets modally."
             ))
+        }
+
+        if let paperBounds, let drawing = parse.plotJob.drawBounds,
+           !MotionSafety.fits(drawing, envelope: paperBounds, margin: ArtworkPlacement.toleranceMm) {
+            issues.append(.init(severity: .error, message: "The drawing extends beyond the selected paper."))
         }
 
         let b = parse.bounds
@@ -297,12 +310,17 @@ public enum JobPreflight {
     }
 
     /// Bounding box path as raised pen frame moves (for Frame Job).
-    public static func frameGCode(bounds: PlotBounds, profile: MachineProfile, margin: Double = 0) -> String {
+    public static func frameGCode(
+        bounds: PlotBounds,
+        profile: MachineProfile,
+        margin: Double = 0,
+        returnTo start: PlotPoint? = nil
+    ) -> String {
         let minX = max(bounds.minX - margin, 0)
         let minY = max(bounds.minY - margin, 0)
         let maxX = min(bounds.maxX + margin, profile.travelX)
         let maxY = min(bounds.maxY + margin, profile.travelY)
-        return """
+        let outline = """
         ; Penlift frame job (pen up)
         G21
         G90
@@ -313,6 +331,10 @@ public enum JobPreflight {
         G0 X\(fmt(minX)) Y\(fmt(maxY))
         G0 X\(fmt(minX)) Y\(fmt(minY))
         """
+        if let start {
+            return outline + "\nG0 X\(fmt(start.x)) Y\(fmt(start.y))"
+        }
+        return outline
     }
 
     private static func fmt(_ v: Double) -> String {

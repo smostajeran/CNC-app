@@ -2,6 +2,47 @@ import XCTest
 @testable import CNCCore
 
 final class PageComposerTests: XCTestCase {
+    func testLayerFeedControlsPlannedSpeedAndCapsFasterUpstrokes() throws {
+        var page = PageDocument()
+        let ink = InkDocument(strokes: [.init(samples: [
+            .init(x: 0, y: 0, pressure: 0.3),
+            .init(x: 0, y: 20, pressure: 0.3),
+            .init(x: 0, y: 40, pressure: 0.3),
+        ])])
+        page.elements = [PageElement(name: "Upstroke", kind: .ink(ink), layerID: page.defaultLayerID)]
+        for feed in [50.0, 1_800.0, 6_000.0] {
+            page.layers[0].pen.drawFeed = feed
+            let composed = try PageComposer.compose(page, profile: .ta4, optimize: false)
+            let feeds = composed.gcode.split(separator: "\n").compactMap { line -> Double? in
+                guard line.hasPrefix("G1 "), let f = line.lastIndex(of: "F") else { return nil }
+                return Double(line[line.index(after: f)...])
+            }
+            XCTAssertEqual(try XCTUnwrap(feeds.max()), feed, accuracy: 0.001)
+            XCTAssertLessThan(try XCTUnwrap(feeds.min()), feed, "The stroke should still slow down at the end.")
+        }
+    }
+
+    func testInkPressureChangesPenHeightWithinTheInstrumentLimit() throws {
+        var page = PageDocument()
+        page.layers[0].pen = .fountain
+        let limit = PenProfile.profile(for: .fountain).maxPressureSafety
+        var element = PageElement(name: "Ink", kind: .ink(InkDocument()), layerID: page.defaultLayerID)
+        for motion in [true, false] {
+            page.layers[0].pen.handwritingMotion = motion
+            for pressure in [0.10, 0.95] {
+                let ink = InkDocument(strokes: [.init(samples: [
+                    .init(x: 0, y: 0, pressure: pressure),
+                    .init(x: 20, y: 0, pressure: pressure),
+                ])])
+                element.kind = .ink(ink)
+                page.elements = [element]
+                let composed = try PageComposer.compose(page, profile: .ta4)
+                let expected = MachineProfile.ta4.z(forPressure: min(pressure, limit))
+                XCTAssertTrue(composed.gcode.contains(String(format: "G1 Z%.3f ", expected)), composed.gcode)
+            }
+        }
+    }
+
     func testComposeTextOnA5() throws {
         var page = PageDocument(format: .a5Landscape, bedOriginX: 30, bedOriginY: 20)
         let layerID = page.defaultLayerID
@@ -295,5 +336,28 @@ final class PageComposerTests: XCTestCase {
         }
         let composed = try PageComposer.compose(material, profile: .ta4)
         XCTAssertTrue(composed.gcode.contains("G1"))
+    }
+
+    func testCSVQuotedRecordsKeepCommasQuotesAndLineBreaks() {
+        let csv = "name,notes\r\n\"Ada \"\"A.\"\", Lovelace\",\"  first\r\nsecond  \"\r\n\r\n"
+            + "\"Grace\nHopper\", \"\"\"quote\"\"\"\r\n"
+        let parsed = VariableData.parseCSV(csv)
+
+        XCTAssertEqual(parsed.headers, ["name", "notes"])
+        XCTAssertEqual(parsed.rows, [
+            ["name": "Ada \"A.\", Lovelace", "notes": "  first\r\nsecond  "],
+            ["name": "Grace\nHopper", "notes": "\"quote\""],
+        ])
+    }
+
+    func testCSVKeepsExplicitEmptyFieldsAndSkipsBlankRecords() {
+        let parsed = VariableData.parseCSV(" name ,notes\n\n Ada ,\" \"\nGrace\n,\n  \n")
+
+        XCTAssertEqual(parsed.headers, ["name", "notes"])
+        XCTAssertEqual(parsed.rows, [
+            ["name": "Ada", "notes": " "],
+            ["name": "Grace", "notes": ""],
+            ["name": "", "notes": ""],
+        ])
     }
 }

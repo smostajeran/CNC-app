@@ -14,6 +14,13 @@ public enum GRBLActivity: Equatable, Sendable {
 }
 
 public extension GRBLStatus {
+    /// GRBL 1.1 reports Hold:1 while decelerating and Hold:0 at rest.
+    /// Older controllers report only Hold.
+    static func isSettledHold(_ state: String) -> Bool {
+        let value = state.lowercased()
+        return value == "hold:0" || value == "hold"
+    }
+
     var activity: GRBLActivity {
         let word = state.split(separator: ":").first.map { $0.lowercased() } ?? ""
         switch word {

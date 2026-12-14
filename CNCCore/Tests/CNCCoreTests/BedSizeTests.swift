@@ -51,6 +51,7 @@ final class BedSizeTests: XCTestCase {
 
     func testARefusedHomingSettingIsReported() throws {
         let grbl = SimulatedPlotter()
+        grbl.set("$22", 0)
         grbl.set("$23", 0)
         grbl.forgets = ["$23"]
         let client = try connect(grbl)
@@ -58,6 +59,7 @@ final class BedSizeTests: XCTestCase {
         XCTAssertThrowsError(try client.prepareHoming()) { error in
             guard case GRBLClientError.notApplied = error else { return XCTFail("\(error)") }
         }
+        XCTAssertEqual(grbl.setting("$22"), 0, "a failed direction change must restore homing enablement")
     }
 
     /// Home ran away from the switch and found nothing. The rail is turned around while
@@ -118,7 +120,93 @@ final class BedSizeTests: XCTestCase {
         XCTAssertEqual(grbl.homingCycles, 2)
     }
 
+    func testActiveSwitchBlocksSetupWritesAndBothHomingPaths() throws {
+        let grbl = SimulatedPlotter()
+        grbl.set("$22", 0)
+        grbl.limitPins = "Y"
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+        XCTAssertThrowsError(try client.prepareHoming())
+        XCTAssertThrowsError(try client.homeXY(machine: .ta4))
+        XCTAssertThrowsError(try client.beginBedMeasurement(machine: .ta4))
+        XCTAssertThrowsError(try client.saveBedSize(travelX: 300, travelY: 180, machine: .ta4, stepsX: 79))
+        XCTAssertTrue(grbl.lines.allSatisfy { $0 == "$$" }, "no writes, motion or homing with a pressed switch")
+        XCTAssertEqual(grbl.homingCycles, 0)
+    }
+
+    func testMeasurementUsesTheSettledPositionOfEveryEarlierJog() throws {
+        let grbl = SimulatedPlotter()
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+        _ = try client.prepareHoming()
+        try client.homeXY(machine: .ta4)
+        try client.setWorkZero()
+        grbl.set("$20", 1)
+        let start = try client.beginBedMeasurement(machine: .ta4)
+        XCTAssertTrue(start.guardWasOn)
+        XCTAssertEqual(start.settings["$20"], 0)
+        try client.jog(dx: 10, dy: 0, feed: 2_000, machine: .ta4)
+        let home = try client.jogWhileMeasuring(dx: -10, dy: 0, feed: 2_000)
+        let again = try client.jogWhileMeasuring(dx: -10, dy: 0, feed: 2_000)
+        XCTAssertEqual(home.activity, .idle)
+        XCTAssertEqual(home.wpos.x, 0, accuracy: 0.001)
+        XCTAssertEqual(again.wpos.x, 0, accuracy: 0.001)
+        XCTAssertEqual(grbl.lines.filter { $0.contains("X-10.000") }.count, 1)
+        grbl.limitPins = "X"
+        XCTAssertThrowsError(try client.jogWhileMeasuring(dx: 10, dy: 0, feed: 2_000))
+        XCTAssertEqual(grbl.machinePosition.x, grbl.workOffset.x, accuracy: 0.001)
+    }
+
+    func testSwitchPressedWhileLiftingStopsTheRehomeAndRestoresTravel() throws {
+        let grbl = SimulatedPlotter()
+        grbl.set("$20", 1)
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+        client.onConsole = { line in
+            if line.hasPrefix("> $J=G90 G21 Z") { grbl.limitPins = "X" }
+        }
+        XCTAssertThrowsError(try client.saveBedSize(travelX: 295, travelY: 180, machine: .ta4))
+        XCTAssertTrue(grbl.lines.contains("$130=295"))
+        XCTAssertEqual(grbl.homingCycles, 0)
+        XCTAssertEqual(grbl.setting("$130"), 390)
+        XCTAssertEqual(grbl.setting("$131"), 200)
+        XCTAssertEqual(grbl.setting("$20"), 1)
+    }
+
     // MARK: Saving the bed size
+
+    func testRefusedSecondDimensionRestoresTheFirstDimensionScaleAndGuard() throws {
+        let grbl = SimulatedPlotter()
+        grbl.set("$20", 1)
+        grbl.refuses = ["$131"]
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+        XCTAssertThrowsError(try client.saveBedSize(
+            travelX: 295, travelY: 215, machine: .ta4, stepsX: 78.4, stepsY: 82.7
+        ))
+        XCTAssertEqual(grbl.setting("$130"), 390)
+        XCTAssertEqual(grbl.setting("$131"), 200)
+        XCTAssertEqual(grbl.setting("$100"), 80)
+        XCTAssertEqual(grbl.setting("$101"), 80)
+        XCTAssertEqual(grbl.setting("$20"), 1)
+        XCTAssertEqual(grbl.lines.last, "$$", "the restored settings are read back")
+        XCTAssertEqual(grbl.homingCycles, 0)
+    }
+
+    func testFailedSaveAfterMeasuringRestoresTheOriginalGuard() throws {
+        let grbl = SimulatedPlotter()
+        grbl.set("$20", 1)
+        let client = try connect(grbl)
+        defer { client.disconnect() }
+        let start = try client.beginBedMeasurement(machine: .ta4)
+        grbl.forgets = ["$130"]
+        XCTAssertThrowsError(try client.saveBedSize(
+            travelX: 295, travelY: 180, machine: .ta4, guardWasOn: start.guardWasOn
+        ))
+        XCTAssertEqual(grbl.setting("$20"), 1)
+        XCTAssertEqual(grbl.setting("$131"), 200)
+        XCTAssertEqual(grbl.homingCycles, 0)
+    }
 
     /// A stock build lets nothing rise above the height the pen had at power-up, so its
     /// soft limits refuse the pen. They are tried, and switched off again.

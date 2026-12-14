@@ -16,52 +16,85 @@ public enum GCodeNormalizer {
     public static func normalizePenCommands(_ text: String, profile: MachineProfile) -> GCodeNormalizeResult {
         var out: [String] = []
         var subs = 0
-        let penDown = String(format: "G1 Z%.3f F%.3f", profile.penDownZ, profile.drawFeed)
+        var absolute = true
+        var metric = true
+        var feedPerMinute = true
+        var activeMetricFeed: String?
+        let drawFeed = String(format: "F%.3f", profile.drawFeed)
+        let penDown = String(format: "G1 Z%.3f %@", profile.penDownZ, drawFeed)
         let penUp = String(format: "G0 Z%.3f", profile.penUpZ)
 
         for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let line = String(raw)
-            let trimmed = line.trimmingCharacters(in: CharacterSet.whitespaces)
-            let upper = trimmed.uppercased()
-
-            if isPenDown(upper) {
-                out.append(penDown)
-                subs += 1
-            } else if isPenUp(upper) {
-                out.append(penUp)
-                subs += 1
-            } else {
+            let code = GCodeStreamer.sanitizeLine(line).uppercased().filter { !$0.isWhitespace }
+            // Some exporters use SM03 for the otherwise standard M03.
+            let command = code.hasPrefix("SM03") ? String(code.dropFirst()) : code
+            guard let words = GCodeParser.words(in: command) else {
                 out.append(line)
+                continue
             }
+
+            for word in words where word.letter == "G" {
+                switch (word.value * 10).rounded() {
+                case 900: absolute = true
+                case 910: absolute = false
+                case 210: metric = true
+                case 200: metric = false
+                case 940: feedPerMinute = true
+                case 930: feedPerMinute = false
+                default: break
+                }
+            }
+            let inheritedFeed = activeMetricFeed
+            let feed = words.firstIndex { $0.letter == "F" }
+            let setsFeed = feed.map { words[$0].value > 0 } ?? false
+            // Preserve the exact coordinate and feed literals without rounding.
+            let boundaries = command.indices.filter { command[$0].isLetter } + [command.endIndex]
+            let literals = zip(boundaries, boundaries.dropFirst()).map { command[$0..<$1] }
+            if let feed {
+                activeMetricFeed = metric && feedPerMinute && setsFeed ? String(literals[feed]) : nil
+            }
+
+            let penWords = words.indices.filter {
+                let word = words[$0]
+                return word.letter == "M" && (word.value == 3 || word.value == 5)
+            }
+            guard absolute, metric, feedPerMinute, penWords.count == 1, let pen = penWords.first,
+                  words.filter({ $0.letter == "S" }).count <= 1 else {
+                out.append(line)
+                continue
+            }
+
+            let remaining = words.indices.filter { $0 != pen && words[$0].letter != "S" }
+            let letters = remaining.map { words[$0].letter }
+            let hasXY = letters.contains("X") || letters.contains("Y")
+            let lowering = words[pen].value == 3
+            let motion = remaining.first(where: { words[$0].letter == "G" }).map { words[$0].value }
+            // Keeping the original command makes preflight reject blocks whose meaning
+            // would change when the Z move is inserted, such as a pen-down rapid or mixed axes.
+            guard letters.allSatisfy({ "NGXYF".contains($0) }), Set(letters).count == letters.count,
+                  motion == nil || motion == 0 || motion == 1,
+                  !hasXY || motion != nil,
+                  !hasXY || !lowering || motion != 0,
+                  feed == nil || setsFeed,
+                  !hasXY || motion != 1 || inheritedFeed != nil || setsFeed else {
+                out.append(line)
+                continue
+            }
+
+            out.append(lowering ? penDown : penUp)
+            var motionWords = remaining.map { String(literals[$0]) }
+            if lowering, !setsFeed {
+                if hasXY, let inheritedFeed {
+                    motionWords.append(inheritedFeed)
+                } else {
+                    activeMetricFeed = drawFeed
+                }
+            }
+            if !motionWords.isEmpty { out.append(motionWords.joined(separator: " ")) }
+            subs += 1
         }
 
         return GCodeNormalizeResult(text: out.joined(separator: "\n"), substitutions: subs)
-    }
-
-    private static func isPenDown(_ upper: String) -> Bool {
-        let cmd = stripComment(upper)
-        if cmd.hasPrefix("SM03") { return true }
-        if cmd.hasPrefix("M03") || cmd.hasPrefix("M3") {
-            // Avoid matching M30 etc.
-            let rest = cmd.dropFirst(cmd.hasPrefix("M03") ? 3 : 2)
-            return rest.isEmpty || rest.first?.isWhitespace == true || rest.first == "S"
-        }
-        return false
-    }
-
-    private static func isPenUp(_ upper: String) -> Bool {
-        let cmd = stripComment(upper)
-        if cmd.hasPrefix("M05") || cmd.hasPrefix("M5") {
-            let rest = cmd.dropFirst(cmd.hasPrefix("M05") ? 3 : 2)
-            return rest.isEmpty || rest.first?.isWhitespace == true || rest.first == "S"
-        }
-        return false
-    }
-
-    private static func stripComment(_ line: String) -> String {
-        if let idx = line.firstIndex(of: ";") {
-            return String(line[..<idx]).trimmingCharacters(in: .whitespaces)
-        }
-        return line
     }
 }

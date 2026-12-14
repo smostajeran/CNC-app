@@ -71,7 +71,8 @@ public enum HandwritingSimulator {
     /// Preserves command structure and XY (unless geometry variation is enabled).
     public static func enrich(
         job: PlotJob,
-        config: HandwritingConfig = .ballpointNeat
+        config: HandwritingConfig = .ballpointNeat,
+        useRecordedPressure: Bool = false
     ) -> PlotJob {
         let geometry = config.applyGeometryVariation
             ? HumanVariationGenerator.vary(job, config: config.variation)
@@ -83,12 +84,17 @@ public enum HandwritingSimulator {
         strokePlans.reserveCapacity(strokes.count)
         for (si, stroke) in strokes.enumerated() {
             let velocities = VelocityPlanner.plan(stroke: stroke, pen: config.pen, letterIndex: si)
-            let rawP = PressurePlanner.plan(
-                stroke: stroke,
-                pen: config.pen,
-                velocities: velocities,
-                seed: config.seed &+ UInt64(si) &* 17
-            )
+            let rawP: [Double]
+            if useRecordedPressure {
+                rawP = stroke.vertices.map { $0.point.pressure ?? config.pen.basePressure }
+            } else {
+                rawP = PressurePlanner.plan(
+                    stroke: stroke,
+                    pen: config.pen,
+                    velocities: velocities,
+                    seed: config.seed &+ UInt64(si) &* 17
+                )
+            }
             let filtered = ServoPressureFilter.filter(
                 pressures: rawP,
                 arcLengths: stroke.vertices.map(\.s),

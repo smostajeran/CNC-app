@@ -187,6 +187,12 @@ public final class GCodeStreamer: @unchecked Sendable {
         _bytesInFlight = 0
     }
 
+    /// A restart discards every queued line, including any pending M0 acknowledgement.
+    func controllerRestarted() {
+        lock.lock(); defer { lock.unlock() }
+        failUnlocked("a restart during the job")
+    }
+
     public func reset() {
         lock.lock(); defer { lock.unlock() }
         resetCountersUnlocked()

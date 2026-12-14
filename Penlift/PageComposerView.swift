@@ -318,6 +318,7 @@ struct PageComposerView: View {
                 Text("\(model.batch.pages.count) pages · \(model.batch.remainingCount) remaining")
                     .font(.caption)
                 Button("Queue next page") { model.queueNextBatchPage() }
+                    .disabled(model.batch.nextPage == nil || !model.allowsManualCommands)
                 ForEach(model.batch.pages.prefix(12)) { page in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
@@ -336,6 +337,7 @@ struct PageComposerView: View {
                                 .font(.caption2)
                             Button("Skip") { model.skipBatchPage(page.id) }
                                 .font(.caption2)
+                                .disabled(!page.canQueue)
                         }
                         if let reason = page.errorMessage,
                            page.overflows || page.status == .failed || !page.missingFields.isEmpty {

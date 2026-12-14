@@ -10,7 +10,7 @@ public enum RunKind: String, Equatable, Sendable {
 /// Where a run stands, as far as the controller has told us.
 public enum RunPhase: Equatable, Sendable {
     case running
-    /// Feed hold sent. `confirmed` once the controller reports Hold.
+    /// Feed hold sent. `confirmed` once the controller reports the hold has settled.
     case holding(confirmed: Bool)
     case waitingForPenChange
     /// Stop sent; the controller has not acknowledged it yet.
@@ -32,14 +32,17 @@ public enum RunPhase: Equatable, Sendable {
 /// connection keeps showing the last values the controller reported.
 public struct PlotRun: Equatable, Sendable {
     public let kind: RunKind
+    /// Only the plot that actually started for a queued record may finish it.
+    public let batchPageID: UUID?
     public private(set) var phase: RunPhase
     public private(set) var progress: Double
     public private(set) var elapsed: TimeInterval
     public let estimatedTotal: TimeInterval?
     private var clockStartedAt: TimeInterval?
 
-    public init(kind: RunKind, estimatedTotal: TimeInterval? = nil, now: TimeInterval) {
+    public init(kind: RunKind, estimatedTotal: TimeInterval? = nil, now: TimeInterval, batchPageID: UUID? = nil) {
         self.kind = kind
+        self.batchPageID = kind == .plot ? batchPageID : nil
         self.phase = .running
         self.progress = 0
         self.elapsed = 0
@@ -62,7 +65,7 @@ public struct PlotRun: Equatable, Sendable {
     /// Only a held run or a pen-change pause can continue. Nothing else can.
     public var canResume: Bool {
         switch phase {
-        case .holding, .waitingForPenChange: return true
+        case .holding(confirmed: true), .waitingForPenChange: return true
         default: return false
         }
     }
@@ -132,7 +135,7 @@ public struct PlotRun: Equatable, Sendable {
 
     /// Feed a controller status report so a hold is only shown as settled once it is.
     public mutating func controllerReported(state: String) {
-        if case .holding(confirmed: false) = phase, state.lowercased().hasPrefix("hold") {
+        if case .holding(confirmed: false) = phase, GRBLStatus.isSettledHold(state) {
             phase = .holding(confirmed: true)
         }
     }

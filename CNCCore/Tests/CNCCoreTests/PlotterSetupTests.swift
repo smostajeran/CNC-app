@@ -146,10 +146,14 @@ final class PlotterSetupTests: XCTestCase {
     func testASwitchThatIsAlreadyPressedStopsFindingHome() {
         var facts = connected()
         facts.powerConfirmed = true
+        facts.homed = true
         facts.switchPressed = true
         XCTAssertNotNil(PlotterSetup.blocker(.home, facts, SetupProgress()))
+        XCTAssertNotNil(PlotterSetup.blocker(.bedSize, facts, SetupProgress()))
+        XCTAssertFalse(PlotterSetup.isDone(.home, facts, SetupProgress()))
         facts.switchPressed = false
         XCTAssertNil(PlotterSetup.blocker(.home, facts, SetupProgress()))
+        XCTAssertNil(PlotterSetup.blocker(.bedSize, facts, SetupProgress()))
     }
 
     func testHomingRefusalsDoNotSuggestReversingTheRail() {

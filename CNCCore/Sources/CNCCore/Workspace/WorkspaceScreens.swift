@@ -9,6 +9,7 @@ public enum Workspace {
 
     /// While a run owns the machine the workspace stays on the stage that controls it.
     public static func lockedStage(_ inputs: WorkspaceInputs) -> WorkspaceStage? {
+        if inputs.preparingStream { return .check }
         guard let run = inputs.run, run.isActive else { return nil }
         return run.kind == .frame ? .check : .plot
     }
@@ -517,7 +518,7 @@ public enum Workspace {
 
     /// Framing moves the carriage, so it needs a ready machine and artwork that fits.
     public static func canFrame(_ inputs: WorkspaceInputs) -> Bool {
-        inputs.artwork != nil
+        !inputs.preparingStream && inputs.artwork != nil
             && inputs.fit.allowsFraming
             && inputs.jobIssues.isEmpty
             && machineBlocker(inputs) == nil
@@ -633,6 +634,19 @@ public enum Workspace {
     }
 
     public static func check(_ inputs: WorkspaceInputs) -> WorkspaceScreen {
+        if inputs.preparingStream {
+            var screen = WorkspaceScreen(
+                id: "check.preparing",
+                layout: .check,
+                eyebrow: "03 / PREFLIGHT",
+                title: "Preparing the plotter",
+                subtitle: "Checking the starting position and pen height. Keep clear of the carriage.",
+                bar: ActionBar("Waiting for the plotter", "Use Emergency Stop to cancel the start.", [])
+            )
+            screen.preview = .path
+            screen.legend = [LegendItem("Pen path", .penPath)]
+            return screen
+        }
         guard let artwork = inputs.artwork else {
             var screen = WorkspaceScreen(
                 id: "check.noArtwork",
@@ -964,7 +978,7 @@ public enum Workspace {
                     : "The carriage may still be slowing down. Keep clear until the plot shows as paused."
             )
             panel.badge = screen.badge!
-            panel.rows = pausedRows
+            panel.rows = [elapsed, InfoRow("Remaining", confirmed ? "Paused" : "Pausing"), paper]
             screen.bar = ActionBar(
                 confirmed ? "Job on hold" : "Hold requested",
                 "Do not move the sheet if you plan to resume.",
