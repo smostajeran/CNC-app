@@ -37,7 +37,7 @@ jobs:
             exit 1
           fi
           printf 'build_number=%s\nmode=%s\n' "$build_number" "$mode" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Select Xcode 26.3
