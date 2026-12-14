@@ -1211,7 +1211,9 @@ public final class GRBLClient: @unchecked Sendable {
     }
 
     private func write(setting key: String, value: Double) throws {
-        try ask("\(Self.settingName(key))=\(fmt(value))", timeout: 3.0)
+        // Some controllers require integer literals for flags and direction masks.
+        let settingValue = Int(exactly: value).map(String.init) ?? fmt(value)
+        try ask("\(Self.settingName(key))=\(settingValue)", timeout: 3.0)
     }
 
     private func verify(_ settings: [String: Double], _ name: String, equals wanted: Double) throws {

@@ -70,6 +70,8 @@ final class BedSizeTests: XCTestCase {
         let client = try connect(grbl)
         defer { client.disconnect() }
         _ = try client.prepareHoming()
+        // Use the integer spelling accepted by the affected TA-4 firmware.
+        XCTAssertEqual(grbl.lines.filter { $0.hasPrefix("$23=") }, ["$23=3"])
         let machine = profile(grbl, forcesOrigin: false)
         XCTAssertThrowsError(try client.homeXY(machine: machine)) { error in
             guard case GRBLClientError.alarm = error else { return XCTFail("\(error)") }

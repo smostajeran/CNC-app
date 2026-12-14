@@ -69,6 +69,9 @@ final class CalibrationCommandTests: XCTestCase {
         defer { client.disconnect() }
 
         let change = try client.setDirectionInverted(axisBit: 0)
+        // The simulator accepts decimals that the affected TA-4 firmware refuses.
+        XCTAssertEqual(settingWrites(grbl, "$3"), ["$3=7"])
+        XCTAssertEqual(settingWrites(grbl, "$23"), ["$23=2"])
         XCTAssertEqual(grbl.setting("$3"), 7)
         XCTAssertEqual(grbl.setting("$23"), 2)
         XCTAssertTrue(change.homingDirectionFollowed)
@@ -219,8 +222,9 @@ final class CalibrationCommandTests: XCTestCase {
         let client = try connect(grbl)
         defer { client.disconnect() }
 
-        let settings = try client.writeSettings([(key: "$130", value: 195), (key: "$131", value: 285), (key: "$20", value: 1)])
-        XCTAssertEqual(settings["$130"], 195)
+        let settings = try client.writeSettings([(key: "$130", value: 195.375), (key: "$131", value: 285), (key: "$20", value: 1)])
+        XCTAssertEqual(settingWrites(grbl, "$130"), ["$130=195.375"])
+        XCTAssertEqual(settings["$130"], 195.375)
         XCTAssertEqual(settings["$131"], 285)
         XCTAssertEqual(settings["$20"], 1)
 
