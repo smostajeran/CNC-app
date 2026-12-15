@@ -162,6 +162,43 @@ public final class GRBLClient: @unchecked Sendable {
     /// How long a command that needs the plotter at rest waits for it to stop moving.
     public var standstillTimeout: TimeInterval = 15
 
+    private let swapLock = NSLock()
+    private var _axisSwap = false
+
+    /// The plotter's X and Y motors are the other way round from Penlift's bed axes, as on
+    /// the Bachin 3C TA4. Every line to and from the plotter then has its X and Y exchanged
+    /// (`AxisSwap`), so everything above this client, the console included, works in bed
+    /// axes. Turning it on or off converts the last report to the new axes.
+    public var axisSwap: Bool {
+        get {
+            swapLock.lock(); defer { swapLock.unlock() }
+            return _axisSwap
+        }
+        set {
+            swapLock.lock()
+            let changed = _axisSwap != newValue
+            _axisSwap = newValue
+            swapLock.unlock()
+            guard changed else { return }
+            stateLock.lock()
+            _lastStatus = Self.exchangingAxes(of: _lastStatus)
+            if let offset = lastWorkOffset { lastWorkOffset = SIMD3(offset.y, offset.x, offset.z) }
+            stateLock.unlock()
+            appendConsole(newValue
+                ? "--- X and Y are exchanged between Penlift and the plotter ---"
+                : "--- X and Y are no longer exchanged ---")
+        }
+    }
+
+    private static func exchangingAxes(of status: GRBLStatus) -> GRBLStatus {
+        var status = status
+        status.mpos = SIMD3(status.mpos.y, status.mpos.x, status.mpos.z)
+        status.wpos = SIMD3(status.wpos.y, status.wpos.x, status.wpos.z)
+        status.wco = SIMD3(status.wco.y, status.wco.x, status.wco.z)
+        swap(&status.pins.x, &status.pins.y)
+        return status
+    }
+
     public init(transport: GRBLTransport = SerialPort()) {
         self.transport = transport
     }
@@ -1427,7 +1464,8 @@ public final class GRBLClient: @unchecked Sendable {
 
     private func writeLine(_ line: String, awaitReply: Bool) throws {
         guard transport.isOpen else { throw SerialPortError.notOpen }
-        let payload = line.hasSuffix("\n") ? line : line + "\n"
+        let wire = axisSwap ? AxisSwap.exchange(line) : line
+        let payload = wire.hasSuffix("\n") ? wire : wire + "\n"
         guard let data = payload.data(using: .utf8) else { throw SerialPortError.writeFailed }
         appendConsole("> \(line)")
         if awaitReply {
@@ -1493,7 +1531,7 @@ public final class GRBLClient: @unchecked Sendable {
         readBuffer.removeSubrange(readBuffer.startIndex..<next)
         var line = String(data: slice, encoding: .utf8) ?? ""
         if line.hasSuffix("\r") { line.removeLast() }
-        return line
+        return axisSwap ? AxisSwap.exchange(line) : line
     }
 
     private func handleIncoming(_ line: String, mine: Bool) {
