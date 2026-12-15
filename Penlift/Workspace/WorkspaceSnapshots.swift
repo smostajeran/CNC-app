@@ -42,6 +42,17 @@ enum WorkspaceSnapshots {
         if removal.isEmpty { print("artwork removal rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
 
+        // Generate, driven against scripted replies: no key is read and nothing is sent.
+        let generated = WorkspaceFixtures.generateStudio(key: nil) { _, _ in }
+        let generate = await GenerateRehearsal.run(on: generated)
+        for failure in generate {
+            FileHandle.standardError.write(Data("Generate rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if generate.isEmpty { print("generate rehearsal passed") }
+        generated.openStudio(.generate)
+        ok = await write(generated, "s14-generate-placed-1100x772", reference, directory) && ok
+
         // The plotter setup, drawn at moments of its rehearsal against the simulated plotter.
         var setupDrawn = true
         let calibration = await CalibrationRehearsal.run { moment, model in

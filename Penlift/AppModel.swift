@@ -141,6 +141,8 @@ final class AppModel: ObservableObject {
     @Published var removedArtwork: RemovedArtwork?
     /// The design studio's open panel.
     @Published var studioPanel: StudioPanel = .templates
+    /// The Generate panel's conversation with Claude and the drawing it is holding.
+    let generate = GenerateSession()
     /// A drag on the studio's paper draws a line instead of moving what is under it.
     @Published var studioDrawingActive = false
     /// The freehand drawing that new strokes join until another one is started.

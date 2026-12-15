@@ -301,6 +301,7 @@ struct StudioCanvas: View {
                         interaction.ended(start: $0.startLocation, layout: layout, model: model)
                     }
             )
+            .overlay { GeneratedPreview(session: model.generate, layout: layout) }
             .overlay(alignment: .top) { notice }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Design on \(model.page.format.name) paper")
@@ -362,7 +363,8 @@ struct StudioCanvas: View {
         }
 
         let liveStroke = interaction.liveStroke
-        if elements.isEmpty, liveStroke.isEmpty {
+        // The Generate panel shows its own drawing, or its own invitation, on the paper.
+        if elements.isEmpty, liveStroke.isEmpty, model.studioPanel != .generate {
             context.draw(
                 Text(drawing ? "Draw here" : "Pick a template, or add text and graphics")
                     .font(WS.font(13, .medium))

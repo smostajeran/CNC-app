@@ -202,6 +202,48 @@ enum WorkspaceFixtures {
             model.studioShow(.text)
             return model
         },
+        Fixture(name: "s10-generate-key") {
+            generateStudio(key: nil) { _, _ in }
+        },
+        Fixture(name: "s15-generate-sign-in") {
+            generateStudio(key: nil, account: ScriptedAccount()) { _, _ in }
+        },
+        Fixture(name: "s16-generate-no-sign-in-tool") {
+            generateStudio(key: nil, account: ScriptedAccount(installed: false)) { _, _ in }
+        },
+        Fixture(name: "s17-generate-signing-in") {
+            let account = ScriptedAccount()
+            account.waits = true
+            return generateStudio(key: nil, account: account) { _, session in
+                session.signIn()
+            }
+        },
+        Fixture(name: "s11-generate-idea") {
+            generateStudio { _, session in
+                session.idea = GenerateSample.idea
+            }
+        },
+        Fixture(name: "s12-generate-drawing") {
+            generateStudio { model, session in
+                session.idea = GenerateSample.idea
+                let made = DesignStudio.generateRequest(idea: session.idea, style: session.style, on: model.page)
+                let partial = GenerateSample.partial(0.45)
+                session.stage(
+                    .working(characters: partial.utf8.count),
+                    sketch: try? GeneratedDesign.parse(reply: partial, request: made.request, complete: false),
+                    on: model.page
+                )
+            }
+        },
+        Fixture(name: "s13-generate-result") {
+            generateStudio { model, session in
+                session.idea = GenerateSample.idea
+                let made = DesignStudio.generateRequest(idea: session.idea, style: session.style, on: model.page)
+                if let design = try? GeneratedDesign.parse(reply: GenerateSample.reply, request: made.request) {
+                    session.stage(.result(design), on: model.page)
+                }
+            }
+        },
         Fixture(name: "s06-studio-paper") {
             let model = studioDesign("place-card")
             model.studioShow(.page)
@@ -219,6 +261,29 @@ enum WorkspaceFixtures {
             model,
             StudioRehearsal.run(on: model) + StudioRehearsal.picture() + StudioRehearsal.letterings()
         )
+    }
+
+    /// The studio's Generate panel on an empty A4 sheet with a fine pen and a broad one.
+    /// Requests are answered from a script and the key is held in memory, so a fixture
+    /// reads no keychain and reaches no network.
+    static func generateStudio(
+        key: String? = "sk-ant-fixture-not-a-real-key",
+        account: ClaudeAccount? = nil,
+        _ arrange: (AppModel, GenerateSession) -> Void
+    ) -> AppModel {
+        let model = connected(base())
+        model.addPenLayer()
+        if let id = model.selectedLayerID {
+            model.updateLayer(id) {
+                $0.pen.name = "Marker"
+                $0.pen.tipWidthMm = 0.7
+            }
+        }
+        model.selectedLayerID = model.page.penLayers.first?.id
+        model.openStudio(.generate)
+        model.generate.use(store: MemoryKeyStore(key: key), transport: ScriptedTransport(), account: account)
+        arrange(model, model.generate)
+        return model
     }
 
     /// The thank-you card with its heading on a second, broader pen.

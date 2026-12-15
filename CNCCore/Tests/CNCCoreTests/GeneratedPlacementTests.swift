@@ -97,6 +97,35 @@ final class GeneratedPlacementTests: XCTestCase {
         XCTAssertEqual(made.request.widthMm, PageFormat.a4OnTA4Bed.widthMm - 10, accuracy: 0.001)
     }
 
+    func testOnThePaperItWasMadeForADrawingIsPlacedAtFullSize() {
+        let page = page(margin: 5)
+        let fit = DesignStudio.generatedFit(design(on: page, [corner]), on: page)
+        XCTAssertEqual(fit.scale, 1, accuracy: 0.0001)
+        XCTAssertEqual(fit.originX, 5, accuracy: 0.0001)
+        XCTAssertEqual(fit.originY, 5, accuracy: 0.0001)
+    }
+
+    func testADrawingMadeForLargerPaperIsShrunkOntoTheCurrentPage() throws {
+        let made = design(on: page(margin: 5), [[
+            [PlotPoint(x: 0, y: 0), PlotPoint(x: 287, y: 0)],
+            [PlotPoint(x: 0, y: 0), PlotPoint(x: 0, y: 189)],
+        ]])
+        var small = page(margin: 5)
+        small.format = PageFormat(id: "half", name: "Half", widthMm: 148.5, heightMm: 100)
+        let element = try XCTUnwrap(
+            DesignStudio.generatedElements(made, name: "Camera", on: small, layerIDs: [small.defaultLayerID]).first
+        )
+        let job = PageComposer.transform(
+            try PageComposer.plotJob(for: element, profile: .ta4), element: element, page: small
+        )
+        XCTAssertGreaterThanOrEqual(job.bounds.minX, 5 - 0.02)
+        XCTAssertLessThanOrEqual(job.bounds.maxX, 148.5 - 5 + 0.02)
+        XCTAssertGreaterThanOrEqual(job.bounds.minY, 5 - 0.02)
+        XCTAssertLessThanOrEqual(job.bounds.maxY, 100 - 5 + 0.02)
+        // Shrunk evenly: still 287 by 189 in shape.
+        XCTAssertEqual(element.widthMm / element.heightMm, 287 / 189, accuracy: 0.01)
+    }
+
     func testFewerLayersThanPensStillPlacesEveryPen() {
         let page = page()
         XCTAssertEqual(

@@ -172,7 +172,9 @@ private struct StudioSelectionBar: View {
                 Circle()
                     .fill(Color(penHex: current?.pen.colorHex ?? "#242426"))
                     .frame(width: 10, height: 10)
-                Text(current.map { "\($0.pen.name) \($0.pen.tipLabel)" } ?? "Pen")
+                // The name alone keeps the bar short; the menu lists each pen in full.
+                Text(current?.pen.name ?? "Pen")
+                    .lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
         }
@@ -184,6 +186,7 @@ private struct StudioSelectionBar: View {
         .foregroundColor(WS.ink)
         .padding(.horizontal, 8)
         .frame(height: WS.controlHeight(28))
+        .help(current.map { "Drawn with \($0.pen.summary). Choose another pen." } ?? "Choose a pen")
         .background(RoundedRectangle(cornerRadius: 6).fill(Color(hex: 0xF4F5F8)))
         .help("The pen that draws this item")
         .accessibilityLabel("Pen for this item")
