@@ -183,6 +183,8 @@ public struct WorkspaceInputs: Equatable, Sendable {
     public var framed = false
     public var paperOriginConfirmed = false
     public var run: PlotRun?
+    /// The label of the pause the job is waiting at: the pen to load, or a plain pause.
+    public var pauseLabel: String?
 
     public init() {}
 

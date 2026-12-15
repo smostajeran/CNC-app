@@ -144,6 +144,7 @@ extension AppModel {
         inputs.framed = frameGate.isSatisfied(for: plotSignature)
         inputs.paperOriginConfirmed = paperOriginConfirmed
         inputs.run = run
+        inputs.pauseLabel = pauseLabel
         return inputs
     }
 
