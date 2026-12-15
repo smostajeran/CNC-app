@@ -40,6 +40,37 @@ public struct PageFormat: Equatable, Sendable, Codable, Identifiable, Hashable {
     /// All named formats including oversized ISO A4 (for migration / decode only).
     public static let allKnownFormats: [PageFormat] = presets + [.a4Landscape, .a4Portrait]
 
+    /// The formats Compose offers for this bed: the presets that fit it, plus an A4
+    /// landscape page and a full-bed page sized to it when the stock ones do not fit
+    /// (the Bachin 3C TA4 reaches 298 × 199 mm, 1 mm short of `a4OnTA4Bed`).
+    public static func presets(for profile: MachineProfile) -> [PageFormat] {
+        var list = presets.filter { $0.fits(on: profile) }
+        if !list.contains(.a4OnTA4Bed), let a4 = bedSafeA4(on: profile) {
+            list.insert(a4, at: 0)
+        }
+        if !list.contains(.fullBed) {
+            let width = profile.travelX.rounded(.down)
+            let height = profile.travelY.rounded(.down)
+            if width >= 50, height >= 50 {
+                list.append(PageFormat(
+                    id: "full-bed-\(Int(width))x\(Int(height))", name: "Full bed",
+                    widthMm: width, heightMm: height
+                ))
+            }
+        }
+        return list
+    }
+
+    /// An A4 landscape page this bed can take: ISO width, 200 mm deep where the bed
+    /// allows it, otherwise as deep as the bed (not less than 190 mm). Nil when the bed
+    /// is too small for it.
+    public static func bedSafeA4(on profile: MachineProfile) -> PageFormat? {
+        if a4OnTA4Bed.fits(on: profile) { return .a4OnTA4Bed }
+        let depth = min(200, profile.travelY.rounded(.down))
+        guard profile.travelX + 0.05 >= 297, depth >= 190 else { return nil }
+        return PageFormat(id: "a4-on-ta4-\(Int(depth))", name: "A4 landscape", widthMm: 297, heightMm: depth)
+    }
+
     public static func custom(widthMm: Double, heightMm: Double) -> PageFormat {
         PageFormat(
             id: "custom-\(Int(widthMm))x\(Int(heightMm))",
@@ -66,6 +97,10 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
     public var pauseAfter: Bool
     public var penDownZ: Double?
     public var penUpZ: Double?
+    /// Width of the line this pen leaves, in millimetres.
+    public var tipWidthMm: Double {
+        didSet { tipWidthMm = Self.clampedTip(tipWidthMm) }
+    }
     /// Instrument model for human pressure / velocity planning.
     public var writingInstrument: WritingInstrument
     /// When true, Compose runs the handwriting pressure/velocity pipeline on this layer’s paths.
@@ -85,6 +120,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pauseAfter: Bool = false,
         penDownZ: Double? = nil,
         penUpZ: Double? = nil,
+        tipWidthMm: Double = PenPreset.defaultTipWidthMm,
         writingInstrument: WritingInstrument = .ballpoint,
         handwritingMotion: Bool = true,
         handwritingGeometryVariation: Bool = false
@@ -100,6 +136,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         self.pauseAfter = pauseAfter
         self.penDownZ = penDownZ
         self.penUpZ = penUpZ
+        self.tipWidthMm = Self.clampedTip(tipWidthMm)
         self.writingInstrument = writingInstrument
         self.handwritingMotion = handwritingMotion
         self.handwritingGeometryVariation = handwritingGeometryVariation
@@ -110,6 +147,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         colorHex: "#111111",
         pressure: 0.45,
         drawFeed: 1_800,
+        tipWidthMm: 0.3,
         writingInstrument: .gel
     )
     public static let fountain = PenPreset(
@@ -118,6 +156,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pressure: 0.22,
         drawFeed: 900,
         liftDelayMs: 40,
+        tipWidthMm: 0.6,
         writingInstrument: .fountain
     )
     public static let marker = PenPreset(
@@ -126,6 +165,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pressure: 0.20,
         drawFeed: 1_100,
         passes: 1,
+        tipWidthMm: 1.0,
         writingInstrument: .marker
     )
     public static let ballpoint = PenPreset(
@@ -139,7 +179,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, colorHex, pressure, drawFeed, liftDelayMs, passes
-        case pauseBefore, pauseAfter, penDownZ, penUpZ
+        case pauseBefore, pauseAfter, penDownZ, penUpZ, tipWidthMm
         case writingInstrument, handwritingMotion, handwritingGeometryVariation
     }
 
@@ -156,6 +196,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pauseAfter = try c.decodeIfPresent(Bool.self, forKey: .pauseAfter) ?? false
         penDownZ = try c.decodeIfPresent(Double.self, forKey: .penDownZ)
         penUpZ = try c.decodeIfPresent(Double.self, forKey: .penUpZ)
+        tipWidthMm = Self.clampedTip(try c.decodeIfPresent(Double.self, forKey: .tipWidthMm) ?? Self.defaultTipWidthMm)
         writingInstrument = try c.decodeIfPresent(WritingInstrument.self, forKey: .writingInstrument) ?? .ballpoint
         handwritingMotion = try c.decodeIfPresent(Bool.self, forKey: .handwritingMotion) ?? true
         handwritingGeometryVariation = try c.decodeIfPresent(Bool.self, forKey: .handwritingGeometryVariation) ?? false

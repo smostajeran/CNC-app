@@ -99,7 +99,7 @@ struct StudioArtShape: Shape {
     }
 }
 
-private struct PanelHeading: View {
+struct PanelHeading: View {
     let title: String
     var detail: String?
 
@@ -126,6 +126,7 @@ struct StudioPanelContent: View {
     var body: some View {
         switch model.studioPanel {
         case .templates: StudioTemplatesPanel()
+        case .generate: StudioGeneratePanel()
         case .text: StudioTextPanel()
         case .graphics: StudioGraphicsPanel()
         case .draw: StudioDrawPanel()
@@ -687,7 +688,7 @@ private struct StudioPaperPanel: View {
     @EnvironmentObject private var model: AppModel
 
     private var formats: [PageFormat] {
-        var list = PageFormat.presets.filter { $0.fits(on: model.machine) }
+        var list = PageFormat.presets(for: model.machine)
         if !list.contains(model.page.format) { list.insert(model.page.format, at: 0) }
         return list
     }

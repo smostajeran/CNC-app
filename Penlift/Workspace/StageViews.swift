@@ -523,12 +523,9 @@ private struct PenLayerRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(Color(penHex: layer.pen.colorHex))
-                .frame(width: 12, height: 12)
-                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5))
+            PenSample(pen: layer.pen)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(layer.name) · \(layer.pen.name)")
+                Text(layer.pen.summary)
                     .font(WS.font(12, .semibold))
                     .foregroundColor(WS.ink)
                     .lineLimit(1)
@@ -663,11 +660,10 @@ private struct PaperOriginInspector: View {
 
 private struct PenLayerInspector: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.workspaceCompact) private var compact
     let screen: WorkspaceScreen
 
     var body: some View {
-        let layers = model.plotLayers
+        let layers = model.isGCodeArtwork ? [] : model.page.penLayers
         let active = model.isGCodeArtwork ? nil : model.activePenLayer
 
         InspectorHeader(eyebrow: screen.checklistEyebrow, title: screen.checklistTitle)
@@ -681,12 +677,37 @@ private struct PenLayerInspector: View {
                     } label: {
                         PenLayerRow(
                             layer: layer,
-                            detail: itemLabel(model.itemCount(inLayer: layer.id), selected: layer.id == active?.id),
+                            detail: "\(layer.name) · " + itemLabel(model.itemCount(inLayer: layer.id), selected: layer.id == active?.id),
                             selected: layer.id == active?.id
                         )
                     }
                     .buttonStyle(.plain)
                 }
+            }
+            HStack(spacing: 8) {
+                Button("Add pen") { model.addPenLayer() }
+                    .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
+                    .help("Adds a pen in a colour not yet in use. New artwork goes on the selected pen.")
+                Button("Remove pen") {
+                    if let id = active?.id { model.removePenLayer(id) }
+                }
+                .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
+                .disabled(!(active.map { model.page.canRemoveLayer($0.id) } ?? false))
+                .help("Removes the selected pen when nothing is drawn with it")
+            }
+        }
+        if let active {
+            PenNameField(name: active.pen.name) { name in
+                edit { $0.name = name }
+            }
+            PenSwatchPicker(hex: active.pen.colorHex) { hex in
+                edit { $0.colorHex = hex }
+            }
+            NumberField(label: "Tip width (mm)", value: active.pen.tipWidthMm, decimals: 2) { value in
+                edit { $0.tipWidthMm = value }
+            }
+            PenTipPicker(width: active.pen.tipWidthMm) { size in
+                edit { $0.tipWidthMm = size }
             }
         }
         HStack(spacing: 10) {
@@ -705,20 +726,10 @@ private struct PenLayerInspector: View {
                 edit { $0.liftDelayMs = min(max(value, 0), 5_000) }
             }
         }
-        // Artwork is assigned to a new layer in Compose, which needs a wider screen.
-        if !compact {
-            Button("Add pen layer") {
-                model.addPenLayer()
-                model.openTool(.compose)
-            }
-            .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
-            .disabled(model.isGCodeArtwork)
-            .help("Adds a layer and opens Compose, where artwork is assigned to it")
-        }
     }
 
     private func itemLabel(_ count: Int, selected: Bool) -> String {
-        let items = count == 1 ? "1 item" : "\(count) items"
+        let items = count == 0 ? "nothing drawn yet" : count == 1 ? "1 item" : "\(count) items"
         return selected ? "\(items) · selected" : items
     }
 
@@ -728,7 +739,45 @@ private struct PenLayerInspector: View {
     }
 }
 
+/// The pen's name, as it is asked for at a pen change.
+private struct PenNameField: View {
+    let name: String
+    let commit: (String) -> Void
+
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Pen name")
+                .font(WS.font(11, .medium))
+                .foregroundColor(WS.steel)
+            TextField("", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .font(WS.font(12))
+                .focused($focused)
+                .onSubmit(apply)
+                .onChange(of: focused) { isFocused in
+                    if !isFocused { apply() }
+                }
+                .accessibilityLabel("Pen name")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { text = name }
+        .onChange(of: name) { value in
+            if !focused { text = value }
+        }
+    }
+
+    private func apply() {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.isEmpty, cleaned != name { commit(String(cleaned.prefix(40))) }
+        text = cleaned.isEmpty ? name : String(cleaned.prefix(40))
+    }
+}
+
 private struct RunStatusInspector: View {
+    @EnvironmentObject private var model: AppModel
     let screen: WorkspaceScreen
 
     var body: some View {
@@ -762,6 +811,19 @@ private struct RunStatusInspector: View {
             VStack(spacing: 12) {
                 ForEach(panel.rows) { row in
                     InfoRowView(label: row.label, value: row.value)
+                    // The pen being asked for, drawn as it draws, so it is easy to pick out.
+                    if row.label == "Pen to load",
+                       let pen = model.page.layers.first(where: { $0.pen.summary == row.value })?.pen {
+                        HStack(spacing: 8) {
+                            Spacer(minLength: 0)
+                            PenSample(pen: pen, scale: 6)
+                            Circle()
+                                .fill(Color(penHex: pen.colorHex))
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(Color.black.opacity(0.15), lineWidth: 0.5))
+                        }
+                        .accessibilityHidden(true)
+                    }
                 }
             }
         } else {
@@ -794,6 +856,7 @@ extension AppModel {
             style: screen.preview
         )
         content.path = artworkPreview
+        content.pens = isGCodeArtwork ? [] : plotLayers.map(\.pen)
         content.drawBounds = artworkDrawBounds
         if case .outsideSheet(let edges) = artworkFit {
             content.outsideEdges = edges

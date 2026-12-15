@@ -209,7 +209,7 @@ public enum PageComposer {
         var merged: [PlotCommand] = []
         for (idx, pair) in layerJobs.enumerated() {
             if idx > 0 {
-                merged.append(.penChange(pair.0.pen.name))
+                merged.append(.penChange(pair.0.pen.summary))
             }
             merged.append(contentsOf: pair.1.commands)
         }

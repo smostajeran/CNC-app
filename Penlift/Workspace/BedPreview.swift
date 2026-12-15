@@ -18,6 +18,8 @@ struct BedPreviewContent {
     var head: PlotPoint?
     var headPaused = false
     var originTarget: PlotPoint?
+    /// The pen for each part of `path`, in plotting order. Empty when pens are not known.
+    var pens: [PenPreset] = []
 }
 
 /// Top view of the bed with the sheet where it sits and the pen path on it.
@@ -130,7 +132,22 @@ struct BedPreview: View {
             }
         case .path, .selection, .frameRequired, .framed:
             if let path = content.path {
-                context.stroke(strokes(path, g), with: .color(Self.plotted), lineWidth: 1.5)
+                let parts = path.partsByPen()
+                if !content.pens.isEmpty, parts.count == content.pens.count {
+                    // Before the plot, each pen's lines show in its ink, at its tip width.
+                    for (part, pen) in zip(parts, content.pens) {
+                        context.stroke(
+                            strokes(part, g),
+                            with: .color(Color(penHex: pen.colorHex)),
+                            style: StrokeStyle(
+                                lineWidth: PenStroke.lineWidth(tipMm: pen.tipWidthMm, scale: g.scale, hairline: 1),
+                                lineCap: .round, lineJoin: .round
+                            )
+                        )
+                    }
+                } else {
+                    context.stroke(strokes(path, g), with: .color(Self.plotted), lineWidth: 1.5)
+                }
             }
         }
 

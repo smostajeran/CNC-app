@@ -1,5 +1,7 @@
 # BACHIN TA-4 hardware research
 
+> The newer **Bachin 3C TA4** (ESP32 controller, Grbl_ESP32, long rail on Y) is described in [bachin-3c-ta4.md](bachin-3c-ta4.md).
+
 ## Source
 
 Marketplace listing text (pasteboard):

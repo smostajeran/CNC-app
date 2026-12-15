@@ -47,6 +47,17 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     public var softLimitsBlockPenLift: Bool
     /// True after the controlled commissioning wizard completes successfully.
     public var commissioningComplete: Bool
+    /// The plotter's X and Y motors are the other way round from the bed axes: its long
+    /// left–right rail is driven by Y, as on the Bachin 3C TA4. Penlift then exchanges X
+    /// and Y on every line to and from the plotter (`AxisSwap`), and everything else,
+    /// settings included, is in bed axes.
+    public var axesSwapped: Bool
+    /// The pen is up when the plotter is switched on, and is lowered from there to draw,
+    /// as on the Bachin 3C TA4. Its soft limits let the pen lift go down from that height
+    /// but never above it. Penlift then keeps the plotter's work offset (G54 Z) at minus
+    /// `penUpZ`, so pen up is the switch-on height and pen down is below it. Off, pen down
+    /// is the switch-on height and the offset is left as it is.
+    public var penUpAtPowerOn: Bool
 
     /// Conservative starting safe travel for many T-A4 units (do not assume full 200×300).
     public static let conservativeTravelX: Double = 195
@@ -83,7 +94,9 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         homingDirInvertMask: Int = 0,
         homingForcesOrigin: Bool? = nil,
         softLimitsBlockPenLift: Bool = false,
-        commissioningComplete: Bool = false
+        commissioningComplete: Bool = false,
+        axesSwapped: Bool = false,
+        penUpAtPowerOn: Bool = false
     ) {
         self.name = name
         self.baudRate = baudRate
@@ -114,6 +127,8 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         self.homingForcesOrigin = homingForcesOrigin
         self.softLimitsBlockPenLift = softLimitsBlockPenLift
         self.commissioningComplete = commissioningComplete
+        self.axesSwapped = axesSwapped
+        self.penUpAtPowerOn = penUpAtPowerOn
         clampPressureRange()
     }
 
@@ -213,6 +228,25 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     /// Fallback steps/mm when Probe has not filled `$100`/`$101` yet (typical TA-4).
     public static let defaultStepsPerMm: Double = 80
 
+    /// The plotter's work offset for Z (G54) that puts `penUpZ` at the switch-on height,
+    /// when `penUpAtPowerOn`. Nil when Penlift leaves the offset alone.
+    public var penWorkOffsetZ: Double? {
+        penUpAtPowerOn ? -penUpZ : nil
+    }
+
+    /// Starts or stops exchanging X and Y with the plotter (`axesSwapped`). What the
+    /// profile knows about each axis (travel, scale, direction, homing end) belonged to the
+    /// old axes, so it moves across with them.
+    public mutating func setAxesSwapped(_ swapped: Bool) {
+        guard swapped != axesSwapped else { return }
+        axesSwapped = swapped
+        swap(&travelX, &travelY)
+        swap(&stepsPerMmX, &stepsPerMmY)
+        swap(&invertX, &invertY)
+        let mask = homingDirInvertMask
+        homingDirInvertMask = (mask & ~0b11) | ((mask & 1) << 1) | ((mask & 2) >> 1)
+    }
+
     /// GRBL `$3` direction invert mask (bit0=X, bit1=Y, bit2=Z).
     public var directionInvertMask: Int {
         var mask = 0
@@ -246,7 +280,7 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         case stepsPerMmX, stepsPerMmY, stepsPerMmZ, buildInfo
         case penHeadType, penUpAngle, penDownAngle
         case softLimitsEnabled, hardLimitsEnabled, homingEnabled, homingDirInvertMask, commissioningComplete
-        case homingForcesOrigin, softLimitsBlockPenLift
+        case homingForcesOrigin, softLimitsBlockPenLift, axesSwapped, penUpAtPowerOn
     }
 
     public init(from decoder: Decoder) throws {
@@ -279,6 +313,8 @@ public struct MachineProfile: Equatable, Sendable, Codable {
         homingForcesOrigin = try c.decodeIfPresent(Bool.self, forKey: .homingForcesOrigin)
         softLimitsBlockPenLift = try c.decodeIfPresent(Bool.self, forKey: .softLimitsBlockPenLift) ?? false
         commissioningComplete = try c.decodeIfPresent(Bool.self, forKey: .commissioningComplete) ?? false
+        axesSwapped = try c.decodeIfPresent(Bool.self, forKey: .axesSwapped) ?? false
+        penUpAtPowerOn = try c.decodeIfPresent(Bool.self, forKey: .penUpAtPowerOn) ?? false
         clampPressureRange()
     }
 }

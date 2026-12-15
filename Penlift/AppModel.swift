@@ -17,7 +17,13 @@ final class AppModel: ObservableObject {
     @Published var connectionState: GRBLConnectionState = .disconnected
     @Published var status = GRBLStatus()
     @Published var console: [String] = []
-    @Published var machine = MachineProfile.ta4
+    @Published var machine = MachineProfile.ta4 {
+        // The link exchanges X and Y for a plotter whose rails are the other way round.
+        didSet {
+            if oldValue.axesSwapped != machine.axesSwapped { client.axisSwap = machine.axesSwapped }
+            if oldValue.penWorkOffsetZ != machine.penWorkOffsetZ { client.penWorkOffsetZ = machine.penWorkOffsetZ }
+        }
+    }
     @Published var jogStep: Double = 10
     @Published var jobText: String = ""
     @Published var jobName: String = "Untitled"
@@ -135,6 +141,8 @@ final class AppModel: ObservableObject {
     @Published var removedArtwork: RemovedArtwork?
     /// The design studio's open panel.
     @Published var studioPanel: StudioPanel = .templates
+    /// The Generate panel's conversation with Claude and the drawing it is holding.
+    let generate = GenerateSession()
     /// A drag on the studio's paper draws a line instead of moving what is under it.
     @Published var studioDrawingActive = false
     /// The freehand drawing that new strokes join until another one is started.
@@ -172,6 +180,11 @@ final class AppModel: ObservableObject {
     @Published var runPreviewJob: PlotJob?
     @Published var confirmHomeXY = false
     var runLineCount = 0
+    /// The label of each pause in the running job, in order, and how many have been reached.
+    var runPauseLabels: [String?] = []
+    var runPausesReached = 0
+    /// The pause the job is waiting at: the pen to load, or a plain pause.
+    @Published var pauseLabel: String?
     var plotSignature = ""
     var frameSignatureInFlight: String?
     var linkWatchdog = LinkWatchdog()
@@ -248,6 +261,8 @@ final class AppModel: ObservableObject {
         if let saved = MachineProfile.loadFromDefaults() {
             machine = saved
         }
+        client.axisSwap = machine.axesSwapped
+        client.penWorkOffsetZ = machine.penWorkOffsetZ
         recentJobs = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
         selectedPort = UserDefaults.standard.string(forKey: Self.portKey)
         let baud = UserDefaults.standard.integer(forKey: Self.baudKey)
@@ -269,8 +284,9 @@ final class AppModel: ObservableObject {
                 if let self, self.console.count > 400 {
                     self.console.removeFirst(self.console.count - 400)
                 }
-                if line.contains("PEN CHANGE") || line.hasPrefix("M0") {
-                    self?.penChangeMessage = "Pen change pause — swap pen, then Resume"
+                if let self, self.penChangeMessage == nil,
+                   line.contains("PEN CHANGE") || line.hasPrefix("M0") {
+                    self.penChangeMessage = PenChangeNote.instruction(for: nil)
                 }
             }
         }
@@ -363,7 +379,12 @@ final class AppModel: ObservableObject {
         }
         runner.onPenChange = { [weak self] in
             Task { @MainActor in
-                self?.penChangeMessage = "Pen change pause — swap pen, then Resume"
+                guard let self else { return }
+                let label = self.runPausesReached < self.runPauseLabels.count
+                    ? self.runPauseLabels[self.runPausesReached] : nil
+                self.runPausesReached += 1
+                self.pauseLabel = label
+                self.penChangeMessage = PenChangeNote.instruction(for: label)
             }
         }
         refreshPorts()
@@ -827,6 +848,7 @@ final class AppModel: ObservableObject {
                         self.machine.homingForcesOrigin = forcesOrigin
                     }
                     if let info, !info.isEmpty { self.machine.buildInfo = info }
+                    if let info { self.adoptFirmwareHabits(buildInfo: info) }
                     self.controllerSettingsConfirmed(settings)
                     self.console.append("--- Settings refreshed (no soft-reset) ---")
                     // The plotter's own word on where it lets the head go, once per change.
@@ -841,6 +863,43 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Grbl_ESP32 (the Bachin 3C TA4's firmware) never lets the pen lift rise above the
+    /// height it had at switch-on while its soft limits are on. A plotter not set up yet
+    /// then counts pen heights down from that height: pen up there, pen down below it.
+    /// A finished setup is left as it is; Advanced has the switch.
+    private func adoptFirmwareHabits(buildInfo: String) {
+        guard GRBLProbeResult.isGrblESP32(buildInfo: buildInfo),
+              !machine.penUpAtPowerOn, !machine.commissioningComplete
+        else { return }
+        machine.penUpAtPowerOn = true
+        persistMachine()
+        console.append(String(
+            format: "--- Grbl_ESP32: the pen is up at switch-on, and goes %.1f mm down from there to draw ---",
+            machine.penUpZ - machine.penDownZ
+        ))
+    }
+
+    /// Switches between counting pen heights up from the switch-on height (pen down
+    /// there) and down from it (pen up there). The plotter's offset follows before the
+    /// next pen move.
+    func setPenUpAtPowerOn(_ on: Bool) {
+        guard on != machine.penUpAtPowerOn else { return }
+        if let running = controllerTask {
+            lastError = "Still busy: \(running.lowercased()). Try again when it has finished."
+            return
+        }
+        guard !isBusyBlockingJob else {
+            lastError = "A plot is running. Wait until it has finished."
+            return
+        }
+        machine.penUpAtPowerOn = on
+        persistMachine()
+        frameGate.invalidate()
+        calibrationNote = on
+            ? "Pen up is now the height the pen lift had at switch-on, and pen down is below it. Seat the pen again with Pen down."
+            : "Pen down is now the height the pen lift had at switch-on, and pen up is above it. Seat the pen again with Pen down."
     }
 
     /// The plotter reported these settings itself; the profile follows them.
@@ -1084,15 +1143,59 @@ final class AppModel: ObservableObject {
     }
 
     /// Which way the pen went on the test move. A rail that went toward its switch is
-    /// turned around on the plotter, and is then moved once more to make sure.
+    /// turned around on the plotter, and is then moved once more to make sure. A move
+    /// along the other rail means the plotter's X and Y motors are the other way round:
+    /// Penlift exchanges them, and both rails are tested again.
     func setupAnswer(_ axis: SetupAxis, _ answer: DirectionAnswer) {
         let outcome = PlotterSetup.answer(answer)
+        if outcome.exchangeRails {
+            setRailsSwapped(!machine.axesSwapped) {
+                self.setupProgress.directionX = .untested
+                self.setupProgress.directionY = .untested
+                self.setupProgress.railsExchanged = true
+            }
+            return
+        }
         guard outcome.reverse else {
             setupProgress.setDirection(axis, outcome.check)
             return
         }
         setupTurnAround(axis, keepHomeEnd: true) {
             self.setupProgress.setDirection(axis, .reversed)
+        }
+    }
+
+    /// Starts or stops exchanging X and Y between Penlift and the plotter. On the Bachin 3C
+    /// TA4 the long left–right rail is the plotter's Y axis. Nothing is written to the
+    /// plotter: its settings are read again in the new axes, and home has to be found again.
+    func setRailsSwapped(_ swapped: Bool, then: (@MainActor () -> Void)? = nil) {
+        guard swapped != machine.axesSwapped else {
+            then?()
+            return
+        }
+        if let running = controllerTask {
+            lastError = "Still busy: \(running.lowercased()). Try again when it has finished."
+            return
+        }
+        guard !isBusyBlockingJob else {
+            lastError = "A plot is running. Wait until it has finished."
+            return
+        }
+        machine.setAxesSwapped(swapped)
+        persistMachine()
+        // Where the pen is, and what was framed, were counted in the old axes.
+        xyHomedThisSession = false
+        frameGate.invalidate()
+        guard isConnected else {
+            then?()
+            return
+        }
+        let coordinator = self.coordinator
+        runOnController("Reading the plotter's settings") {
+            try coordinator.readSettings()
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            then?()
         }
     }
 
@@ -1191,7 +1294,7 @@ final class AppModel: ObservableObject {
         if fresh.sawMPos {
             // Where the plotter puts the head after homing shows which machine
             // positions its soft limits allow.
-            machine.homingForcesOrigin = MotionSafety.homingForcesOrigin(homedMachinePosition: fresh.mpos)
+            machine.homingForcesOrigin = MotionSafety.homingForcesOrigin(homedMachinePosition: fresh.mpos, profile: machine)
             persistMachine()
         }
         workZeroKnown = true
@@ -1391,6 +1494,7 @@ final class AppModel: ObservableObject {
                     if let forcesOrigin = result.homingForcesOrigin {
                         self.machine.homingForcesOrigin = forcesOrigin
                     }
+                    self.adoptFirmwareHabits(buildInfo: result.buildInfo)
                     self.lastProbeBanner = result.banner
                     self.firmwareAssessment = FirmwareAssessment.assess(
                         buildInfo: result.buildInfo,
@@ -1558,7 +1662,7 @@ final class AppModel: ObservableObject {
 
     var suggestedLandscapeFormat: PageFormat? {
         guard !pageFitsBed else { return nil }
-        let candidates = PageFormat.presets.filter { $0.fits(on: machine) }
+        let candidates = PageFormat.presets(for: machine)
         // Prefer same-family landscape when it fits; otherwise first bed-safe preset.
         let base = page.format.id
             .replacingOccurrences(of: "-portrait", with: "")
@@ -1566,7 +1670,7 @@ final class AppModel: ObservableObject {
         if let match = candidates.first(where: { $0.id == base + "-landscape" }) {
             return match
         }
-        if let a4 = candidates.first(where: { $0.id == "a4-on-ta4" }) {
+        if let a4 = candidates.first(where: { $0.id.hasPrefix("a4-on-ta4") }) {
             return a4
         }
         if let a5 = candidates.first(where: { $0.id == "a5-landscape" }) {
@@ -1659,8 +1763,12 @@ final class AppModel: ObservableObject {
             let isoPortrait = abs(format.widthMm - 210) < 0.6 && abs(format.heightMm - 297) < 0.6
             if isoLandscape || isoPortrait || format.id == PageFormat.a4Landscape.id
                 || format.id == PageFormat.a4Portrait.id {
-                format = .a4OnTA4Bed
-                calibrationNote = "Using A4 landscape 297×200 mm — full ISO A4 (297×210) is taller than the TA-4 bed."
+                let a4 = PageFormat.bedSafeA4(on: machine) ?? .a4OnTA4Bed
+                format = a4
+                calibrationNote = String(
+                    format: "Using A4 landscape 297×%.0f mm — full ISO A4 (297×210) is taller than the bed.",
+                    a4.heightMm
+                )
             } else {
                 lastError = String(
                     format: "“%@” (%.0f×%.0f mm) does not fit the %.0f×%.0f mm bed.",
@@ -2092,13 +2200,22 @@ final class AppModel: ObservableObject {
         recomposePage()
     }
 
+    /// Adds a pen in an ink colour not yet on the page and selects it, so what is
+    /// added next is drawn with it.
     func addPenLayer() {
         checkpointDocument()
         let n = page.layers.count + 1
-        let pens = PenPreset.library
-        let pen = pens[(n - 1) % pens.count]
-        let id = page.addLayer(named: "Pen \(n)", pen: pen)
+        let id = page.addLayer(named: "Pen \(n)", pen: page.nextPen())
         selectedLayerID = id
+        recomposePage()
+    }
+
+    /// Removes a pen nothing is drawn with.
+    func removePenLayer(_ id: UUID) {
+        guard page.canRemoveLayer(id) else { return }
+        checkpointDocument()
+        page.removeLayer(id)
+        if selectedLayerID == id { selectedLayerID = page.penLayers.first?.id }
         recomposePage()
     }
 
@@ -2686,6 +2803,9 @@ final class AppModel: ObservableObject {
         // Soft preflight warnings may be allowed; text overflow never is.
         penChangeMessage = nil
         runner.loadGCode(gcode)
+        runPauseLabels = PenChangeNote.labels(in: gcode)
+        runPausesReached = 0
+        pauseLabel = nil
         runner.penLiftFeed = machine.penLiftFeed
         let id = UUID()
         let checkedSignature = plotSignature
@@ -2730,6 +2850,7 @@ final class AppModel: ObservableObject {
     func resumeJob() {
         if streamState == .waitingForPenChange {
             penChangeMessage = nil
+            pauseLabel = nil
         }
         runner.resume()
     }

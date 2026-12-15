@@ -52,6 +52,21 @@ public struct FirmwareAssessment: Equatable, Sendable {
         let is11 = has11String || (isGrbl && settingsSuggest11)
         let isVendorZ = version.lowercased().contains("1.1z") || lower.contains("1.1z")
 
+        if GRBLProbeResult.isGrblESP32(buildInfo: blob) {
+            if let laser = settings["$32"], laser >= 1 {
+                notes.append("$32 (laser mode) is on — turn off for pen plotting unless using a laser module.")
+            }
+            notes.append(contentsOf: travelNotes(settings: settings))
+            notes.append("Grbl_ESP32 speaks the GRBL 1.1 protocol. Home is its home position plus or minus the pull-off; Penlift reads where it is after the first Home.")
+            let label = "Grbl_ESP32 " + (esp32Version(in: blob) ?? "")
+            return FirmwareAssessment(
+                verdict: notes.contains(where: { $0.contains("laser mode") }) ? .caution : .compatible,
+                versionLabel: label.trimmingCharacters(in: .whitespaces),
+                summary: "Grbl_ESP32 detected (an ESP32 controller, as on the Bachin 3C TA4) — OK to proceed after a test jog.",
+                notes: notes
+            )
+        }
+
         if let laser = settings["$32"], laser >= 1 {
             notes.append("$32 (laser mode) is on — turn off for pen plotting unless using a laser module.")
         }
@@ -112,6 +127,13 @@ public struct FirmwareAssessment: Equatable, Sendable {
         let x = Int(xTravel.rounded())
         let y = Int(yTravel.rounded())
         // Common Penlift / Bachin TA-4 beds
+        // The Bachin 3C TA4's measured reach; 1 mm off A4, so only the exact values count.
+        if abs(xTravel - 298) < 0.5, abs(yTravel - 199) < 0.5 {
+            return ["Travel $130/$131 = \(x)×\(y) mm — Bachin 3C TA4 reach (long rail as bed X)."]
+        }
+        if abs(xTravel - 199) < 0.5, abs(yTravel - 298) < 0.5 {
+            return ["Travel $130/$131 = \(x)×\(y) mm — the long rail is the plotter's Y, as on the Bachin 3C TA4. In setup, answer that the pen moved along the other rail, and Penlift swaps the rails."]
+        }
         if abs(xTravel - 390) < 2, abs(yTravel - 200) < 2 {
             return ["Travel $130/$131 = \(x)×\(y) mm — full TA-4 bed."]
         }
@@ -128,6 +150,15 @@ public struct FirmwareAssessment: Equatable, Sendable {
             )]
         }
         return [String(format: "Travel $130/$131 = %.0f×%.0f mm.", xTravel, yTravel)]
+    }
+
+    /// The version from a `[VER:1.3b.20220516:]` line, without its date.
+    static func esp32Version(in text: String) -> String? {
+        guard let start = text.range(of: "[VER:") else { return nil }
+        let version = text[start.upperBound...].prefix { $0 != ":" && $0 != "]" }
+        let parts = version.split(separator: ".")
+        guard parts.count >= 2 else { return version.isEmpty ? nil : String(version) }
+        return parts[0] + "." + parts[1]
     }
 
     public static func extractVersion(from text: String) -> String? {

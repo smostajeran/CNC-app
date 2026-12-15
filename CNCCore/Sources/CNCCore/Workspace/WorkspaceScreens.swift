@@ -987,16 +987,39 @@ public enum Workspace {
 
         case .waitingForPenChange:
             screen.id = "plot.penChange"
-            screen.title = "Change the pen"
-            screen.subtitle = "The job is waiting. Fit the next pen, then continue the plot."
-            screen.badge = Badge("Pen change", .warning)
-            screen.callout = Callout(
-                .warning,
-                "Job is waiting for a pen",
-                "Keep the sheet in place. Continue only when the new pen is secure and the plot area is clear."
-            )
+            let label = inputs.pauseLabel?.trimmingCharacters(in: .whitespaces) ?? ""
+            if let pen = PenChangeNote.penName(for: label) {
+                screen.title = "Load \(pen)"
+                screen.subtitle = "The job is waiting for this pen. Fit it, then continue the plot."
+                screen.badge = Badge("Pen change", .warning)
+                screen.callout = Callout(
+                    .warning,
+                    "Job is waiting for \(pen)",
+                    "Keep the sheet in place. Continue only when the new pen is secure and the plot area is clear."
+                )
+                panel.rows = [InfoRow("Pen to load", pen)] + pausedRows
+            } else if label.lowercased().hasPrefix("pause ") {
+                screen.title = "Paused \(label.dropFirst("pause ".count))"
+                screen.subtitle = "This pen layer asks for a pause here. Continue the plot when you are ready."
+                screen.badge = Badge("Paused", .warning)
+                screen.callout = Callout(
+                    .warning,
+                    "Job is paused",
+                    "Keep the sheet in place. Continue only when the plot area is clear."
+                )
+                panel.rows = pausedRows
+            } else {
+                screen.title = "Change the pen"
+                screen.subtitle = "The job is waiting. Fit the next pen, then continue the plot."
+                screen.badge = Badge("Pen change", .warning)
+                screen.callout = Callout(
+                    .warning,
+                    "Job is waiting for a pen",
+                    "Keep the sheet in place. Continue only when the new pen is secure and the plot area is clear."
+                )
+                panel.rows = pausedRows
+            }
             panel.badge = screen.badge!
-            panel.rows = pausedRows
             screen.bar = ActionBar(
                 "Waiting for pen change",
                 "Do not move the sheet while you change the pen.",

@@ -68,11 +68,11 @@ extension AppModel {
 
     /// The layer the pen tool edits.
     var activePenLayer: PageLayer? {
-        let layers = plotLayers
-        if let id = selectedLayerID, let match = layers.first(where: { $0.id == id }) {
+        let pens = page.penLayers
+        if let id = selectedLayerID, let match = pens.first(where: { $0.id == id }) {
             return match
         }
-        return layers.first
+        return plotLayers.first ?? pens.first
     }
 
     var isGCodeArtwork: Bool {
@@ -144,6 +144,7 @@ extension AppModel {
         inputs.framed = frameGate.isSatisfied(for: plotSignature)
         inputs.paperOriginConfirmed = paperOriginConfirmed
         inputs.run = run
+        inputs.pauseLabel = pauseLabel
         return inputs
     }
 
