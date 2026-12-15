@@ -63,3 +63,13 @@ Exact palette, panel layout, model id (latest most capable Claude), token limits
 ## Testing
 
 Core logic is unit-tested in `CNCCore` (pen coding, description, prompt contents, parser, request and reply handling). Views are checked by building both targets; the network call is exercised by hand with a real key.
+
+## Added while building: sign in with Claude
+
+Asked for during the build: not everyone has an API key, so the panel also offers a sign-in.
+
+- A claude.ai chat plan cannot be used by another app to call the API. What Anthropic offers is a browser sign-in to the Claude Console through its `ant` tool, so that is what the panel uses.
+- Mac only, and only where `ant` is installed; otherwise the panel shows how to install it. iPad and iPhone keep the key.
+- Penlift starts `ant auth login`, and before each request asks `ant auth print-credentials --access-token` for a short-lived token, sent as `Authorization: Bearer`. It stores no token and does not read `ant`'s files.
+- Leaving the sign-in in Penlift does not sign `ant` out, since Claude Code and other tools may share it.
+- Drawings are still charged to the Console account's API credit.
