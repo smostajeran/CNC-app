@@ -68,6 +68,13 @@ final class GeneratePromptTests: XCTestCase {
         XCTAssertTrue(GenerateStyle.blueprint.guidance.contains("title block"))
     }
 
+    func testSystemPromptKeepsThePlanningShortEnoughToLeaveRoomForTheDrawing() {
+        let text = GeneratePrompt.system
+        XCTAssertTrue(text.contains("fixed allowance"), "the limit on the whole reply is not stated")
+        XCTAssertTrue(text.contains("as you write"), "it is not told to work coordinates out while writing")
+        XCTAssertTrue(text.contains("cut off"), "it is not told what running out costs")
+    }
+
     func testSystemPromptSetsTheRulesTheParserDependsOn() {
         let text = GeneratePrompt.system
         for needle in [#"<g id="pen-1">"#, "viewBox", "no fill", "stroke-dasharray", "one complete SVG"] {

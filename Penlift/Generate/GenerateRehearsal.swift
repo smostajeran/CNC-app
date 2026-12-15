@@ -33,7 +33,10 @@ final class ScriptedTransport: GenerateTransport {
         case .hold:
             return GenerateReply(
                 status: 200,
-                lines: Self.stream([#"data: {"type":"message_start","message":{"id":"msg_script"}}"#], finishes: false)
+                lines: Self.stream([
+                    #"data: {"type":"message_start","message":{"id":"msg_script"}}"#,
+                    #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"**Laying out the page**\n\nThe lens goes in the middle."}}"#,
+                ], finishes: false)
             )
         }
     }
@@ -287,10 +290,24 @@ enum GenerateRehearsal {
         transport.replies = [.hold]
         session.regenerate()
         expect(session.isWorking && session.preview == second, "the old drawing left the paper before a new one arrived")
+        expect(session.workingSince != nil, "the wait has no start to count from")
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        expect(session.thought == "The lens goes in the middle.", "the thinking was not shown while waiting: \(session.thought ?? "nothing")")
+        let asksForThinking = (body(transport.requests.last)["thinking"] as? [String: String])?["display"] == "summarized"
+        expect(asksForThinking, "the request did not ask for the thinking summary")
         session.cancel()
         expect(session.design == second && session.notice == nil, "Cancel did not bring the drawing back")
+        expect(session.thought == nil && session.workingSince == nil, "the wait was still shown after Cancel")
         try? await Task.sleep(nanoseconds: 30_000_000)
         expect(session.design == second, "a cancelled request changed the drawing afterwards")
+
+        // A reply that ran out while still planning says so, and the drawing stays.
+        let kept = session.design
+        transport.replies = [.drawing("", stop: "max_tokens")]
+        session.regenerate()
+        await settle()
+        expect(session.design == kept, "running out while planning lost the drawing")
+        expect(session.notice?.contains("planning") == true, "running out while planning was not explained: \(session.notice ?? "nothing")")
 
         // A reply cut off part-way is shown as far as it got.
         transport.replies = [.drawing(GenerateSample.partial(0.6), stop: "max_tokens")]
@@ -353,7 +370,7 @@ enum GenerateRehearsal {
         session.removeKey()
         expect(session.state == .needsKey, "Remove key left the panel usable")
         session.generate(on: model.page)
-        expect(transport.requests.count == 10, "a request was sent after the key was removed (\(transport.requests.count))")
+        expect(transport.requests.count == 11, "a request was sent after the key was removed (\(transport.requests.count))")
 
         failures += await signIn(on: model)
         return failures

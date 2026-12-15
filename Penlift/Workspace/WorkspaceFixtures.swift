@@ -223,6 +223,17 @@ enum WorkspaceFixtures {
                 session.idea = GenerateSample.idea
             }
         },
+        Fixture(name: "s18-generate-thinking") {
+            generateStudio { model, session in
+                session.idea = GenerateSample.idea
+                session.stage(
+                    .working(characters: 0),
+                    thought: "The lens goes in the middle, with the dimension lines in the fine pen.",
+                    since: Date().addingTimeInterval(-95),
+                    on: model.page
+                )
+            }
+        },
         Fixture(name: "s12-generate-drawing") {
             generateStudio { model, session in
                 session.idea = GenerateSample.idea

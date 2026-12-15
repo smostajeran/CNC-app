@@ -72,7 +72,11 @@ public enum ClaudeMessages {
             "stream": true,
             "system": system,
             "messages": turns.map { ["role": $0.role.rawValue, "content": $0.text] },
-            "output_config": ["effort": "high"],
+            // Medium is the model's own default. High thought for many minutes before
+            // the first line of a drawing arrived.
+            "output_config": ["effort": "medium"],
+            // A summary of the thinking, streamed, so the wait can show what is going on.
+            "thinking": ["type": "adaptive", "display": "summarized"],
             "fallbacks": "default",
         ]
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
@@ -83,6 +87,8 @@ public enum ClaudeMessages {
 public struct ClaudeStream: Equatable, Sendable {
     /// The reply's text so far.
     public private(set) var text = ""
+    /// The summary of the model's thinking so far. It comes before the text.
+    public private(set) var thinking = ""
     public private(set) var stopReason: String?
     public private(set) var failure: ClaudeFailure?
     /// The model has begun, though it may still be thinking with no text yet.
@@ -97,6 +103,17 @@ public struct ClaudeStream: Equatable, Sendable {
         stopReason == "end_turn" || stopReason == "stop_sequence"
     }
 
+    /// The last line of the thinking so far, short enough to show while waiting.
+    public var latestThought: String? {
+        let marks = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "*#"))
+        let line = thinking.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: marks) }
+            .last { !$0.isEmpty }
+        guard let line else { return nil }
+        let limit = 160
+        return line.count > limit ? "…" + line.suffix(limit - 1) : line
+    }
+
     public mutating func consume(line: String) {
         guard line.hasPrefix("data:") else { return }
         let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
@@ -109,11 +126,15 @@ public struct ClaudeStream: Equatable, Sendable {
             // A fallback model starts the reply again from the beginning.
             if (event["content_block"] as? [String: Any])?["type"] as? String == "fallback" {
                 text = ""
+                thinking = ""
             }
         case "content_block_delta":
-            guard let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta",
-                  let piece = delta["text"] as? String else { return }
-            text += piece
+            guard let delta = event["delta"] as? [String: Any] else { return }
+            if delta["type"] as? String == "text_delta", let piece = delta["text"] as? String {
+                text += piece
+            } else if delta["type"] as? String == "thinking_delta", let piece = delta["thinking"] as? String {
+                thinking += piece
+            }
         case "message_delta":
             guard let reason = (event["delta"] as? [String: Any])?["stop_reason"] as? String else { return }
             stopReason = reason
@@ -141,6 +162,8 @@ public enum ClaudeFailure: Error, Equatable, Sendable, LocalizedError {
     case overloaded
     case refused
     case tooLong
+    /// The reply's whole allowance went on thinking; no drawing was started.
+    case plannedTooLong
     case offline
     case other(String)
 
@@ -212,10 +235,21 @@ public enum ClaudeFailure: Error, Equatable, Sendable, LocalizedError {
             return "Claude declined to draw that. Try a different idea."
         case .tooLong:
             return "The drawing was too long to finish. Ask for something simpler or with less detail."
+        case .plannedTooLong:
+            return "Claude used up its allowance planning and never started the drawing. Nothing was drawn. "
+                + "Try again, or ask for something simpler."
         case .offline:
             return "Could not reach Anthropic. Check the internet connection and try again."
         case .other(let message):
             return message
         }
+    }
+}
+
+/// Words for how long a drawing has been awaited.
+public enum GenerateWait {
+    public static func elapsed(_ seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        return seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min \(seconds % 60) s"
     }
 }

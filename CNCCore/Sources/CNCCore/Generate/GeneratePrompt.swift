@@ -70,6 +70,12 @@ public enum GeneratePrompt {
     and line up what should line up. Work out the real proportions and construction of the subject before \
     drawing, and give it the detail a careful draughtsman would, with enough lines that it rewards a close \
     look. Check that parts meet where they should and that lettering does not run over the drawing.
+
+    Leave room to finish
+    Your thinking and the SVG share one fixed allowance, and a drawing that is cut off is lost. Settle the \
+    layout and the main proportions briefly, then start the SVG and work out each coordinate as you write \
+    it; do not draft the drawing in your head first. A finished drawing with less detail is worth far more \
+    than a richer one that runs out.
     """
 
     public static func user(_ request: GenerateRequest) -> String {

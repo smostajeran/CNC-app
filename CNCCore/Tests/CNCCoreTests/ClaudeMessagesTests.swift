@@ -62,19 +62,24 @@ final class ClaudeMessagesTests: XCTestCase {
         XCTAssertEqual(ClaudeMessages.headers(apiKey: "  \(key)\n")["x-api-key"], key)
     }
 
-    func testBodyAsksTheModelToStreamALongReplyAtHighEffort() throws {
+    func testBodyAsksTheModelToStreamALongReplyAtMediumEffort() throws {
         let body = try body()
         XCTAssertEqual(body["model"] as? String, "claude-opus-5-5")
         XCTAssertEqual(body["max_tokens"] as? Int, 64000)
         XCTAssertEqual(body["stream"] as? Bool, true)
         XCTAssertEqual(body["system"] as? String, "You draw.")
-        XCTAssertEqual((body["output_config"] as? [String: Any])?["effort"] as? String, "high")
+        XCTAssertEqual((body["output_config"] as? [String: Any])?["effort"] as? String, "medium")
         XCTAssertEqual(body["fallbacks"] as? String, "default")
+    }
+
+    func testBodyAsksForASummaryOfTheThinkingAsItHappens() throws {
+        let thinking = try XCTUnwrap(try body()["thinking"] as? [String: String])
+        XCTAssertEqual(thinking, ["type": "adaptive", "display": "summarized"])
     }
 
     func testBodyLeavesOutWhatTheModelRejects() throws {
         let body = try body()
-        for rejected in ["thinking", "temperature", "top_p", "top_k", "tool_choice"] {
+        for rejected in ["temperature", "top_p", "top_k", "tool_choice"] {
             XCTAssertNil(body[rejected], "\(rejected) should not be sent")
         }
     }
@@ -104,6 +109,10 @@ final class ClaudeMessagesTests: XCTestCase {
         var stream = ClaudeStream()
         lines.forEach { stream.consume(line: $0) }
         return stream
+    }
+
+    private func thought(_ text: String) -> String {
+        #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"\#(text)"}}"#
     }
 
     private func delta(_ text: String) -> String {
@@ -141,6 +150,65 @@ final class ClaudeMessagesTests: XCTestCase {
         ])
         XCTAssertEqual(stream.text, "ok")
         XCTAssertNil(stream.failure)
+    }
+
+    func testTheThinkingSummaryIsKeptApartFromTheDrawing() {
+        let stream = stream([
+            #"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#,
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Plan the lens."}}"#,
+            #"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" Then the body."}}"#,
+            delta("<svg>"),
+        ])
+        XCTAssertEqual(stream.thinking, "Plan the lens. Then the body.")
+        XCTAssertEqual(stream.text, "<svg>")
+    }
+
+    func testNoThoughtBeforeAnyThinkingArrives() {
+        XCTAssertNil(ClaudeStream().latestThought)
+        XCTAssertNil(stream([delta("<svg>")]).latestThought)
+    }
+
+    func testTheLatestThoughtIsTheLastLineSoFar() {
+        let stream = stream([thought(#"Plan the lens first.\n\nNow the body outline, with"#)])
+        XCTAssertEqual(stream.latestThought, "Now the body outline, with")
+    }
+
+    func testTheLatestThoughtDropsHeadingMarks() {
+        XCTAssertEqual(stream([thought(#"**Sketching the layout**\n"#)]).latestThought, "Sketching the layout")
+        XCTAssertEqual(stream([thought(#"## Choosing pens\n\n   "#)]).latestThought, "Choosing pens")
+    }
+
+    func testAVeryLongThoughtKeepsItsEnd() {
+        let long = String(repeating: "word ", count: 80) + "end of the thought"
+        let shown = try? XCTUnwrap(stream([thought(long)]).latestThought)
+        XCTAssertEqual(shown?.count, 160)
+        XCTAssertEqual(shown?.hasPrefix("…"), true)
+        XCTAssertEqual(shown?.hasSuffix("end of the thought"), true)
+    }
+
+    func testAFallbackModelStartsItsThinkingAgain() {
+        let stream = stream([
+            thought("First model's plan."),
+            #"data: {"type":"content_block_start","index":1,"content_block":{"type":"fallback"}}"#,
+        ])
+        XCTAssertEqual(stream.thinking, "")
+        XCTAssertNil(stream.latestThought)
+    }
+
+    func testRunningOutWhileStillPlanningIsSaidAsThat() {
+        let said = ClaudeFailure.plannedTooLong.explanation(signedIn: false)
+        XCTAssertTrue(said.contains("planning"), said)
+        XCTAssertTrue(said.contains("Nothing was drawn"), said)
+        XCTAssertNotEqual(said, ClaudeFailure.tooLong.explanation(signedIn: false))
+        XCTAssertEqual(said, ClaudeFailure.plannedTooLong.explanation(signedIn: true))
+    }
+
+    func testTheWaitIsSaidInSecondsThenMinutes() {
+        XCTAssertEqual(GenerateWait.elapsed(0), "0 s")
+        XCTAssertEqual(GenerateWait.elapsed(59), "59 s")
+        XCTAssertEqual(GenerateWait.elapsed(60), "1 min 0 s")
+        XCTAssertEqual(GenerateWait.elapsed(205), "3 min 25 s")
+        XCTAssertEqual(GenerateWait.elapsed(-4), "0 s")
     }
 
     func testAStreamIsThinkingUntilItsFirstText() {

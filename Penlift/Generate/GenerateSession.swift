@@ -72,6 +72,10 @@ final class GenerateSession: ObservableObject {
 
     /// The drawing as far as it has arrived, while a reply is still coming in.
     @Published private(set) var sketch: GeneratedDesign?
+    /// The latest line of Claude's thinking while a drawing is awaited, if any has arrived.
+    @Published private(set) var thought: String?
+    /// When the drawing now awaited was asked for; nil when none is.
+    @Published private(set) var workingSince: Date?
 
     /// What to go back to if the request in flight gives no drawing.
     private struct Pending {
@@ -123,11 +127,16 @@ final class GenerateSession: ObservableObject {
     var canSignIn: Bool { account != nil }
 
     /// Shows a state without sending anything. For the fixtures.
-    func stage(_ state: State, sketch: GeneratedDesign? = nil, on page: PageDocument) {
+    func stage(
+        _ state: State, sketch: GeneratedDesign? = nil, thought: String? = nil, since: Date? = nil,
+        on page: PageDocument
+    ) {
         let made = DesignStudio.generateRequest(idea: idea, style: style, on: page)
         request = made.request
         layerIDs = made.layerIDs
         self.sketch = sketch
+        self.thought = thought
+        workingSince = since
         self.state = state
     }
 
@@ -339,6 +348,8 @@ final class GenerateSession: ObservableObject {
         pending = Pending(shown: shown, turns: before)
         notice = nil
         sketch = nil
+        thought = nil
+        workingSince = Date()
         state = .working(characters: 0)
         let asked = turns
         let transport = self.transport
@@ -375,10 +386,16 @@ final class GenerateSession: ObservableObject {
                 }
                 var reported = 0
                 var sketched = 0
+                var thoughtOf = 0
                 for try await line in reply.lines {
                     stream.consume(line: line)
                     if let failure = stream.failure { throw failure }
                     let arrived = stream.text.utf8.count
+                    // Until the drawing starts, show what Claude is thinking about.
+                    if arrived == 0, stream.thinking.utf8.count != thoughtOf {
+                        thoughtOf = stream.thinking.utf8.count
+                        self?.think(stream.latestThought, run: id)
+                    }
                     if arrived - reported >= 200 {
                         reported = arrived
                         // Every so often, show the lines that have arrived so far.
@@ -412,6 +429,11 @@ final class GenerateSession: ObservableObject {
     /// Characters of reply between redraws of the drawing in progress.
     private static let sketchEvery = 1500
 
+    private func think(_ latest: String?, run id: Int) {
+        guard run == id, isWorking, thought != latest else { return }
+        thought = latest
+    }
+
     private func progress(_ characters: Int, sketching text: String?, request: GenerateRequest, run id: Int) {
         guard run == id, isWorking else { return }
         state = .working(characters: characters)
@@ -433,10 +455,13 @@ final class GenerateSession: ObservableObject {
             pending = nil
             sketch = nil
             task = nil
+            thought = nil
+            workingSince = nil
             state = .result(design)
         } catch {
-            let failure: ClaudeFailure = stream.stopReason == "max_tokens"
-                ? .tooLong
+            let ranOut = stream.stopReason == "max_tokens"
+            let failure: ClaudeFailure = ranOut
+                ? (stream.text.isEmpty ? .plannedTooLong : .tooLong)
                 : .other((error as? GenerateError)?.localizedDescription ?? "The reply could not be read as a drawing. Try again.")
             settle(failure, restoring: shown, turns: before)
         }
@@ -454,6 +479,8 @@ final class GenerateSession: ObservableObject {
         pending = nil
         sketch = nil
         task = nil
+        thought = nil
+        workingSince = nil
         turns = before
         if failure == .badKey {
             // The sign-in no longer pays for drawings; offer both ways in again.

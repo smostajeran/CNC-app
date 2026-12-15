@@ -30,6 +30,8 @@ Limits:
 
 The request carries the idea, the style, the drawing area inside the page margin, and the pens: their names, tip widths and colours. With two or more pens the broadest is given the outlines, border and title, and the finest the dimension lines, hatching and lettering.
 
+Claude plans before it draws. While it does, the panel shows the latest line of its thinking and how long the wait has been, and **Cancel** stops it. If the planning uses up the whole reply, the panel says so and nothing is drawn; a simpler idea is quicker to plan.
+
 While the reply arrives, the lines appear on the paper. When it is done the panel shows the line length, the plot time and the pen changes, and offers:
 
 - **Place on page** adds the drawing, one item for each pen on that pen's layer. From there it is moved, resized, checked, framed and plotted like any other artwork. One Undo takes it off again.

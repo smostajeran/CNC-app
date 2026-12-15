@@ -266,6 +266,19 @@ private struct GeneratePanelBody: View {
             .accessibilityLabel("Generating the drawing")
         if characters > 0 {
             small("\(characters.formatted()) characters of drawing so far")
+        } else if let thought = session.thought {
+            // What Claude is thinking about, so a long wait is plainly not a stall.
+            Text(thought)
+                .font(WS.font(11))
+                .italic()
+                .foregroundColor(WS.ink)
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let since = session.workingSince {
+            TimelineView(.periodic(from: since, by: 1)) { moment in
+                small("Waiting \(GenerateWait.elapsed(Int(moment.date.timeIntervalSince(since))))")
+            }
         }
         Button("Cancel") { session.cancel() }
             .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 34, expands: true))
