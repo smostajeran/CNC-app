@@ -164,6 +164,24 @@ public final class GRBLClient: @unchecked Sendable {
 
     private let swapLock = NSLock()
     private var _axisSwap = false
+    private var _penWorkOffsetZ: Double?
+    private var penOffsetConfirmed = false
+
+    /// The plotter's work offset for Z (G54) that Penlift's pen heights are counted
+    /// from, or nil to leave it as it is (`MachineProfile.penWorkOffsetZ`). Before the
+    /// first pen move of a connection the plotter's own value is read (`$#`), and set
+    /// (`G10 L2 P1 Z…`) only when it differs.
+    public var penWorkOffsetZ: Double? {
+        get {
+            swapLock.lock(); defer { swapLock.unlock() }
+            return _penWorkOffsetZ
+        }
+        set {
+            swapLock.lock(); defer { swapLock.unlock() }
+            if _penWorkOffsetZ != newValue { penOffsetConfirmed = false }
+            _penWorkOffsetZ = newValue
+        }
+    }
 
     /// The plotter's X and Y motors are the other way round from Penlift's bed axes, as on
     /// the Bachin 3C TA4. Every line to and from the plotter then has its X and Y exchanged
@@ -212,6 +230,9 @@ public final class GRBLClient: @unchecked Sendable {
         lastWorkOffset = nil
         _lastStatus = GRBLStatus()
         stateLock.unlock()
+        swapLock.lock()
+        penOffsetConfirmed = false
+        swapLock.unlock()
         do {
             try transport.open(path: path, baudRate: baudRate)
         } catch {
@@ -530,11 +551,65 @@ public final class GRBLClient: @unchecked Sendable {
     /// `ALARM:2` and locks the plotter. Jogs also queue behind one another, so a jog sent
     /// straight after a pen lift is not refused.
     public func penUp(_ machine: MachineProfile) throws {
+        try settlePenOffsetBeforeManualMove()
         try sendManualLine(Self.penJog(to: machine.penUpZ, feed: machine.penLiftFeed))
     }
 
     public func penDown(_ machine: MachineProfile) throws {
+        try settlePenOffsetBeforeManualMove()
         try sendManualLine(Self.penJog(to: machine.penDownZ, feed: machine.drawFeed))
+    }
+
+    private func settlePenOffsetBeforeManualMove() throws {
+        swapLock.lock()
+        let pending = _penWorkOffsetZ != nil && !penOffsetConfirmed
+        swapLock.unlock()
+        guard pending else { return }
+        try conversation("setting the pen heights") {
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Home X/Y or unlock it, then try again."
+                )
+            }
+            try settlePenOffset()
+        }
+    }
+
+    /// Makes the plotter's G54 Z offset the one pen heights are counted from, when
+    /// Penlift manages it. Reads it once per connection and writes it only when it
+    /// differs, then reads it back. Needs the plotter at rest (`$#` and `G10` wait).
+    private func settlePenOffset() throws {
+        swapLock.lock()
+        let target = _penWorkOffsetZ
+        let confirmed = penOffsetConfirmed
+        swapLock.unlock()
+        guard let target, !confirmed else { return }
+        var current = try askWorkOffsetZ()
+        if current.map({ abs($0 - target) > 0.0005 }) ?? true {
+            appendConsole(String(
+                format: "--- Pen heights count from the switch-on height: the plotter's Z work offset goes from %@ to %.3f ---",
+                current.map { String(format: "%.3f", $0) } ?? "unknown", target
+            ))
+            try ask(String(format: "G10 L2 P1 Z%.3f", target), timeout: 3.0)
+            current = try askWorkOffsetZ()
+            guard let confirmedValue = current, abs(confirmedValue - target) <= 0.0005 else {
+                throw GRBLClientError.notReady(
+                    "The plotter did not keep the pen's work offset. Nothing else was moved."
+                )
+            }
+        }
+        swapLock.lock()
+        if _penWorkOffsetZ == target { penOffsetConfirmed = true }
+        swapLock.unlock()
+    }
+
+    /// The G54 Z offset from the plotter's `$#` answer.
+    private func askWorkOffsetZ() throws -> Double? {
+        for line in try ask("$#", timeout: 3.0) where line.hasPrefix("[G54:") {
+            let values = line.dropFirst(5).prefix { $0 != "]" }.split(separator: ",")
+            if values.count >= 3, let z = Double(values[2]) { return z }
+        }
+        return nil
     }
 
     /// Raises the pen and returns once it is up.
@@ -841,6 +916,7 @@ public final class GRBLClient: @unchecked Sendable {
     /// with nothing moved and the plotter still unlocked, when its soft limits do not
     /// allow that height.
     private func raisePen(to z: Double, feed: Double) throws -> Bool {
+        try settlePenOffset()
         do {
             try ask(Self.penJog(to: z, feed: feed), timeout: 5)
         } catch GRBLClientError.rejected(_, let reply) where GRBLCodes.number(in: reply) == 15 {

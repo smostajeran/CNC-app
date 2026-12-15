@@ -8,6 +8,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 
 - [Product goal](docs/PRODUCT_GOAL.md)
 - [TA-4 hardware](docs/hardware/bachin-ta4.md)
+- [Bachin 3C TA4 (Grbl_ESP32, swapped rails)](docs/hardware/bachin-3c-ta4.md)
 - [GRBL probe log](docs/hardware/grbl-probe.md)
 
 ## Project layout

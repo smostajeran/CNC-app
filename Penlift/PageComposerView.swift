@@ -71,22 +71,22 @@ struct PageComposerView: View {
                         // Map legacy ISO A4 ids to the bed-safe preset so the menu selection is valid.
                         let id = model.page.format.id
                         if id == PageFormat.a4Landscape.id || id == PageFormat.a4Portrait.id {
-                            return PageFormat.a4OnTA4Bed.id
+                            return (PageFormat.bedSafeA4(on: model.machine) ?? .a4OnTA4Bed).id
                         }
                         return id
                     },
                     set: { id in
-                        if let format = PageFormat.presets.first(where: { $0.id == id }) {
+                        if let format = PageFormat.presets(for: model.machine).first(where: { $0.id == id }) {
                             model.setPageFormat(format)
                         }
                     }
                 )) {
-                    ForEach(PageFormat.presets.filter { $0.fits(on: model.machine) }) { format in
+                    ForEach(PageFormat.presets(for: model.machine)) { format in
                         Text("\(format.name) (\(Int(format.widthMm))×\(Int(format.heightMm)))")
                             .tag(format.id)
                     }
                 }
-                Text("TA-4 bed is \(Int(model.machine.travelX))×\(Int(model.machine.travelY)) mm. A4 landscape here is 297×200 (ISO 297×210 does not fit).")
+                Text("The bed is \(Int(model.machine.travelX))×\(Int(model.machine.travelY)) mm. A4 landscape here is 297×\(Int((PageFormat.bedSafeA4(on: model.machine) ?? .a4OnTA4Bed).heightMm)) (ISO 297×210 does not fit).")
                     .font(.caption2)
                     .foregroundStyle(Theme.inkMuted)
 

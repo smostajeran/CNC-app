@@ -687,7 +687,7 @@ private struct StudioPaperPanel: View {
     @EnvironmentObject private var model: AppModel
 
     private var formats: [PageFormat] {
-        var list = PageFormat.presets.filter { $0.fits(on: model.machine) }
+        var list = PageFormat.presets(for: model.machine)
         if !list.contains(model.page.format) { list.insert(model.page.format, at: 0) }
         return list
     }

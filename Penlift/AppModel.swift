@@ -21,6 +21,7 @@ final class AppModel: ObservableObject {
         // The link exchanges X and Y for a plotter whose rails are the other way round.
         didSet {
             if oldValue.axesSwapped != machine.axesSwapped { client.axisSwap = machine.axesSwapped }
+            if oldValue.penWorkOffsetZ != machine.penWorkOffsetZ { client.penWorkOffsetZ = machine.penWorkOffsetZ }
         }
     }
     @Published var jogStep: Double = 10
@@ -254,6 +255,7 @@ final class AppModel: ObservableObject {
             machine = saved
         }
         client.axisSwap = machine.axesSwapped
+        client.penWorkOffsetZ = machine.penWorkOffsetZ
         recentJobs = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
         selectedPort = UserDefaults.standard.string(forKey: Self.portKey)
         let baud = UserDefaults.standard.integer(forKey: Self.baudKey)
@@ -833,6 +835,7 @@ final class AppModel: ObservableObject {
                         self.machine.homingForcesOrigin = forcesOrigin
                     }
                     if let info, !info.isEmpty { self.machine.buildInfo = info }
+                    if let info { self.adoptFirmwareHabits(buildInfo: info) }
                     self.controllerSettingsConfirmed(settings)
                     self.console.append("--- Settings refreshed (no soft-reset) ---")
                     // The plotter's own word on where it lets the head go, once per change.
@@ -847,6 +850,43 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Grbl_ESP32 (the Bachin 3C TA4's firmware) never lets the pen lift rise above the
+    /// height it had at switch-on while its soft limits are on. A plotter not set up yet
+    /// then counts pen heights down from that height: pen up there, pen down below it.
+    /// A finished setup is left as it is; Advanced has the switch.
+    private func adoptFirmwareHabits(buildInfo: String) {
+        guard GRBLProbeResult.isGrblESP32(buildInfo: buildInfo),
+              !machine.penUpAtPowerOn, !machine.commissioningComplete
+        else { return }
+        machine.penUpAtPowerOn = true
+        persistMachine()
+        console.append(String(
+            format: "--- Grbl_ESP32: the pen is up at switch-on, and goes %.1f mm down from there to draw ---",
+            machine.penUpZ - machine.penDownZ
+        ))
+    }
+
+    /// Switches between counting pen heights up from the switch-on height (pen down
+    /// there) and down from it (pen up there). The plotter's offset follows before the
+    /// next pen move.
+    func setPenUpAtPowerOn(_ on: Bool) {
+        guard on != machine.penUpAtPowerOn else { return }
+        if let running = controllerTask {
+            lastError = "Still busy: \(running.lowercased()). Try again when it has finished."
+            return
+        }
+        guard !isBusyBlockingJob else {
+            lastError = "A plot is running. Wait until it has finished."
+            return
+        }
+        machine.penUpAtPowerOn = on
+        persistMachine()
+        frameGate.invalidate()
+        calibrationNote = on
+            ? "Pen up is now the height the pen lift had at switch-on, and pen down is below it. Seat the pen again with Pen down."
+            : "Pen down is now the height the pen lift had at switch-on, and pen up is above it. Seat the pen again with Pen down."
     }
 
     /// The plotter reported these settings itself; the profile follows them.
@@ -1441,6 +1481,7 @@ final class AppModel: ObservableObject {
                     if let forcesOrigin = result.homingForcesOrigin {
                         self.machine.homingForcesOrigin = forcesOrigin
                     }
+                    self.adoptFirmwareHabits(buildInfo: result.buildInfo)
                     self.lastProbeBanner = result.banner
                     self.firmwareAssessment = FirmwareAssessment.assess(
                         buildInfo: result.buildInfo,
@@ -1608,7 +1649,7 @@ final class AppModel: ObservableObject {
 
     var suggestedLandscapeFormat: PageFormat? {
         guard !pageFitsBed else { return nil }
-        let candidates = PageFormat.presets.filter { $0.fits(on: machine) }
+        let candidates = PageFormat.presets(for: machine)
         // Prefer same-family landscape when it fits; otherwise first bed-safe preset.
         let base = page.format.id
             .replacingOccurrences(of: "-portrait", with: "")
@@ -1616,7 +1657,7 @@ final class AppModel: ObservableObject {
         if let match = candidates.first(where: { $0.id == base + "-landscape" }) {
             return match
         }
-        if let a4 = candidates.first(where: { $0.id == "a4-on-ta4" }) {
+        if let a4 = candidates.first(where: { $0.id.hasPrefix("a4-on-ta4") }) {
             return a4
         }
         if let a5 = candidates.first(where: { $0.id == "a5-landscape" }) {
@@ -1709,8 +1750,12 @@ final class AppModel: ObservableObject {
             let isoPortrait = abs(format.widthMm - 210) < 0.6 && abs(format.heightMm - 297) < 0.6
             if isoLandscape || isoPortrait || format.id == PageFormat.a4Landscape.id
                 || format.id == PageFormat.a4Portrait.id {
-                format = .a4OnTA4Bed
-                calibrationNote = "Using A4 landscape 297×200 mm — full ISO A4 (297×210) is taller than the TA-4 bed."
+                let a4 = PageFormat.bedSafeA4(on: machine) ?? .a4OnTA4Bed
+                format = a4
+                calibrationNote = String(
+                    format: "Using A4 landscape 297×%.0f mm — full ISO A4 (297×210) is taller than the bed.",
+                    a4.heightMm
+                )
             } else {
                 lastError = String(
                     format: "“%@” (%.0f×%.0f mm) does not fit the %.0f×%.0f mm bed.",

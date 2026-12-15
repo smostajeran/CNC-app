@@ -77,6 +77,10 @@ struct AdvancedView: View {
                                 get: { model.machine.axesSwapped },
                                 set: { model.setRailsSwapped($0) }
                             ))
+                            Toggle("Pen is up at switch-on (draws below that height)", isOn: Binding(
+                                get: { model.machine.penUpAtPowerOn },
+                                set: { model.setPenUpAtPowerOn($0) }
+                            ))
                         }
                         .disabled(model.controllerTask != nil)
                         ControllerFeedback(showsErrors: false)

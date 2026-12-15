@@ -37,6 +37,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         case dwell(Double)
         case programEnd
         case workOffset(x: Double?, y: Double?, z: Double?)
+        /// `G10 L2 P1`: the offset itself, not the position it makes.
+        case setWorkOffset(x: Double?, y: Double?, z: Double?)
     }
 
     private let lock = NSLock()
@@ -148,6 +150,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
 
     public func setting(_ name: String) -> Double? { locked { _settings[name] } }
     public func set(_ name: String, _ value: Double) { locked { _settings[name] = value } }
+    /// Sets the stored work offset (G54), as other software may have left it.
+    public func setWorkOffset(_ value: SIMD3<Double>) { locked { offset = value; wcoCounter = 0 } }
     public func putInAlarm() { locked { state = .alarm } }
 
     /// Holds the plotter as a feed hold would.
@@ -266,6 +270,12 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             if let x { offset.x = position.x - x }
             if let y { offset.y = position.y - y }
             if let z { offset.z = position.z - z }
+            wcoCounter = 0
+            say("ok")
+        case .setWorkOffset(let x, let y, let z):
+            if let x { offset.x = x }
+            if let y { offset.y = y }
+            if let z { offset.z = z }
             wcoCounter = 0
             say("ok")
         }
@@ -407,6 +417,16 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             guard idleOrAlarm else { say("error:8"); return }
             guard (_settings["$22"] ?? 0) >= 1 else { say("error:5"); return }
             home()
+        } else if line == "$#" {
+            guard idleOrAlarm else { say("error:8"); return }
+            let g54 = String(format: "%.3f,%.3f,%.3f", offset.x, offset.y, offset.z)
+            say("[G54:\(g54)]")
+            for name in ["G55", "G56", "G57", "G58", "G59", "G28", "G30", "G92"] {
+                say("[\(name):0.000,0.000,0.000]")
+            }
+            say("[TLO:0.000]")
+            say("[PRB:0.000,0.000,0.000:0]")
+            say("ok")
         } else if line == "$I" {
             guard idleOrAlarm else { say("error:8"); return }
             say("[VER:1.1h.20190825:]")
@@ -538,8 +558,8 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             }
         }
         if isOffset {
-            guard l == 20, p == 1 else { say("error:20"); return }
-            sync = .workOffset(x: x, y: y, z: z)
+            guard l == 20 || l == 2, p == 1 else { say("error:20"); return }
+            sync = l == 20 ? .workOffset(x: x, y: y, z: z) : .setWorkOffset(x: x, y: y, z: z)
             return
         }
         if case .dwell = pending {
