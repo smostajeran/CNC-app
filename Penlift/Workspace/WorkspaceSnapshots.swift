@@ -21,6 +21,8 @@ enum WorkspaceSnapshots {
             return false
         }
         var ok = true
+        // Every screen drawn here is also read the way an assistive app reads it.
+        ScreenReading.switchOn()
         for fixture in WorkspaceFixtures.all + WorkspaceFixtures.studio {
             let model = fixture.build()
             ok = await write(model, "\(fixture.name)-1100x772", reference, directory) && ok
@@ -69,6 +71,7 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if calibration.isEmpty { print("calibration rehearsal passed") }
+        print("screen reader pass read \(ScreenReading.answers) answers on \(ScreenReading.screens) screens")
         return ok
     }
 
@@ -87,6 +90,7 @@ enum WorkspaceSnapshots {
         )
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
+        ScreenReading.attach(host)
         host.layoutSubtreeIfNeeded()
         // Let SwiftUI finish its first layout and draw pass.
         try? await Task.sleep(nanoseconds: 250_000_000)
@@ -98,6 +102,7 @@ enum WorkspaceSnapshots {
         do {
             try png.write(to: directory.appendingPathComponent("\(name).png"))
             print("snapshot \(name).png")
+            ScreenReading.read(host, screen: name)
             return true
         } catch {
             FileHandle.standardError.write(Data("Cannot write \(name).png: \(error)\n".utf8))

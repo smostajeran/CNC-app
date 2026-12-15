@@ -99,6 +99,10 @@ private struct GeneratePanelBody: View {
         } else if session.hasSignInTool == false {
             label("Sign in with Claude")
             small("Signing in uses Anthropic’s ant tool, which is not on this Mac yet. Install it in Terminal:")
+            // No accessibilityLabel here. On macOS 27.2 a selectable Text with its own
+            // label, inside a ScrollView, answers an assistive app by asking itself for
+            // that label without end, and the app dies of a stack overflow. VoiceOver
+            // reads the command itself, straight after the sentence above.
             Text(ClaudeAccounts.installCommand)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(WS.ink)
@@ -108,7 +112,6 @@ private struct GeneratePanelBody: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.white))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(WS.mist, lineWidth: 1))
-                .accessibilityLabel("Install command: \(ClaudeAccounts.installCommand)")
             Button("Check again") { session.lookForSignInTool() }
                 .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 34, expands: true))
         } else {

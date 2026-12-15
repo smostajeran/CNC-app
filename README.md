@@ -140,7 +140,7 @@ Each pen has a colour and a tip width as well as its speed and pressure, set und
 
 Manual console/jog/probe stay locked while a job owns the serial port.
 
-`Penlift --render-snapshots <directory>` draws the workspace screens from fixture state to PNG files and exits, without opening a port. CI uploads them as the `workspace-snapshots` artifact.
+`Penlift --render-snapshots <directory>` draws the workspace screens from fixture state to PNG files and exits, without opening a port. CI uploads them as the `workspace-snapshots` artifact. The same run reads every screen the way VoiceOver and other assistive apps do, and ends with exit code 70, naming the screen and the view, if reading one crashes the app.
 
 ### Page composer quick start
 
