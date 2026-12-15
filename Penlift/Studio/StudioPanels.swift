@@ -99,7 +99,7 @@ struct StudioArtShape: Shape {
     }
 }
 
-private struct PanelHeading: View {
+struct PanelHeading: View {
     let title: String
     var detail: String?
 
@@ -126,6 +126,7 @@ struct StudioPanelContent: View {
     var body: some View {
         switch model.studioPanel {
         case .templates: StudioTemplatesPanel()
+        case .generate: StudioGeneratePanel()
         case .text: StudioTextPanel()
         case .graphics: StudioGraphicsPanel()
         case .draw: StudioDrawPanel()

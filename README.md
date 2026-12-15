@@ -10,6 +10,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 - [TA-4 hardware](docs/hardware/bachin-ta4.md)
 - [Bachin 3C TA4 (Grbl_ESP32, swapped rails)](docs/hardware/bachin-3c-ta4.md)
 - [GRBL probe log](docs/hardware/grbl-probe.md)
+- [Pens and Generate](docs/pens-and-generate.md)
 
 ## Project layout
 
@@ -71,6 +72,7 @@ For making something to plot without a drawing program or an SVG file. **Prepare
 | Panel | What it adds |
 |---|---|
 | **Templates** | Thank-you card, birthday card, invitation, save the date, envelope, place card, gift tag, sign, note, certificate and menu. Each sets the paper size and lays out text and graphics to edit. |
+| **Generate** | Describe a drawing and Claude draws it in pen lines: blueprint, patent drawing, floor plan or line art, split across the page's pens. Uses your own Claude Console account, by sign-in or API key, and is charged to it. See [Pens and Generate](docs/pens-and-generate.md). |
 | **Text** | A heading, a line of text or handwriting, in 32 single-line letterings in four groups: 10 handwriting, 9 script, 4 print and 9 classic. Change the words, the lettering, the letter height and the alignment. |
 | **Graphics** | Shapes, nature, celebration, frames and dividers, all drawn as pen lines. |
 | **Draw** | Freehand lines with a finger, Apple Pencil, mouse or trackpad. |
@@ -132,11 +134,13 @@ Rules the workspace enforces:
 - If the plotter stops answering mid-plot, the screen keeps the last reported progress, disables Resume, and sends nothing further.
 - Artwork position is measured from the paper origin. Where the paper origin sits on the bed is a separate setting, made by jogging the raised pen to the sheet corner.
 
+Each pen has a colour and a tip width as well as its speed and pressure, set under **Pen settings** in Prepare. Previews draw each line in its pen's colour and width, and a job with several pens pauses at each change and names the pen to load.
+
 **Device tools** in the sidebar: **Move & calibrate** (jog pad, Home X/Y, pen heights, and the step-by-step plotter setup) and **Advanced** (controller check, unlock, soft/factory reset, axis invert, console). The design studio, Compose and the ink canvas open from Prepare.
 
 Manual console/jog/probe stay locked while a job owns the serial port.
 
-`Penlift --render-snapshots <directory>` draws the workspace screens from fixture state to PNG files and exits, without opening a port. CI uploads them as the `workspace-snapshots` artifact.
+`Penlift --render-snapshots <directory>` draws the workspace screens from fixture state to PNG files and exits, without opening a port. CI uploads them as the `workspace-snapshots` artifact. The same run reads every screen the way VoiceOver and other assistive apps do, and ends with exit code 70, naming the screen and the view, if reading one crashes the app.
 
 ### Page composer quick start
 

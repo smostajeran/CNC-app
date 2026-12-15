@@ -688,4 +688,38 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(Workspace.connect(inputs).bar.detail, "Device not configured")
         XCTAssertEqual(Workspace.connect(inputs).checklist.map(\.isDone), [false, false, false])
     }
+
+    // MARK: Pen change
+
+    private func waitingForPen(label: String?) -> WorkspaceScreen {
+        var inputs = plotting { $0.streamerReported(.waitingForPenChange, progress: 0.4, now: 373) }
+        inputs.pauseLabel = label
+        return Workspace.plot(inputs)
+    }
+
+    func testPenChangeScreenNamesThePenToLoad() {
+        let screen = waitingForPen(label: "Fineliner 0.3 mm, black")
+        XCTAssertEqual(screen.id, "plot.penChange")
+        XCTAssertEqual(screen.title, "Load Fineliner 0.3 mm, black")
+        XCTAssertEqual(screen.callout?.title, "Job is waiting for Fineliner 0.3 mm, black")
+        XCTAssertEqual(screen.progress?.rows.first, InfoRow("Pen to load", "Fineliner 0.3 mm, black"))
+        XCTAssertEqual(screen.bar.button(.resumePlot)?.enabled, true)
+    }
+
+    func testPenChangeScreenNamesAColourFromAnImportedDrawing() {
+        XCTAssertEqual(waitingForPen(label: "#ff0000").title, "Load the red pen")
+    }
+
+    func testPenChangeScreenWithoutALabelStaysGeneric() {
+        let screen = waitingForPen(label: nil)
+        XCTAssertEqual(screen.title, "Change the pen")
+        XCTAssertEqual(screen.progress?.rows.count, 3)
+    }
+
+    func testPlainPauseDoesNotAskForAPen() {
+        let screen = waitingForPen(label: "Pause before Outline")
+        XCTAssertEqual(screen.title, "Paused before Outline")
+        XCTAssertEqual(screen.callout?.title, "Job is paused")
+        XCTAssertEqual(screen.bar.button(.resumePlot)?.title, "Continue plot")
+    }
 }

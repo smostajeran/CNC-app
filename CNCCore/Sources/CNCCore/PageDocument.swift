@@ -97,6 +97,10 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
     public var pauseAfter: Bool
     public var penDownZ: Double?
     public var penUpZ: Double?
+    /// Width of the line this pen leaves, in millimetres.
+    public var tipWidthMm: Double {
+        didSet { tipWidthMm = Self.clampedTip(tipWidthMm) }
+    }
     /// Instrument model for human pressure / velocity planning.
     public var writingInstrument: WritingInstrument
     /// When true, Compose runs the handwriting pressure/velocity pipeline on this layer’s paths.
@@ -116,6 +120,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pauseAfter: Bool = false,
         penDownZ: Double? = nil,
         penUpZ: Double? = nil,
+        tipWidthMm: Double = PenPreset.defaultTipWidthMm,
         writingInstrument: WritingInstrument = .ballpoint,
         handwritingMotion: Bool = true,
         handwritingGeometryVariation: Bool = false
@@ -131,6 +136,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         self.pauseAfter = pauseAfter
         self.penDownZ = penDownZ
         self.penUpZ = penUpZ
+        self.tipWidthMm = Self.clampedTip(tipWidthMm)
         self.writingInstrument = writingInstrument
         self.handwritingMotion = handwritingMotion
         self.handwritingGeometryVariation = handwritingGeometryVariation
@@ -141,6 +147,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         colorHex: "#111111",
         pressure: 0.45,
         drawFeed: 1_800,
+        tipWidthMm: 0.3,
         writingInstrument: .gel
     )
     public static let fountain = PenPreset(
@@ -149,6 +156,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pressure: 0.22,
         drawFeed: 900,
         liftDelayMs: 40,
+        tipWidthMm: 0.6,
         writingInstrument: .fountain
     )
     public static let marker = PenPreset(
@@ -157,6 +165,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pressure: 0.20,
         drawFeed: 1_100,
         passes: 1,
+        tipWidthMm: 1.0,
         writingInstrument: .marker
     )
     public static let ballpoint = PenPreset(
@@ -170,7 +179,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, colorHex, pressure, drawFeed, liftDelayMs, passes
-        case pauseBefore, pauseAfter, penDownZ, penUpZ
+        case pauseBefore, pauseAfter, penDownZ, penUpZ, tipWidthMm
         case writingInstrument, handwritingMotion, handwritingGeometryVariation
     }
 
@@ -187,6 +196,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         pauseAfter = try c.decodeIfPresent(Bool.self, forKey: .pauseAfter) ?? false
         penDownZ = try c.decodeIfPresent(Double.self, forKey: .penDownZ)
         penUpZ = try c.decodeIfPresent(Double.self, forKey: .penUpZ)
+        tipWidthMm = Self.clampedTip(try c.decodeIfPresent(Double.self, forKey: .tipWidthMm) ?? Self.defaultTipWidthMm)
         writingInstrument = try c.decodeIfPresent(WritingInstrument.self, forKey: .writingInstrument) ?? .ballpoint
         handwritingMotion = try c.decodeIfPresent(Bool.self, forKey: .handwritingMotion) ?? true
         handwritingGeometryVariation = try c.decodeIfPresent(Bool.self, forKey: .handwritingGeometryVariation) ?? false

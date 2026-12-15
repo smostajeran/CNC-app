@@ -3,13 +3,14 @@ import Foundation
 
 /// The design studio's panels.
 enum StudioPanel: String, CaseIterable, Identifiable {
-    case templates, text, graphics, draw, picture, page
+    case templates, generate, text, graphics, draw, picture, page
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .templates: return "Templates"
+        case .generate: return "Generate"
         case .text: return "Text"
         case .graphics: return "Graphics"
         case .draw: return "Draw"
@@ -21,6 +22,7 @@ enum StudioPanel: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .templates: return "rectangle.3.group"
+        case .generate: return "sparkles"
         case .text: return "textformat"
         case .graphics: return "star"
         case .draw: return "scribble"
@@ -195,6 +197,23 @@ extension AppModel {
         studioInsert(DesignStudio.artworkElement(artwork, name: name, on: page, layerID: studioLayerID))
     }
 
+    /// Puts the generated drawing on the page, one item for each pen on that pen's
+    /// layer, as a single step to undo.
+    func studioPlaceGenerated() {
+        guard studioEditable, let design = generate.design else { return }
+        let elements = DesignStudio.generatedElements(
+            design, name: generate.placedName, on: page, layerIDs: generate.layerIDs
+        )
+        guard !elements.isEmpty else { return }
+        studioFlush()
+        checkpointDocument()
+        studioReplaceFileArtwork()
+        page.elements.append(contentsOf: elements)
+        selectElement(elements[0].id)
+        studioRecompose()
+        generate.placed()
+    }
+
     /// Adds a freehand stroke, given in paper millimetres. Strokes drawn one after
     /// another join one drawing, so it moves and resizes as a whole.
     func studioAddStroke(_ points: [PlotPoint]) {
@@ -279,6 +298,21 @@ extension AppModel {
         checkpointDocument()
         page.elements[index] = element
         studioRecompose()
+    }
+
+    /// Draws the selected item with another pen.
+    func studioMoveSelection(toLayer layerID: UUID) {
+        guard page.layers.contains(where: { $0.id == layerID }) else { return }
+        studioChangeSelection { $0.layerID = layerID }
+        selectedLayerID = layerID
+    }
+
+    /// Adds a pen and draws the selected item with it.
+    func studioMoveSelectionToNewPen() {
+        guard studioEditable, studioSelection != nil else { return }
+        studioFlush()
+        addPenLayer()
+        if let id = selectedLayerID { studioMoveSelection(toLayer: id) }
     }
 
     func studioDuplicateSelection() {

@@ -1,0 +1,70 @@
+# Pens and Generate
+
+Two additions to Prepare and the design studio: pens that know their tip and colour, and a panel that asks Claude for a drawing.
+
+## Pens
+
+Each pen on the page has a name, a colour and a tip width, alongside its speed, passes, pressure and lift delay.
+
+- **Where:** Prepare, under **Pen settings**. The colour is a row of ink swatches; the tip is a width in millimetres with common sizes from 0.1 to 1.0 mm. **Add pen** adds one there.
+- **Previews** draw every line in its pen's colour, at its tip width to scale. A 0.7 mm marker looks broader than a 0.3 mm fineliner on the sheet, as it will on paper.
+- **Pen changes:** a job that uses more than one pen pauses between them. The pause names the pen to load, for example *Load Fineliner 0.3 mm, blue*, and shows its colour and line.
+- **In the studio**, the bar under the paper has a pen menu for the selected item.
+
+Limits:
+
+- The tip width is for the preview and for Generate. It does not change the path: lines are not offset or thinned to allow for a broad tip, and filled shapes are still drawn as outlines.
+- The plotter cannot change pens by itself. Every pen change is a pause and a pen swapped by hand.
+- A pen's colour is a name and a swatch for people. The plotter draws with whatever pen is in the holder.
+
+## Generate
+
+**Design studio → Generate.** Say what to draw, pick a style, and Claude draws it as pen lines for the paper and pens on the page.
+
+| Style | What comes back |
+|---|---|
+| **Blueprint** | Views of the object with dimension lines, centre lines, a border and a title block. |
+| **Patent drawing** | Numbered parts with leader lines and FIG. captions. |
+| **Floor plan** | Walls, doors, room names and a scale bar. |
+| **Line art** | A single-line illustration. |
+
+The request carries the idea, the style, the drawing area inside the page margin, and the pens: their names, tip widths and colours. With two or more pens the broadest is given the outlines, border and title, and the finest the dimension lines, hatching and lettering.
+
+Claude plans before it draws. While it does, the panel shows the latest line of its thinking and how long the wait has been, and **Cancel** stops it. If the planning uses up the whole reply, the panel says so and nothing is drawn; a simpler idea is quicker to plan.
+
+While the reply arrives, the lines appear on the paper. When it is done the panel shows the line length, the plot time and the pen changes, and offers:
+
+- **Place on page** adds the drawing, one item for each pen on that pen's layer. From there it is moved, resized, checked, framed and plotted like any other artwork. One Undo takes it off again.
+- **Change it** asks for a change to the drawing on show, such as *add dimension lines*.
+- **Try again** draws the same idea afresh. **New idea** goes back to the start.
+
+### Connecting to Claude
+
+Generate uses your own Claude Console account. There are two ways to connect, and either one is enough.
+
+**Sign in with Claude** (Mac). Opens the browser to sign in to the Claude Console; there is no key to copy. The sign-in is kept by `ant`, Anthropic's command-line tool, which has to be installed first:
+
+```bash
+brew install anthropics/tap/ant
+```
+
+Penlift starts `ant auth login` when you press the button, and before each request asks `ant` for a short-lived token. It does not read `ant`'s files and stores no token. **Use a key instead** stops Penlift using the sign-in; it does not sign `ant` out, because other tools on the Mac may share it.
+
+Claude Code uses the same sign-in when its own login is missing. If Claude Code warns that its login is expiring or has ended, run `/login` there first, or it may switch to this sign-in and bill the Console organization.
+
+**API key** (Mac, iPad and iPhone). Create a key at [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) and paste it into the panel. It is kept in the device's keychain, read only when a request is sent, and sent only to Anthropic. **Remove key** deletes it.
+
+Either way:
+
+- Each drawing, change and retry is a request to Anthropic, charged to the Console account's API credit. A claude.ai chat plan does not pay for it by itself. Some plans include monthly API credit that can be claimed; see [API credits for subscribers](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers).
+- Requests go to `api.anthropic.com` and nowhere else. They contain the idea, the style, the paper size and the pen list; a change request also contains the drawing being changed. Nothing about the plotter, the file or the person is sent.
+- The model is `claude-opus-5-5`. If it declines a request, Anthropic's server-side fallback may answer with another Claude model.
+
+Limits:
+
+- These are drawings in the style of a blueprint, not engineering drawings. Dimensions and scales are decoration and are not measured from anything.
+- Quality varies from one request to the next. Lettering is drawn in a single-line font and can crowd on a small sheet.
+- Outlines only: no filled or shaded areas. Hatching is drawn as separate lines.
+- A very detailed drawing can run out of room before it is finished. The panel says so and shows what was drawn.
+- Signing in needs a Mac with `ant` installed. On iPad and iPhone only the key works.
+- The panel and the sign-in are tested against scripted replies and a scripted sign-in. As of this writing **no request has been sent to Anthropic and no sign-in has been run** from Penlift, and no generated drawing has been plotted.

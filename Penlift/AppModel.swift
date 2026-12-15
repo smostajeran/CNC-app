@@ -141,6 +141,8 @@ final class AppModel: ObservableObject {
     @Published var removedArtwork: RemovedArtwork?
     /// The design studio's open panel.
     @Published var studioPanel: StudioPanel = .templates
+    /// The Generate panel's conversation with Claude and the drawing it is holding.
+    let generate = GenerateSession()
     /// A drag on the studio's paper draws a line instead of moving what is under it.
     @Published var studioDrawingActive = false
     /// The freehand drawing that new strokes join until another one is started.
@@ -178,6 +180,11 @@ final class AppModel: ObservableObject {
     @Published var runPreviewJob: PlotJob?
     @Published var confirmHomeXY = false
     var runLineCount = 0
+    /// The label of each pause in the running job, in order, and how many have been reached.
+    var runPauseLabels: [String?] = []
+    var runPausesReached = 0
+    /// The pause the job is waiting at: the pen to load, or a plain pause.
+    @Published var pauseLabel: String?
     var plotSignature = ""
     var frameSignatureInFlight: String?
     var linkWatchdog = LinkWatchdog()
@@ -277,8 +284,9 @@ final class AppModel: ObservableObject {
                 if let self, self.console.count > 400 {
                     self.console.removeFirst(self.console.count - 400)
                 }
-                if line.contains("PEN CHANGE") || line.hasPrefix("M0") {
-                    self?.penChangeMessage = "Pen change pause — swap pen, then Resume"
+                if let self, self.penChangeMessage == nil,
+                   line.contains("PEN CHANGE") || line.hasPrefix("M0") {
+                    self.penChangeMessage = PenChangeNote.instruction(for: nil)
                 }
             }
         }
@@ -371,7 +379,12 @@ final class AppModel: ObservableObject {
         }
         runner.onPenChange = { [weak self] in
             Task { @MainActor in
-                self?.penChangeMessage = "Pen change pause — swap pen, then Resume"
+                guard let self else { return }
+                let label = self.runPausesReached < self.runPauseLabels.count
+                    ? self.runPauseLabels[self.runPausesReached] : nil
+                self.runPausesReached += 1
+                self.pauseLabel = label
+                self.penChangeMessage = PenChangeNote.instruction(for: label)
             }
         }
         refreshPorts()
@@ -2187,13 +2200,22 @@ final class AppModel: ObservableObject {
         recomposePage()
     }
 
+    /// Adds a pen in an ink colour not yet on the page and selects it, so what is
+    /// added next is drawn with it.
     func addPenLayer() {
         checkpointDocument()
         let n = page.layers.count + 1
-        let pens = PenPreset.library
-        let pen = pens[(n - 1) % pens.count]
-        let id = page.addLayer(named: "Pen \(n)", pen: pen)
+        let id = page.addLayer(named: "Pen \(n)", pen: page.nextPen())
         selectedLayerID = id
+        recomposePage()
+    }
+
+    /// Removes a pen nothing is drawn with.
+    func removePenLayer(_ id: UUID) {
+        guard page.canRemoveLayer(id) else { return }
+        checkpointDocument()
+        page.removeLayer(id)
+        if selectedLayerID == id { selectedLayerID = page.penLayers.first?.id }
         recomposePage()
     }
 
@@ -2781,6 +2803,9 @@ final class AppModel: ObservableObject {
         // Soft preflight warnings may be allowed; text overflow never is.
         penChangeMessage = nil
         runner.loadGCode(gcode)
+        runPauseLabels = PenChangeNote.labels(in: gcode)
+        runPausesReached = 0
+        pauseLabel = nil
         runner.penLiftFeed = machine.penLiftFeed
         let id = UUID()
         let checkedSignature = plotSignature
@@ -2825,6 +2850,7 @@ final class AppModel: ObservableObject {
     func resumeJob() {
         if streamState == .waitingForPenChange {
             penChangeMessage = nil
+            pauseLabel = nil
         }
         runner.resume()
     }

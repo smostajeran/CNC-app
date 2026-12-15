@@ -21,6 +21,8 @@ enum WorkspaceSnapshots {
             return false
         }
         var ok = true
+        // Every screen drawn here is also read the way an assistive app reads it.
+        ScreenReading.switchOn()
         for fixture in WorkspaceFixtures.all + WorkspaceFixtures.studio {
             let model = fixture.build()
             ok = await write(model, "\(fixture.name)-1100x772", reference, directory) && ok
@@ -42,6 +44,17 @@ enum WorkspaceSnapshots {
         if removal.isEmpty { print("artwork removal rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
 
+        // Generate, driven against scripted replies: no key is read and nothing is sent.
+        let generated = WorkspaceFixtures.generateStudio(key: nil) { _, _ in }
+        let generate = await GenerateRehearsal.run(on: generated)
+        for failure in generate {
+            FileHandle.standardError.write(Data("Generate rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if generate.isEmpty { print("generate rehearsal passed") }
+        generated.openStudio(.generate)
+        ok = await write(generated, "s14-generate-placed-1100x772", reference, directory) && ok
+
         // The plotter setup, drawn at moments of its rehearsal against the simulated plotter.
         var setupDrawn = true
         let calibration = await CalibrationRehearsal.run { moment, model in
@@ -58,6 +71,7 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if calibration.isEmpty { print("calibration rehearsal passed") }
+        print("screen reader pass read \(ScreenReading.answers) answers on \(ScreenReading.screens) screens")
         return ok
     }
 
@@ -76,6 +90,7 @@ enum WorkspaceSnapshots {
         )
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
+        ScreenReading.attach(host)
         host.layoutSubtreeIfNeeded()
         // Let SwiftUI finish its first layout and draw pass.
         try? await Task.sleep(nanoseconds: 250_000_000)
@@ -87,6 +102,7 @@ enum WorkspaceSnapshots {
         do {
             try png.write(to: directory.appendingPathComponent("\(name).png"))
             print("snapshot \(name).png")
+            ScreenReading.read(host, screen: name)
             return true
         } catch {
             FileHandle.standardError.write(Data("Cannot write \(name).png: \(error)\n".utf8))
