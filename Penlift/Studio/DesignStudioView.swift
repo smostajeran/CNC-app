@@ -176,7 +176,9 @@ private struct StudioSelectionBar: View {
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .fixedSize()
         .font(WS.font(11, .medium))
         .foregroundColor(WS.ink)

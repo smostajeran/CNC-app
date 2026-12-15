@@ -50,6 +50,12 @@ enum WorkspaceFixtures {
             model.prepareTool = .penLayer
             return model
         },
+        Fixture(name: "p07-two-pens") {
+            let model = twoPenDesign()
+            model.useStudioDesign()
+            model.prepareTool = .penLayer
+            return model
+        },
         Fixture(name: "rB-artwork-outside-paper") {
             let model = withArtwork(connected(base()))
             model.setPlacementPosition(x: 215)
@@ -65,6 +71,13 @@ enum WorkspaceFixtures {
         },
         Fixture(name: "m06-in-progress", small: true) { plotting(progress: 0.42) },
         Fixture(name: "m07-paused") { paused() },
+        Fixture(name: "m09-pen-change") {
+            let model = plotting(progress: 0.42)
+            mutateRun(model) { $0.streamerReported(.waitingForPenChange, progress: 0.42, now: AppModel.now()) }
+            model.status.state = "Hold:0"
+            model.pauseLabel = "Fineliner 0.3 mm, blue"
+            return model
+        },
         Fixture(name: "rD-stop-confirmation", small: true) {
             let model = paused()
             model.showStopConfirmation = true
@@ -184,6 +197,11 @@ enum WorkspaceFixtures {
             model.studioShow(.picture)
             return model
         },
+        Fixture(name: "s09-studio-two-pens") {
+            let model = twoPenDesign()
+            model.studioShow(.text)
+            return model
+        },
         Fixture(name: "s06-studio-paper") {
             let model = studioDesign("place-card")
             model.studioShow(.page)
@@ -201,6 +219,25 @@ enum WorkspaceFixtures {
             model,
             StudioRehearsal.run(on: model) + StudioRehearsal.picture() + StudioRehearsal.letterings()
         )
+    }
+
+    /// The thank-you card with its heading on a second, broader pen.
+    static func twoPenDesign() -> AppModel {
+        let model = studioDesign("thank-you")
+        if let heading = model.studioElements.first(where: {
+            if case .textBox = $0.kind { return true }
+            return false
+        }) {
+            model.studioSelect(heading.id)
+            model.studioMoveSelectionToNewPen()
+            if let id = model.selectedLayerID {
+                model.updateLayer(id) {
+                    $0.pen.name = "Marker"
+                    $0.pen.tipWidthMm = 0.7
+                }
+            }
+        }
+        return model
     }
 
     private static func studioDesign(_ templateID: String) -> AppModel {

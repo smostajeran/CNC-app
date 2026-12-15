@@ -41,7 +41,7 @@ struct PenSwatchPicker: View {
             Text("Ink colour")
                 .font(WS.font(11, .medium))
                 .foregroundColor(WS.steel)
-            HStack(spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 24, maximum: 28), spacing: 6)], alignment: .leading, spacing: 6) {
                 ForEach(PenPreset.inkPalette, id: \.hex) { ink in
                     Button {
                         pick(ink.hex)

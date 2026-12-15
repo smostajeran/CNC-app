@@ -525,7 +525,7 @@ private struct PenLayerRow: View {
         HStack(spacing: 8) {
             PenSample(pen: layer.pen)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(layer.name) · \(layer.pen.summary)")
+                Text(layer.pen.summary)
                     .font(WS.font(12, .semibold))
                     .foregroundColor(WS.ink)
                     .lineLimit(1)
@@ -677,7 +677,7 @@ private struct PenLayerInspector: View {
                     } label: {
                         PenLayerRow(
                             layer: layer,
-                            detail: itemLabel(model.itemCount(inLayer: layer.id), selected: layer.id == active?.id),
+                            detail: "\(layer.name) · " + itemLabel(model.itemCount(inLayer: layer.id), selected: layer.id == active?.id),
                             selected: layer.id == active?.id
                         )
                     }
@@ -729,7 +729,7 @@ private struct PenLayerInspector: View {
     }
 
     private func itemLabel(_ count: Int, selected: Bool) -> String {
-        let items = count == 0 ? "Nothing drawn yet" : count == 1 ? "1 item" : "\(count) items"
+        let items = count == 0 ? "nothing drawn yet" : count == 1 ? "1 item" : "\(count) items"
         return selected ? "\(items) · selected" : items
     }
 
@@ -777,6 +777,7 @@ private struct PenNameField: View {
 }
 
 private struct RunStatusInspector: View {
+    @EnvironmentObject private var model: AppModel
     let screen: WorkspaceScreen
 
     var body: some View {
@@ -810,6 +811,19 @@ private struct RunStatusInspector: View {
             VStack(spacing: 12) {
                 ForEach(panel.rows) { row in
                     InfoRowView(label: row.label, value: row.value)
+                    // The pen being asked for, drawn as it draws, so it is easy to pick out.
+                    if row.label == "Pen to load",
+                       let pen = model.page.layers.first(where: { $0.pen.summary == row.value })?.pen {
+                        HStack(spacing: 8) {
+                            Spacer(minLength: 0)
+                            PenSample(pen: pen, scale: 6)
+                            Circle()
+                                .fill(Color(penHex: pen.colorHex))
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().strokeBorder(Color.black.opacity(0.15), lineWidth: 0.5))
+                        }
+                        .accessibilityHidden(true)
+                    }
                 }
             }
         } else {
