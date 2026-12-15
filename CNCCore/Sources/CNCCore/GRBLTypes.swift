@@ -202,9 +202,27 @@ public struct GRBLProbeResult: Equatable, Sendable {
     }
 
     /// Whether the firmware makes the homed corner machine zero (`HOMING_FORCE_SET_ORIGIN`,
-    /// option letter `Z`). Nil when the firmware did not list its options.
+    /// option letter `Z`). Nil when the firmware did not list its options, and for
+    /// Grbl_ESP32, whose options never say: there the first Home shows it.
     public var homingForcesOrigin: Bool? {
-        Self.options(inBuildInfo: buildInfo).map { $0.contains("Z") }
+        guard !Self.isGrblESP32(buildInfo: buildInfo) else { return nil }
+        return Self.options(inBuildInfo: buildInfo).map { $0.contains("Z") }
+    }
+
+    /// The firmware is Grbl_ESP32 (as on the Bachin 3C TA4), not GRBL on an AVR: it names
+    /// its machine definition in `$I`, or reports a version above GRBL's last, 1.1.
+    ///
+    /// Grbl_ESP32 puts home at its home position (`$X/Home/Mpos`, 0 unless changed) plus or
+    /// minus the pull-off, and lets an axis homed to its low end run from there up to its
+    /// travel. Its build options carry no `Z` for that.
+    public static func isGrblESP32(buildInfo text: String) -> Bool {
+        let lower = text.lowercased()
+        if lower.contains("[msg:using machine:") || lower.contains("grbl_esp32") { return true }
+        guard let start = text.range(of: "[VER:") else { return false }
+        let version = text[start.upperBound...].prefix { $0.isNumber || $0 == "." }
+        let parts = version.split(separator: ".").compactMap { Int($0) }
+        guard parts.count >= 2 else { return false }
+        return parts[0] > 1 || (parts[0] == 1 && parts[1] >= 2)
     }
 
     public static func parseSettings(_ text: String) -> [String: Double] {

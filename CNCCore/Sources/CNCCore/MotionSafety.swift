@@ -68,6 +68,24 @@ public enum MotionSafety {
         abs(mpos.x) < 0.005 && abs(mpos.y) < 0.005
     }
 
+    /// The same, for firmware that leaves the head a pull-off away from zero.
+    ///
+    /// Grbl_ESP32 puts home at its home position (0 unless changed) plus the pull-off when
+    /// an axis homes to its low end, and lets that axis run up to its travel, as a build
+    /// with `HOMING_FORCE_SET_ORIGIN` does. A stock GRBL build leaves such an axis near
+    /// minus its travel. So an axis that homes low and ends nearer zero than minus half its
+    /// travel counts up from home. An axis that homes high runs from minus its travel to
+    /// zero either way, and says nothing.
+    public static func homingForcesOrigin(homedMachinePosition mpos: SIMD3<Double>, profile: MachineProfile) -> Bool {
+        if homingForcesOrigin(homedMachinePosition: mpos) { return true }
+        let homedLow = [
+            (position: mpos.x, travel: profile.travelX, low: profile.homingDirInvertX),
+            (position: mpos.y, travel: profile.travelY, low: profile.homingDirInvertY),
+        ].filter(\.low)
+        guard !homedLow.isEmpty else { return false }
+        return homedLow.allSatisfy { $0.position > -$0.travel / 2 }
+    }
+
     public static func fits(_ bounds: PlotBounds, envelope: PlotBounds, margin: Double = 0.05) -> Bool {
         bounds.minX >= envelope.minX - margin
             && bounds.minY >= envelope.minY - margin

@@ -1241,7 +1241,7 @@ final class AppModel: ObservableObject {
         if fresh.sawMPos {
             // Where the plotter puts the head after homing shows which machine
             // positions its soft limits allow.
-            machine.homingForcesOrigin = MotionSafety.homingForcesOrigin(homedMachinePosition: fresh.mpos)
+            machine.homingForcesOrigin = MotionSafety.homingForcesOrigin(homedMachinePosition: fresh.mpos, profile: machine)
             persistMachine()
         }
         workZeroKnown = true
