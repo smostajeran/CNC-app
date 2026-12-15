@@ -23,6 +23,41 @@ final class ClaudeMessagesTests: XCTestCase {
         XCTAssertEqual(headers["Content-Type"], "application/json")
     }
 
+    func testASignInTokenGoesInTheAuthorizationHeaderAndNoKeyIsSent() {
+        let headers = ClaudeMessages.headers(.accessToken("  token-from-sign-in\n"))
+        XCTAssertEqual(headers["Authorization"], "Bearer token-from-sign-in")
+        XCTAssertNil(headers["x-api-key"])
+        XCTAssertEqual(headers["anthropic-version"], ClaudeMessages.headers(apiKey: key)["anthropic-version"])
+        XCTAssertEqual(headers["anthropic-beta"], ClaudeMessages.headers(apiKey: key)["anthropic-beta"])
+    }
+
+    func testAKeyCredentialSendsTheKeyHeaderAndNoAuthorization() {
+        let headers = ClaudeMessages.headers(.apiKey(key))
+        XCTAssertEqual(headers, ClaudeMessages.headers(apiKey: key))
+        XCTAssertNil(headers["Authorization"])
+    }
+
+    func testACredentialNamesItsSecretForRedaction() {
+        XCTAssertEqual(ClaudeCredential.apiKey(key).secret, key)
+        XCTAssertEqual(ClaudeCredential.accessToken("token-from-sign-in").secret, "token-from-sign-in")
+    }
+
+    func testWithASignInFailuresDoNotTalkAboutAKey() {
+        for failure in [ClaudeFailure.badKey, .noCredit, .rateLimited] {
+            let words = failure.explanation(signedIn: true)
+            XCTAssertFalse(words.lowercased().contains("key"), words)
+        }
+        XCTAssertTrue(ClaudeFailure.badKey.explanation(signedIn: true).contains("Sign in again"))
+        XCTAssertTrue(ClaudeFailure.noCredit.explanation(signedIn: true).contains("credit"))
+    }
+
+    func testWithAKeyFailuresReadAsTheyDid() {
+        for failure in [ClaudeFailure.badKey, .noCredit, .rateLimited, .overloaded, .refused, .tooLong, .offline] {
+            XCTAssertEqual(failure.explanation(signedIn: false), failure.errorDescription)
+        }
+        XCTAssertEqual(ClaudeFailure.overloaded.explanation(signedIn: true), ClaudeFailure.overloaded.errorDescription)
+    }
+
     func testHeadersTrimSpaceAroundAPastedKey() {
         XCTAssertEqual(ClaudeMessages.headers(apiKey: "  \(key)\n")["x-api-key"], key)
     }

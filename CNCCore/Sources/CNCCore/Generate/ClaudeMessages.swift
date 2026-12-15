@@ -16,6 +16,22 @@ public struct ClaudeTurn: Equatable, Sendable {
     }
 }
 
+/// What a request to Claude is paid with.
+public enum ClaudeCredential: Equatable, Sendable {
+    /// An API key from the Claude Console.
+    case apiKey(String)
+    /// A short-lived token from a Claude Console sign-in.
+    case accessToken(String)
+
+    /// The key or token itself, with any pasted space around it removed.
+    public var secret: String {
+        switch self {
+        case .apiKey(let value), .accessToken(let value):
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+}
+
 /// The request Generate sends to the Claude Messages API. Only what is needed to build
 /// it lives here; the app owns the network call and the key.
 public enum ClaudeMessages {
@@ -28,12 +44,23 @@ public enum ClaudeMessages {
     static let maxTokens = 64000
 
     public static func headers(apiKey: String) -> [String: String] {
-        [
+        headers(.apiKey(apiKey))
+    }
+
+    /// A key goes in its own header; a sign-in's token goes in `Authorization`.
+    public static func headers(_ credential: ClaudeCredential) -> [String: String] {
+        var headers = [
             "Content-Type": "application/json",
-            "x-api-key": apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
             "anthropic-version": apiVersion,
             "anthropic-beta": fallbackBeta,
         ]
+        switch credential {
+        case .apiKey:
+            headers["x-api-key"] = credential.secret
+        case .accessToken:
+            headers["Authorization"] = "Bearer \(credential.secret)"
+        }
+        return headers
     }
 
     /// The request body. The model always thinks before it answers and rejects sampling
@@ -152,6 +179,23 @@ public enum ClaudeFailure: Error, Equatable, Sendable, LocalizedError {
             }
             self = .other(String(text.prefix(240)))
         }
+    }
+
+    /// The failure in plain words. With a sign-in there is no key to talk about.
+    public func explanation(signedIn: Bool) -> String {
+        if signedIn {
+            switch self {
+            case .badKey:
+                return "Your Claude sign-in was not accepted. Sign in again."
+            case .noCredit:
+                return "The Claude Console account you signed in with has no API credit left. Add credit in the Console, then try again."
+            case .rateLimited:
+                return "Too many requests for this account just now. Wait a minute and try again."
+            default:
+                break
+            }
+        }
+        return errorDescription ?? "Something went wrong. Try again."
     }
 
     public var errorDescription: String? {
