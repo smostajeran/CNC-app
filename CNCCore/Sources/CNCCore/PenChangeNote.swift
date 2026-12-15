@@ -35,7 +35,7 @@ public enum PenChangeNote {
         return text.isEmpty ? nil : text
     }
 
-    private static func isPlainPause(_ label: String) -> Bool {
+    static func isPlainPause(_ label: String) -> Bool {
         label.lowercased().hasPrefix("pause ")
     }
 
@@ -57,5 +57,21 @@ public enum PenChangeNote {
             return "Paused \(label.dropFirst("pause ".count)). Resume when ready"
         }
         return "Change the pen, then Resume"
+    }
+}
+
+extension PlotJob {
+    /// The job cut at each change of pen: one part per pen, in plotting order.
+    /// A plain pause stays inside its part.
+    public func partsByPen() -> [PlotJob] {
+        var parts: [[PlotCommand]] = [[]]
+        for command in commands {
+            if case .penChange(let label) = command, !PenChangeNote.isPlainPause(label) {
+                parts.append([])
+            } else {
+                parts[parts.count - 1].append(command)
+            }
+        }
+        return parts.map { PlotJob(commands: $0) }
     }
 }

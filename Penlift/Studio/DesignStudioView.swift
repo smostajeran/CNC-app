@@ -123,6 +123,7 @@ private struct StudioSelectionBar: View {
                             .font(WS.font(11, .semibold))
                             .foregroundColor(WS.steel)
                             .padding(.trailing, 2)
+                        penMenu(for: selection)
                         action("Duplicate", "plus.square.on.square") { model.studioDuplicateSelection() }
                         action("Centre", "scope") { model.studioCentreSelection() }
                         action("Turn left", "rotate.left") { model.studioRotateSelection(by: 15) }
@@ -147,6 +148,43 @@ private struct StudioSelectionBar: View {
         .frame(maxWidth: .infinity)
         .frame(height: WS.controlHeight(28) + 12)
         .background(Color.white)
+    }
+
+    /// Which pen draws the selected item.
+    private func penMenu(for selection: PageElement) -> some View {
+        let current = model.page.layers.first { $0.id == selection.layerID }
+        return Menu {
+            ForEach(model.page.penLayers) { layer in
+                Button {
+                    model.studioMoveSelection(toLayer: layer.id)
+                } label: {
+                    if layer.id == selection.layerID {
+                        Label("\(layer.name) · \(layer.pen.summary)", systemImage: "checkmark")
+                    } else {
+                        Text("\(layer.name) · \(layer.pen.summary)")
+                    }
+                }
+            }
+            Divider()
+            Button("New pen") { model.studioMoveSelectionToNewPen() }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color(penHex: current?.pen.colorHex ?? "#242426"))
+                    .frame(width: 10, height: 10)
+                Text(current.map { "\($0.pen.name) \($0.pen.tipLabel)" } ?? "Pen")
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .font(WS.font(11, .medium))
+        .foregroundColor(WS.ink)
+        .padding(.horizontal, 8)
+        .frame(height: WS.controlHeight(28))
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(hex: 0xF4F5F8)))
+        .help("The pen that draws this item")
+        .accessibilityLabel("Pen for this item")
     }
 
     private func hint(_ text: String) -> some View {

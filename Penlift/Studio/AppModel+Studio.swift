@@ -281,6 +281,21 @@ extension AppModel {
         studioRecompose()
     }
 
+    /// Draws the selected item with another pen.
+    func studioMoveSelection(toLayer layerID: UUID) {
+        guard page.layers.contains(where: { $0.id == layerID }) else { return }
+        studioChangeSelection { $0.layerID = layerID }
+        selectedLayerID = layerID
+    }
+
+    /// Adds a pen and draws the selected item with it.
+    func studioMoveSelectionToNewPen() {
+        guard studioEditable, studioSelection != nil else { return }
+        studioFlush()
+        addPenLayer()
+        if let id = selectedLayerID { studioMoveSelection(toLayer: id) }
+    }
+
     func studioDuplicateSelection() {
         guard studioEditable, selectedElementID != nil else { return }
         studioFlush()

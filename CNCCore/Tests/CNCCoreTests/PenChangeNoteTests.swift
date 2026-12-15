@@ -73,4 +73,31 @@ final class PenChangeNoteTests: XCTestCase {
         XCTAssertNil(PenChangeNote.penName(for: "Pause after Outline"))
         XCTAssertNil(PenChangeNote.penName(for: nil))
     }
+
+    private func strokeCount(_ job: PlotJob) -> Int {
+        job.commands.filter { if case .move = $0 { return true } else { return false } }.count
+    }
+
+    func testJobSplitsIntoOnePartPerPen() {
+        let job = PlotJob(commands: [
+            .move(PlotPoint(x: 0, y: 0)), .line(PlotPoint(x: 5, y: 0)),
+            .penChange("Fineliner 0.3 mm, black"),
+            .move(PlotPoint(x: 0, y: 5)), .line(PlotPoint(x: 5, y: 5)),
+            .penChange("Pause after Detail"),
+            .move(PlotPoint(x: 0, y: 9)), .line(PlotPoint(x: 5, y: 9)),
+        ])
+        let parts = job.partsByPen()
+        XCTAssertEqual(parts.map(strokeCount), [1, 2], "a plain pause keeps the same pen")
+    }
+
+    func testJobWithoutPenChangesIsOnePart() {
+        let job = PlotJob(commands: [.move(PlotPoint(x: 0, y: 0)), .line(PlotPoint(x: 5, y: 0))])
+        XCTAssertEqual(job.partsByPen().count, 1)
+        XCTAssertEqual(job.partsByPen().first, job)
+    }
+
+    func testTwoPenPageSplitsIntoTwoParts() throws {
+        let composed = try PageComposer.compose(twoPenPage(), profile: .ta4, optimize: true)
+        XCTAssertEqual(composed.job.partsByPen().count, 2)
+    }
 }

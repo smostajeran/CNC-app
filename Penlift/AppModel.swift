@@ -2198,13 +2198,22 @@ final class AppModel: ObservableObject {
         recomposePage()
     }
 
+    /// Adds a pen in an ink colour not yet on the page and selects it, so what is
+    /// added next is drawn with it.
     func addPenLayer() {
         checkpointDocument()
         let n = page.layers.count + 1
-        let pens = PenPreset.library
-        let pen = pens[(n - 1) % pens.count]
-        let id = page.addLayer(named: "Pen \(n)", pen: pen)
+        let id = page.addLayer(named: "Pen \(n)", pen: page.nextPen())
         selectedLayerID = id
+        recomposePage()
+    }
+
+    /// Removes a pen nothing is drawn with.
+    func removePenLayer(_ id: UUID) {
+        guard page.canRemoveLayer(id) else { return }
+        checkpointDocument()
+        page.removeLayer(id)
+        if selectedLayerID == id { selectedLayerID = page.penLayers.first?.id }
         recomposePage()
     }
 

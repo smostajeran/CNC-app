@@ -11,14 +11,14 @@ extension PenPreset {
     /// Common ink colours, each with the name used when asking for that pen.
     public static let inkPalette: [(name: String, hex: String)] = [
         ("black", "#111111"),
-        ("grey", "#7F8C8D"),
         ("blue", "#1B3A6B"),
-        ("light blue", "#2E86C1"),
-        ("green", "#1E8449"),
         ("red", "#C0392B"),
+        ("green", "#1E8449"),
+        ("light blue", "#2E86C1"),
         ("orange", "#E67E22"),
         ("purple", "#6C3483"),
         ("brown", "#6E4B2A"),
+        ("grey", "#7F8C8D"),
     ]
 
     static func clampedTip(_ width: Double) -> Double {
@@ -60,5 +60,48 @@ extension PenPreset {
         let base = "\(name) \(tipLabel)"
         guard let colorName else { return base }
         return "\(base), \(colorName)"
+    }
+}
+
+extension PageDocument {
+    /// Visible pen layers, in the order they plot.
+    public var penLayers: [PageLayer] {
+        layers.filter(\.visible).sorted { $0.order < $1.order }
+    }
+
+    /// A pen to add to the page: a fine tip in the first ink colour no pen here uses.
+    public func nextPen() -> PenPreset {
+        let used = Set(layers.compactMap(\.pen.colorName))
+        let palette = PenPreset.inkPalette
+        let ink = palette.first { !used.contains($0.name) } ?? palette[layers.count % palette.count]
+        var pen = PenPreset.fineliner
+        pen.id = UUID()
+        pen.colorHex = ink.hex
+        return pen
+    }
+
+    /// Puts an element on another pen. False when either does not exist.
+    @discardableResult
+    public mutating func moveElement(_ id: UUID, toLayer layerID: UUID) -> Bool {
+        guard layers.contains(where: { $0.id == layerID }),
+              let index = elements.firstIndex(where: { $0.id == id }) else { return false }
+        elements[index].layerID = layerID
+        return true
+    }
+}
+
+extension PageDocument {
+    /// A pen can go when nothing is drawn with it and another pen remains.
+    public func canRemoveLayer(_ id: UUID) -> Bool {
+        layers.count > 1
+            && layers.contains { $0.id == id }
+            && !elements.contains { $0.layerID == id }
+    }
+
+    @discardableResult
+    public mutating func removeLayer(_ id: UUID) -> Bool {
+        guard canRemoveLayer(id) else { return false }
+        layers.removeAll { $0.id == id }
+        return true
     }
 }

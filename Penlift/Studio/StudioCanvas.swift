@@ -346,16 +346,18 @@ struct StudioCanvas: View {
 
         let cache = interaction.cache
         cache.forget(allBut: Set(model.page.elements.map(\.id)))
-        let colours = Dictionary(
-            uniqueKeysWithValues: model.page.layers.map { ($0.id, Color(penHex: $0.pen.colorHex)) }
-        )
-        let stroke = StrokeStyle(lineWidth: max(1, min(1.6, layout.scale * 0.35)), lineCap: .round, lineJoin: .round)
+        // Each item is drawn the way its pen draws it: the ink colour, at the tip's true width.
+        let pens = Dictionary(uniqueKeysWithValues: model.page.layers.map { ($0.id, $0.pen) })
         for element in elements {
             let outline = cache.outline(for: element, profile: model.machine)
+            let pen = pens[element.layerID]
+            let width = PenStroke.lineWidth(
+                tipMm: pen?.tipWidthMm ?? PenPreset.defaultTipWidthMm, scale: layout.scale
+            )
             context.stroke(
                 outline.path.applying(layout.transform(for: element)),
-                with: .color(colours[element.layerID] ?? WS.ink),
-                style: stroke
+                with: .color(pen.map { Color(penHex: $0.colorHex) } ?? WS.ink),
+                style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
             )
         }
 
