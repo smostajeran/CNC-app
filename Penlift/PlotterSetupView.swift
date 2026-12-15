@@ -283,6 +283,8 @@ struct PlotterSetupView: View {
                         .buttonStyle(WorkspaceButtonStyle(height: 36))
                     Button("It did not move") { model.setupAnswer(axis, .didNotMove) }
                         .buttonStyle(WorkspaceButtonStyle(height: 36))
+                    Button("It moved \(axis.other.name)") { model.setupAnswer(axis, .otherRail) }
+                        .buttonStyle(WorkspaceButtonStyle(height: 36))
                 }
                 .disabled(busy)
             }

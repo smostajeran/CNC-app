@@ -50,6 +50,9 @@ public enum SetupAxis: String, CaseIterable, Identifiable, Sendable {
         case .y: return "Front–back"
         }
     }
+
+    /// The rail this one is not.
+    public var other: SetupAxis { self == .x ? .y : .x }
 }
 
 /// How far the check of one rail's direction has got.
@@ -69,6 +72,9 @@ public enum DirectionCheck: Equatable, Sendable {
 /// What someone watching the pen answers after a test move.
 public enum DirectionAnswer: Sendable {
     case awayFromSwitch, towardSwitch, didNotMove
+    /// The pen moved along the other rail: the plotter's X and Y motors are the other way
+    /// round from Penlift's (the Bachin 3C TA4 drives its long rail with Y).
+    case otherRail
 }
 
 /// What the app knows about the plotter while it is being set up.
@@ -164,6 +170,8 @@ public struct SetupProgress: Equatable, Sendable {
     public var homeProblem: SetupHomeFailure?
     /// The rail that was turned around after home went the wrong way.
     public var homeTurned: SetupAxis?
+    /// Penlift started exchanging X and Y because a test move went along the other rail.
+    public var railsExchanged = false
     /// The far corner is being measured.
     public var measuring = false
     /// The edge guard was on before measuring began, and goes back on if it is cancelled.
@@ -298,13 +306,15 @@ public enum PlotterSetup {
 
     // MARK: Direction
 
-    /// What the answer makes of a rail's check, and whether the plotter must turn the
-    /// rail around. `.reversed` is set by the caller once the plotter confirms it.
-    public static func answer(_ answer: DirectionAnswer) -> (check: DirectionCheck, reverse: Bool) {
+    /// What the answer makes of a rail's check, whether the plotter must turn the rail
+    /// around, and whether Penlift must exchange X and Y. `.reversed` is set by the caller
+    /// once the plotter confirms it. After an exchange both rails are tested again.
+    public static func answer(_ answer: DirectionAnswer) -> (check: DirectionCheck, reverse: Bool, exchangeRails: Bool) {
         switch answer {
-        case .awayFromSwitch: return (.confirmed, false)
-        case .towardSwitch: return (.moved, true)
-        case .didNotMove: return (.stuck, false)
+        case .awayFromSwitch: return (.confirmed, false, false)
+        case .towardSwitch: return (.moved, true, false)
+        case .didNotMove: return (.stuck, false, false)
+        case .otherRail: return (.untested, false, true)
         }
     }
 
@@ -450,7 +460,10 @@ public enum PlotterSetup {
         case .power:
             return "Plug in the plotter's power supply and switch it on. \(facts.link) alone does not run the motors, and Penlift cannot see the power from here."
         case .direction:
-            return "Each rail has a small switch at one end. Penlift moves the pen \(Int(testMove)) mm along one rail at a time; you say which way it went. If the pen is close to an end of a rail, push it gently toward the middle by hand first."
+            let lead = "Each rail has a small switch at one end. Penlift moves the pen \(Int(testMove)) mm along one rail at a time; you say which way it went. If the pen is close to an end of a rail, push it gently toward the middle by hand first."
+            return progress.railsExchanged
+                ? lead + " Penlift has exchanged the two rails, because the pen moved along the other one: move each rail again."
+                : lead
         case .home:
             return "The pen travels to the corner where the two switches are and stops there. That corner is home, and everything is measured from it. Keep your hands clear. Find home again each time the plotter has been switched off."
         case .bedSize:

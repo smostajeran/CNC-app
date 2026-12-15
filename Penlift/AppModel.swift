@@ -17,7 +17,12 @@ final class AppModel: ObservableObject {
     @Published var connectionState: GRBLConnectionState = .disconnected
     @Published var status = GRBLStatus()
     @Published var console: [String] = []
-    @Published var machine = MachineProfile.ta4
+    @Published var machine = MachineProfile.ta4 {
+        // The link exchanges X and Y for a plotter whose rails are the other way round.
+        didSet {
+            if oldValue.axesSwapped != machine.axesSwapped { client.axisSwap = machine.axesSwapped }
+        }
+    }
     @Published var jogStep: Double = 10
     @Published var jobText: String = ""
     @Published var jobName: String = "Untitled"
@@ -248,6 +253,7 @@ final class AppModel: ObservableObject {
         if let saved = MachineProfile.loadFromDefaults() {
             machine = saved
         }
+        client.axisSwap = machine.axesSwapped
         recentJobs = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
         selectedPort = UserDefaults.standard.string(forKey: Self.portKey)
         let baud = UserDefaults.standard.integer(forKey: Self.baudKey)
@@ -1084,15 +1090,59 @@ final class AppModel: ObservableObject {
     }
 
     /// Which way the pen went on the test move. A rail that went toward its switch is
-    /// turned around on the plotter, and is then moved once more to make sure.
+    /// turned around on the plotter, and is then moved once more to make sure. A move
+    /// along the other rail means the plotter's X and Y motors are the other way round:
+    /// Penlift exchanges them, and both rails are tested again.
     func setupAnswer(_ axis: SetupAxis, _ answer: DirectionAnswer) {
         let outcome = PlotterSetup.answer(answer)
+        if outcome.exchangeRails {
+            setRailsSwapped(!machine.axesSwapped) {
+                self.setupProgress.directionX = .untested
+                self.setupProgress.directionY = .untested
+                self.setupProgress.railsExchanged = true
+            }
+            return
+        }
         guard outcome.reverse else {
             setupProgress.setDirection(axis, outcome.check)
             return
         }
         setupTurnAround(axis, keepHomeEnd: true) {
             self.setupProgress.setDirection(axis, .reversed)
+        }
+    }
+
+    /// Starts or stops exchanging X and Y between Penlift and the plotter. On the Bachin 3C
+    /// TA4 the long left–right rail is the plotter's Y axis. Nothing is written to the
+    /// plotter: its settings are read again in the new axes, and home has to be found again.
+    func setRailsSwapped(_ swapped: Bool, then: (@MainActor () -> Void)? = nil) {
+        guard swapped != machine.axesSwapped else {
+            then?()
+            return
+        }
+        if let running = controllerTask {
+            lastError = "Still busy: \(running.lowercased()). Try again when it has finished."
+            return
+        }
+        guard !isBusyBlockingJob else {
+            lastError = "A plot is running. Wait until it has finished."
+            return
+        }
+        machine.setAxesSwapped(swapped)
+        persistMachine()
+        // Where the pen is, and what was framed, were counted in the old axes.
+        xyHomedThisSession = false
+        frameGate.invalidate()
+        guard isConnected else {
+            then?()
+            return
+        }
+        let coordinator = self.coordinator
+        runOnController("Reading the plotter's settings") {
+            try coordinator.readSettings()
+        } done: { settings in
+            self.controllerSettingsConfirmed(settings)
+            then?()
         }
     }
 

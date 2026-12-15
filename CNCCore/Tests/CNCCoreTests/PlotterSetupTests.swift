@@ -79,6 +79,25 @@ final class PlotterSetupTests: XCTestCase {
         XCTAssertTrue(PlotterSetup.answer(.towardSwitch).reverse)
         XCTAssertEqual(PlotterSetup.answer(.didNotMove).check, .stuck)
         XCTAssertFalse(PlotterSetup.answer(.didNotMove).reverse)
+        XCTAssertFalse(PlotterSetup.answer(.awayFromSwitch).exchangeRails)
+    }
+
+    /// On the Bachin 3C TA4 the "left–right" test move goes front–back: the plotter's X
+    /// and Y motors are the other way round. Both rails are then tested again.
+    func testThePenMovingAlongTheOtherRailExchangesTheRails() {
+        let outcome = PlotterSetup.answer(.otherRail)
+        XCTAssertTrue(outcome.exchangeRails)
+        XCTAssertFalse(outcome.reverse)
+        XCTAssertEqual(outcome.check, .untested)
+
+        var facts = SetupFacts()
+        facts.connected = true
+        var progress = SetupProgress()
+        XCTAssertFalse(PlotterSetup.lead(.direction, facts, progress).contains("exchanged"))
+        progress.railsExchanged = true
+        XCTAssertTrue(PlotterSetup.lead(.direction, facts, progress).contains("exchanged"))
+        XCTAssertEqual(SetupAxis.x.other, .y)
+        XCTAssertEqual(SetupAxis.y.other, .x)
     }
 
     /// A rail that was turned around is moved once more before it counts, even on a

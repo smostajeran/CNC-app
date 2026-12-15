@@ -114,6 +114,42 @@ final class AxisSwapTests: XCTestCase {
         }
     }
 
+    // MARK: The profile
+
+    func testTheProfileRemembersSwappedRailsAndOlderProfilesHaveNone() throws {
+        var profile = MachineProfile.ta4
+        XCTAssertFalse(profile.axesSwapped)
+        profile.axesSwapped = true
+        let data = try JSONEncoder().encode(profile)
+        XCTAssertTrue(try JSONDecoder().decode(MachineProfile.self, from: data).axesSwapped)
+
+        let older = Data(#"{"name":"TA-4","travelX":390,"travelY":200}"#.utf8)
+        XCTAssertFalse(try JSONDecoder().decode(MachineProfile.self, from: older).axesSwapped)
+    }
+
+    func testSwappingTheRailsCarriesEachAxisSettingsAcross() {
+        var profile = MachineProfile(
+            travelX: 199, travelY: 298, invertX: true, invertY: false,
+            stepsPerMmX: 100, stepsPerMmY: 80, homingDirInvertMask: 0b101
+        )
+        profile.setAxesSwapped(true)
+        XCTAssertTrue(profile.axesSwapped)
+        XCTAssertEqual(profile.travelX, 298)
+        XCTAssertEqual(profile.travelY, 199)
+        XCTAssertEqual(profile.stepsPerMmX, 80)
+        XCTAssertEqual(profile.stepsPerMmY, 100)
+        XCTAssertFalse(profile.invertX)
+        XCTAssertTrue(profile.invertY)
+        XCTAssertEqual(profile.homingDirInvertMask, 0b110, "the pen axis keeps its bit")
+
+        let again = profile
+        profile.setAxesSwapped(true)
+        XCTAssertEqual(profile, again, "already swapped: nothing changes")
+        profile.setAxesSwapped(false)
+        XCTAssertEqual(profile.travelX, 199)
+        XCTAssertEqual(profile.homingDirInvertMask, 0b101)
+    }
+
     // MARK: On the wire
 
     private func connect(_ grbl: SimulatedPlotter) throws -> GRBLClient {

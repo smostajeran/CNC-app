@@ -73,6 +73,10 @@ struct AdvancedView: View {
                             Toggle("Flip left ↔ right (X)", isOn: invertBinding(axisBit: 0, name: "X", \.invertX))
                             Toggle("Flip front ↔ back (Y)", isOn: invertBinding(axisBit: 1, name: "Y", \.invertY))
                             Toggle("Flip pen lift (Z)", isOn: invertBinding(axisBit: 2, name: "the pen lift", \.invertZ))
+                            Toggle("Swap rails: the long rail is the plotter's Y (X ↔ Y)", isOn: Binding(
+                                get: { model.machine.axesSwapped },
+                                set: { model.setRailsSwapped($0) }
+                            ))
                         }
                         .disabled(model.controllerTask != nil)
                         ControllerFeedback(showsErrors: false)
