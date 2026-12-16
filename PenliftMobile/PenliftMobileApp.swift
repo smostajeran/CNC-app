@@ -9,6 +9,11 @@ struct PenliftMobileApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var hold = BackgroundHold()
 
+    init() {
+        // Before launch finishes: a press on the notification's Continue can start the app.
+        if !MobileSnapshots.requested { PenChangeNotifier.shared.install() }
+    }
+
     var body: some Scene {
         WindowGroup {
             if MobileSnapshots.requested {
@@ -18,6 +23,11 @@ struct PenliftMobileApp: App {
             } else {
                 MobileRootView()
                     .environmentObject(model)
+                    .onAppear {
+                        // A pen change is announced with a notification; its Continue resumes.
+                        PenChangeNotifier.shared.onContinue = { [weak model] in model?.continueAfterPenChange() }
+                        model.penChangeAnnouncer = PenChangeNotifier.shared
+                    }
                     .onChange(of: scenePhase) { phase in
                         switch phase {
                         case .background:

@@ -39,7 +39,15 @@ final class AppModel: ObservableObject {
     @Published var watchJobFile: Bool = false
     @Published var textInput: String = "Hello TA-4"
     @Published var textHeightMm: Double = 12
-    @Published var penChangeMessage: String?
+    @Published var penChangeMessage: String? {
+        didSet {
+            // However the wait ends (Resume, Stop, the job ending), the notice goes with it.
+            if penChangeMessage == nil, oldValue != nil { penChangeAnnouncer?.withdraw() }
+        }
+    }
+    /// Tells whoever is near the plotter that the job waits for them. iPhone and iPad post
+    /// a notification; without one, the on-screen notice is all there is.
+    var penChangeAnnouncer: PenChangeAnnouncing?
     @Published var inkDocument = InkDocument()
     @Published var showInkCanvas: Bool = false
     @Published var showCalibrationWizard: Bool = false {
@@ -399,6 +407,7 @@ final class AppModel: ObservableObject {
                 self.runPausesReached += 1
                 self.pauseLabel = label
                 self.penChangeMessage = PenChangeNote.instruction(for: label)
+                self.penChangeAnnouncer?.announce(PenChangeAlert.make(for: label))
             }
         }
         refreshPorts()
@@ -2953,6 +2962,8 @@ final class AppModel: ObservableObject {
         runner.loadGCode(gcode)
         runPauseLabels = PenChangeNote.labels(in: gcode)
         runPausesReached = 0
+        // Asked here, when it is first needed, not at launch.
+        if PenChangeAlert.isNeeded(for: gcode) { penChangeAnnouncer?.prepare() }
         pauseLabel = nil
         runner.penLiftFeed = machine.penLiftFeed
         let id = UUID()
@@ -2995,6 +3006,13 @@ final class AppModel: ObservableObject {
     }
 
     func pauseJob() { runner.pause() }
+    /// Continue from outside the Plot screen, as the notification's button does. Only a job
+    /// that is waiting for a pen goes on: a stale notification moves nothing.
+    func continueAfterPenChange() {
+        guard isConnected, streamState == .waitingForPenChange else { return }
+        resumeJob()
+    }
+
     func resumeJob() {
         if streamState == .waitingForPenChange {
             penChangeMessage = nil
