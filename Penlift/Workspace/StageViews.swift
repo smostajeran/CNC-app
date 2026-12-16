@@ -726,6 +726,14 @@ private struct PenLayerInspector: View {
                 edit { $0.liftDelayMs = min(max(value, 0), 5_000) }
             }
         }
+        if let active {
+            PenDirectionPicker(
+                mode: active.pen.strokeDirection,
+                pull: active.pen.pullDirection,
+                pickMode: { mode in edit { $0.strokeDirection = mode } },
+                pickPull: { pull in edit { $0.pullDirection = pull } }
+            )
+        }
     }
 
     private func itemLabel(_ count: Int, selected: Bool) -> String {

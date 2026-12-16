@@ -17,6 +17,28 @@ Limits:
 - The plotter cannot change pens by itself. Every pen change is a pause and a pen swapped by hand.
 - A pen's colour is a name and a swatch for people. The plotter draws with whatever pen is in the holder.
 
+### Stroke direction
+
+A pen held at a lean draws better one way than the other. Pulled, so the tip trails behind the pen body, it glides. Pushed, so the tip leads, a fountain nib digs in and skips. **Stroke direction**, at the bottom of **Pen settings**, sets which way each pen's strokes are drawn. It is set per pen.
+
+| Choice | What it does | Cost |
+|---|---|---|
+| **Any** | Strokes are drawn the way the artwork gives them. This is the default. | None. |
+| **Consistent** | Each stroke is drawn from the end that lets it finish further along the pull. No stroke is split. Lines start from the same side, as a hand draws them. | A little more pen-up travel. |
+| **Pull only** | As Consistent, and a stroke that turns back is split at the turn, so the pen is never pushed. A circle becomes two arcs. | Extra pen lifts, and a join where a stroke was split. |
+
+With Consistent or Pull only, four arrows choose which way the pen is pulled: toward the right, left, top or bottom of the bed preview. The pull belongs to the plotter, so it stays fixed to the bed when artwork is turned.
+
+- Strokes that run across the pull, within about 10 degrees of square to it, are left alone.
+- A turn-back shorter than 0.5 mm along the pull counts as a wobble and does not split a stroke.
+- The stroke count, travel and time estimate include the extra lifts.
+
+Limits:
+
+- Penlift cannot tell which way the pen leans. Pick the arrow by drawing a short line in each direction and keeping the one that draws cleanest.
+- Pull only still draws across the pull. A stub or italic nib draws those strokes at a different width.
+- Consistent can still push for part of a stroke that doubles back. Use Pull only for a nib that must never be pushed.
+
 ## Generate
 
 **Design studio → Generate.** Say what to draw, pick a style, and Claude draws it as pen lines for the paper and pens on the page.
