@@ -699,15 +699,10 @@ struct PageComposerView: View {
                     }
                 ))
                 .onSubmit { model.endEditTransaction() }
-                TextField("Colour #hex", text: Binding(
-                    get: { model.page.layers[idx].pen.colorHex },
-                    set: {
-                        model.beginEditTransaction()
-                        model.page.layers[idx].pen.colorHex = $0
-                        model.recomposePage()
-                    }
-                ))
-                .onSubmit { model.endEditTransaction() }
+                // The same swatches and colour well as Pen settings in Prepare.
+                PenSwatchPicker(hex: model.page.layers[idx].pen.colorHex) { hex in
+                    model.updateLayer(id) { $0.pen.colorHex = hex }
+                }
                 HStack {
                     Text("Pressure")
                     Slider(

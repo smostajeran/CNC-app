@@ -11,6 +11,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 - [Bachin 3C TA4 (Grbl_ESP32, swapped rails)](docs/hardware/bachin-3c-ta4.md)
 - [GRBL probe log](docs/hardware/grbl-probe.md)
 - [Pens and Generate](docs/pens-and-generate.md)
+- [Projects: saving, opening and autosave](docs/projects.md)
 
 ## Project layout
 

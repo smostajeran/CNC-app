@@ -22,6 +22,9 @@ struct WorkspaceRootView: View {
             .toolbarBackground(Color.white, for: .windowToolbar)
             .toolbarBackground(.visible, for: .windowToolbar)
             .toolbar {
+                ToolbarItemGroup(placement: .navigation) {
+                    ProjectControls(model: model, showsName: false)
+                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     ConnectionChip(badge: chrome.connection)
                     WorkspaceEmergencyStop(enabled: chrome.emergencyStopEnabled) { model.halt() }
@@ -57,11 +60,29 @@ private struct WorkspaceDialogs: ViewModifier {
             } message: {
                 Text("This restores the controller’s factory numbers. Drawing size and speed may change — run Check machine afterward.")
             }
-            .alert("Recover autosave?", isPresented: $model.showAutosaveRecoveryAlert) {
+            .alert("Recover unsaved work?", isPresented: $model.showAutosaveRecoveryAlert) {
                 Button("Recover") { model.acceptAutosaveRecovery() }
                 Button("Discard", role: .destructive) { model.discardAutosaveRecovery() }
             } message: {
-                Text("A newer autosave was found. Recover unsaved work, or discard it?")
+                Text("Penlift closed before this work was saved. Recover it, or discard it for good?")
+            }
+            .alert(
+                "Save changes to “\(model.projectTitle)”?",
+                isPresented: Binding(
+                    get: { model.pendingProjectChange != nil },
+                    set: { if !$0 { model.pendingProjectChange = nil } }
+                ),
+                presenting: model.pendingProjectChange
+            ) { change in
+                Button("Save") {
+                    afterDialog { model.continueProjectChange(change, savingFirst: true) }
+                }
+                Button("Don’t Save", role: .destructive) {
+                    afterDialog { model.continueProjectChange(change, savingFirst: false) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Your changes will be lost if you don’t save them.")
             }
             .confirmationDialog(
                 "Home X and Y to the end switches?",
@@ -79,6 +100,17 @@ private struct WorkspaceDialogs: ViewModifier {
                     .macMinimumSize(width: 760, height: 600)
             }
     }
+}
+
+/// A file dialog cannot open while the question that led to it is still closing.
+@MainActor
+private func afterDialog(_ work: @escaping @MainActor () -> Void) {
+    #if os(macOS)
+    let delay = 0.05
+    #else
+    let delay = 0.5
+    #endif
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() }
 }
 
 extension View {

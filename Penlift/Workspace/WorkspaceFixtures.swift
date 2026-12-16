@@ -337,19 +337,16 @@ enum WorkspaceFixtures {
     }
 
     private static func base() -> AppModel {
-        let model = AppModel()
+        // No work store: a fixture never autosaves over, reopens or remembers real projects.
+        let model = AppModel(workStore: nil)
         model.machine = .ta4
         // The fixture plotter homes every axis to its low end and makes that corner
         // machine zero, so its machine positions are bed millimetres.
         model.machine.homingDirInvertMask = 7
         model.machine.homingForcesOrigin = true
-        model.page = PageDocument()
-        model.selectedLayerID = model.page.defaultLayerID
         model.ports = []
         model.selectedPort = nil
         model.bridgeAddress = ""
-        model.pendingAutosaveRecovery = nil
-        model.showAutosaveRecoveryAlert = false
         model.recomposePage()
         return model
     }

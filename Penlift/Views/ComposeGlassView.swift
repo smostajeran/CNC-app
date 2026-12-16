@@ -14,10 +14,7 @@ struct ComposeGlassView: View {
                 HStack(spacing: 8) {
                     Button("Open") { model.openProject() }
                     Button("Save") { model.saveProject() }
-                    Button("Save As") {
-                        model.projectURL = nil
-                        model.saveProject()
-                    }
+                    Button("Save As") { model.saveProjectAs() }
                     Button("Undo") { model.undoDocument() }
                         .disabled(!model.canUndo)
                     Button("Redo") { model.redoDocument() }

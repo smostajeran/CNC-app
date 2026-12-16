@@ -102,19 +102,30 @@ final class AppModel: ObservableObject {
     @Published var allowStartDespiteWarnings = false
 
     // Page & Batch Composer
-    @Published var page = PageDocument()
+    @Published var page = PageDocument() { didSet { refreshUnsavedChanges() } }
     @Published var selectedElementID: UUID?
     @Published var selectedElementIDs: Set<UUID> = []
     @Published var selectedLayerID: UUID?
     @Published var composedPage: ComposedPage?
     /// Off by default — serpentine/nearest-neighbor reorder can look like flipped letters.
     @Published var optimizePaths = false
-    @Published var batch = BatchDocument()
+    @Published var batch = BatchDocument() { didSet { refreshUnsavedChanges() } }
     private var queuedBatchPage: (id: UUID, signature: String)?
     @Published var csvHeaders: [String] = []
     @Published var newTextContent = ""
     @Published var newTextHeight = 10.0
     @Published var projectURL: URL?
+    /// The open project's name, as the window and the project menu show it.
+    @Published private(set) var projectTitle = "Untitled"
+    /// True while the page or the batch differs from what the project's file holds.
+    @Published private(set) var hasUnsavedChanges = false
+    @Published private(set) var recentProjects: [RecentProjects.Entry] = []
+    /// New, Open or Open Recent, held while the user decides what to do with unsaved changes.
+    @Published var pendingProjectChange: ProjectChange?
+    private var session = ProjectSession.untitled(page: PageDocument(), batch: BatchDocument())
+    /// `nil` for a model drawn from fixtures or driven by a rehearsal: nothing is autosaved,
+    /// reopened or remembered.
+    private let workStore: WorkStore?
     @Published var canUndo = false
     @Published var canRedo = false
     @Published var canvasZoom: Double = 1
@@ -215,11 +226,8 @@ final class AppModel: ObservableObject {
     private static let portKey = "penlift.lastPort"
     private static let baudKey = "penlift.lastBaud"
     private static let bridgeKey = "penlift.bridgeAddress"
-    private static let recentProjectsKey = "penlift.recentProjects"
-    private static let autosaveName = "PenliftAutosave.penlift"
     /// `.quill` is the extension projects were saved with before the app was renamed.
-    private static let projectFileExtensions = ["penlift", "quill"]
-    private static let lastProjectPathKey = "penlift.lastProjectPath"
+    static let projectFileExtensions = ["penlift", "quill"]
 
     var isConnected: Bool {
         if case .connected = connectionState { return true }
@@ -251,8 +259,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// - Parameter transport: the link to the plotter. Rehearsals pass a simulated one.
-    init(transport: GRBLTransport = LinkTransport()) {
+    /// - Parameters:
+    ///   - transport: the link to the plotter. Rehearsals pass a simulated one.
+    ///   - workStore: where unsaved work and the memory of projects are kept. Fixtures pass
+    ///     `nil`, rehearsals a scratch folder.
+    init(transport: GRBLTransport = LinkTransport(), workStore: WorkStore? = .standard) {
+        self.workStore = workStore
         client = GRBLClient(transport: transport)
         coordinator = CommandCoordinator(client: client)
         linkMedium = Platform.linkMedium
@@ -269,7 +281,9 @@ final class AppModel: ObservableObject {
         if baud > 0 { baudRate = baud }
         bridgeAddress = UserDefaults.standard.string(forKey: Self.bridgeKey) ?? ""
         selectedLayerID = page.defaultLayerID
-        recoverAutosaveIfNeeded()
+        session = .untitled(page: page, batch: batch)
+        refreshRecentProjects()
+        restoreWorkAtLaunch()
         startAutosave()
 
         runner.attach(coordinator: coordinator, client: client)
@@ -2231,33 +2245,162 @@ final class AppModel: ObservableObject {
         recomposePage()
     }
 
-    func saveProject(to url: URL? = nil) {
-        var project = currentProject
-        project.touch()
-        if let dest = url ?? projectURL {
-            do {
-                try project.save(to: dest)
-                projectSaved(to: dest)
-            } catch {
-                lastError = error.localizedDescription
-            }
+    // MARK: - Project file
+
+    /// New, Open and Open Recent replace the page. One waits in `pendingProjectChange`
+    /// while the user is asked what to do with unsaved changes.
+    enum ProjectChange: Equatable {
+        case new
+        case open
+        case openFile(URL)
+    }
+
+    private func refreshUnsavedChanges() {
+        let unsaved = session.hasUnsavedChanges(page: page, batch: batch)
+        if unsaved != hasUnsavedChanges { hasUnsavedChanges = unsaved }
+        if session.title != projectTitle { projectTitle = session.title }
+    }
+
+    /// What is still being typed in the design studio belongs in the file too.
+    private func settlePendingEdits() {
+        if deviceTool == .design { studioFlush() }
+    }
+
+    func newProject() { requestProjectChange(.new) }
+    func openProject() { requestProjectChange(.open) }
+    func openProject(at url: URL) { requestProjectChange(.openFile(url)) }
+
+    func requestProjectChange(_ change: ProjectChange) {
+        guard Workspace.lockedStage(workspaceInputs) == nil else {
+            lastError = "Stop the plot before opening another project."
             return
         }
+        settlePendingEdits()
+        if hasUnsavedChanges {
+            pendingProjectChange = change
+        } else {
+            performProjectChange(change)
+        }
+    }
+
+    /// The answer to the unsaved-changes question. With `savingFirst`, the change goes
+    /// ahead only once the project is written; a cancelled save dialog cancels it too.
+    func continueProjectChange(_ change: ProjectChange, savingFirst: Bool) {
+        pendingProjectChange = nil
+        if savingFirst {
+            saveProject { [weak self] in self?.performProjectChange(change) }
+        } else {
+            performProjectChange(change)
+        }
+    }
+
+    private func performProjectChange(_ change: ProjectChange) {
+        switch change {
+        case .new:
+            // The paper on the bed has not changed, so the new page keeps its size and place.
+            var blank = PageDocument()
+            blank.format = page.format
+            blank.bedOriginX = page.bedOriginX
+            blank.bedOriginY = page.bedOriginY
+            documentHistory.clear()
+            applyProject(PenliftProject(page: blank), recordHistory: false)
+            projectURL = nil
+            session = .untitled(page: page, batch: batch)
+            refreshUnsavedChanges()
+            workStore?.lastProjectPath = nil
+            forgetAutosave()
+            console.append("--- New project ---")
+        case .open:
+            let projectTypes = Self.projectFileExtensions.compactMap { UTType(filenameExtension: $0) }
+            FileDialogs.open(types: projectTypes.isEmpty ? [.json] : projectTypes) { [weak self] url in
+                self?.loadProject(from: url)
+            }
+        case .openFile(let url):
+            loadProject(from: url)
+        }
+    }
+
+    /// - Returns: false when the file could not be read; the page is then left as it was.
+    @discardableResult
+    private func loadProject(from url: URL, reportingFailure: Bool = true, keepingAutosave: Bool = false) -> Bool {
+        // A file opened in place from Files is readable only inside this access.
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let project = try PenliftProject.load(from: url)
+            documentHistory.clear()
+            applyProject(project, recordHistory: false)
+            session.synced(page: page, batch: batch, with: url)
+            projectURL = Self.keepsDocumentLocations ? url : nil
+            refreshUnsavedChanges()
+            if Self.keepsDocumentLocations {
+                rememberRecentProject(url)
+                workStore?.lastProjectPath = url.path
+            }
+            if !keepingAutosave { forgetAutosave() }
+            console.append("--- Opened \(url.lastPathComponent) ---")
+            return true
+        } catch {
+            if reportingFailure {
+                lastError = "Penlift could not open \(url.lastPathComponent). \(error.localizedDescription)"
+            }
+            refreshRecentProjects()
+            return false
+        }
+    }
+
+    /// Writes the project to its file, or asks where when it has none.
+    /// - Parameter done: called only once the project is written.
+    func saveProject(to url: URL? = nil, then done: (() -> Void)? = nil) {
+        settlePendingEdits()
+        var project = currentProject
+        project.touch()
+        guard let dest = url ?? projectURL else {
+            askWhereToSave(project, then: done)
+            return
+        }
+        do {
+            try project.save(to: dest)
+            projectSaved(to: dest)
+            done?()
+        } catch {
+            lastError = "Penlift could not save \(dest.lastPathComponent). \(error.localizedDescription)"
+        }
+    }
+
+    /// Asks where to save, and from then on the project lives there.
+    func saveProjectAs() {
+        settlePendingEdits()
+        var project = currentProject
+        project.touch()
+        askWhereToSave(project, then: nil)
+    }
+
+    private func askWhereToSave(_ project: PenliftProject, then done: (() -> Void)?) {
+        // A project that was never saved takes the page's name, when it has one.
+        let named = projectURL != nil || projectTitle != "Untitled" || page.name.isEmpty
         FileDialogs.save(
-            name: (page.name.isEmpty ? "Untitled" : page.name) + ".penlift",
+            name: named ? session.suggestedFileName : page.name + ".penlift",
             types: [UTType(filenameExtension: "penlift") ?? .json],
             contents: { try project.jsonData() },
-            failed: { lastError = $0.localizedDescription },
-            saved: { [weak self] dest in self?.projectSaved(to: dest) }
+            failed: { lastError = "Penlift could not save the project. \($0.localizedDescription)" },
+            saved: { [weak self] dest in
+                self?.projectSaved(to: dest)
+                done?()
+            }
         )
     }
 
     private func projectSaved(to dest: URL) {
+        // Saving runs on the main actor, so the page is still what was written.
+        session.synced(page: page, batch: batch, with: dest)
         if Self.keepsDocumentLocations {
             projectURL = dest
             rememberRecentProject(dest)
+            workStore?.lastProjectPath = dest.path
         }
-        try? FileManager.default.removeItem(at: autosaveURL())
+        refreshUnsavedChanges()
+        forgetAutosave()
         console.append("--- Saved project \(dest.lastPathComponent) ---")
     }
 
@@ -2269,25 +2412,6 @@ final class AppModel: ObservableObject {
         #else
         return false
         #endif
-    }
-
-    func openProject() {
-        let projectTypes = Self.projectFileExtensions.compactMap { UTType(filenameExtension: $0) }
-        FileDialogs.open(types: projectTypes.isEmpty ? [.json] : projectTypes) { [weak self] url in
-            guard let self else { return }
-            do {
-                let project = try PenliftProject.load(from: url)
-                self.documentHistory.clear()
-                self.applyProject(project, recordHistory: false)
-                if Self.keepsDocumentLocations {
-                    self.projectURL = url
-                    self.rememberRecentProject(url)
-                }
-                self.console.append("--- Opened \(url.lastPathComponent) ---")
-            } catch {
-                self.lastError = error.localizedDescription
-            }
-        }
     }
 
     func exportComposedSVG() {
@@ -2319,23 +2443,25 @@ final class AppModel: ObservableObject {
     }
 
     private func rememberRecentProject(_ url: URL) {
-        var list = UserDefaults.standard.stringArray(forKey: Self.recentProjectsKey) ?? []
-        list.removeAll { $0 == url.path }
-        list.insert(url.path, at: 0)
-        if list.count > 12 { list = Array(list.prefix(12)) }
-        UserDefaults.standard.set(list, forKey: Self.recentProjectsKey)
+        guard let workStore else { return }
+        workStore.recentProjectPaths = RecentProjects.remembering(url.path, in: workStore.recentProjectPaths)
+        refreshRecentProjects()
     }
 
-    private func autosaveURL() -> URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let folder = dir.appendingPathComponent("Penlift", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent(Self.autosaveName)
+    private func refreshRecentProjects() {
+        recentProjects = RecentProjects.menu(workStore?.recentProjectPaths ?? []) {
+            FileManager.default.fileExists(atPath: $0)
+        }
+    }
+
+    func clearRecentProjects() {
+        workStore?.recentProjectPaths = []
+        refreshRecentProjects()
     }
 
     private func startAutosave() {
         autosaveTimer?.invalidate()
+        guard workStore != nil else { return }
         autosaveTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.performAutosave()
@@ -2343,41 +2469,54 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func performAutosave() {
-        guard pendingAutosaveRecovery == nil else { return }
+    /// Keeps a copy of unsaved work, in case the app ends without the question being asked.
+    func performAutosave() {
+        guard let workStore, pendingAutosaveRecovery == nil, hasUnsavedChanges else { return }
         var project = currentProject
         project.touch()
-        guard (try? project.save(to: autosaveURL())) != nil else { return }
-        // The destination belongs to this autosave, even for an untitled project.
-        if Self.keepsDocumentLocations {
-            UserDefaults.standard.set(projectURL?.path, forKey: Self.lastProjectPathKey)
+        try? project.save(to: workStore.autosaveURL)
+    }
+
+    /// The autosave is only for work that no file holds.
+    private func forgetAutosave() {
+        guard let workStore else { return }
+        try? FileManager.default.removeItem(at: workStore.autosaveURL)
+    }
+
+    /// At launch: reopen the project that was open last, and offer autosaved work that is
+    /// newer than it.
+    private func restoreWorkAtLaunch() {
+        guard let workStore else { return }
+        let autosaveURL = workStore.autosaveURL
+        var autosaved: (project: PenliftProject, date: Date)?
+        if let project = try? PenliftProject.load(from: autosaveURL), !project.page.elements.isEmpty {
+            autosaved = (project, Self.modificationDate(of: autosaveURL) ?? project.modifiedAt)
+        }
+        var last: (url: URL, modified: Date)?
+        if Self.keepsDocumentLocations, let path = workStore.lastProjectPath,
+           FileManager.default.fileExists(atPath: path) {
+            let url = URL(fileURLWithPath: path)
+            last = (url, Self.modificationDate(of: url) ?? .distantPast)
+        }
+        switch LaunchRestore.decide(autosaved: autosaved?.date, lastProject: last) {
+        case .blank:
+            break
+        case .openLast(let url):
+            loadProject(from: url, reportingFailure: false)
+        case .offerRecovery(let destination):
+            guard let autosaved else { return }
+            // The saved project sits behind the question, so Discard leaves it open. The
+            // autosave file stays until the question is answered.
+            let opened = destination.map {
+                loadProject(from: $0, reportingFailure: false, keepingAutosave: true)
+            } ?? false
+            pendingAutosaveRecovery = (autosaved.project, opened ? destination : nil)
+            showAutosaveRecoveryAlert = true
         }
     }
 
-    private func recoverAutosaveIfNeeded() {
-        let url = autosaveURL()
-        guard FileManager.default.fileExists(atPath: url.path),
-              let autosaved = try? PenliftProject.load(from: url),
-              !autosaved.page.elements.isEmpty else { return }
-
-        let autosaveDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))
-            .flatMap(\.contentModificationDate) ?? autosaved.modifiedAt
-
-        var destination: URL?
-        if Self.keepsDocumentLocations, let path = UserDefaults.standard.string(forKey: Self.lastProjectPathKey) {
-            let projectURL = URL(fileURLWithPath: path)
-            if FileManager.default.fileExists(atPath: projectURL.path),
-               let saved = try? PenliftProject.load(from: projectURL) {
-                let savedDate = (try? projectURL.resourceValues(forKeys: [.contentModificationDateKey]))
-                    .flatMap(\.contentModificationDate) ?? saved.modifiedAt
-                // Only offer recovery when autosave is newer than the last saved project.
-                guard autosaveDate > savedDate.addingTimeInterval(1) else { return }
-                destination = projectURL
-            }
-        }
-
-        pendingAutosaveRecovery = (autosaved, destination)
-        showAutosaveRecoveryAlert = true
+    private static func modificationDate(of url: URL) -> Date? {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
     func acceptAutosaveRecovery() {
@@ -2385,16 +2524,25 @@ final class AppModel: ObservableObject {
         documentHistory.clear()
         applyProject(recovery.project, recordHistory: false)
         projectURL = recovery.destination
+        session.recovered(over: recovery.destination)
+        refreshUnsavedChanges()
         pendingAutosaveRecovery = nil
         showAutosaveRecoveryAlert = false
+        // Until it is saved, the recovered work exists nowhere else.
+        performAutosave()
         console.append("--- Recovered autosave ---")
     }
 
     func discardAutosaveRecovery() {
         pendingAutosaveRecovery = nil
         showAutosaveRecoveryAlert = false
-        try? FileManager.default.removeItem(at: autosaveURL())
+        forgetAutosave()
         console.append("--- Discarded autosave ---")
+    }
+
+    /// "Don't Save" when quitting: the unsaved work is not offered again at the next launch.
+    func discardUnsavedWork() {
+        forgetAutosave()
     }
 
     func recomposePage() {

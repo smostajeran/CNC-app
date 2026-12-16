@@ -5,7 +5,7 @@ import SwiftUI
 @main
 struct PenliftApp: App {
     @NSApplicationDelegateAdaptor(PenliftAppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel(workStore: .atLaunch)
 
     var body: some Scene {
         WindowGroup("Penlift") {
@@ -15,10 +15,36 @@ struct PenliftApp: App {
                 // stack the inspector under the preview and scroll; the action bar,
                 // the sidebar and Emergency Stop stay in place.
                 .frame(minWidth: 820, idealWidth: 1100, minHeight: 560, idealHeight: 720)
+                // The window is the project: its name, and "Edited" while it has unsaved work.
+                .navigationTitle(model.projectTitle)
+                .navigationSubtitle(model.hasUnsavedChanges ? "Edited" : "")
+                .background(WindowDocumentState(url: model.projectURL, edited: model.hasUnsavedChanges))
+                .onAppear { appDelegate.model = model }
         }
         .defaultSize(width: 1100, height: 720)
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
+            // One window shows the one open project, so New starts a project, not a window.
+            CommandGroup(replacing: .newItem) {
+                Button("New Project") { model.newProject() }
+                    .keyboardShortcut("n", modifiers: .command)
+                Button("Open…") { model.openProject() }
+                    .keyboardShortcut("o", modifiers: .command)
+                Menu("Open Recent") {
+                    ForEach(model.recentProjects) { entry in
+                        Button(entry.label) { model.openProject(at: URL(fileURLWithPath: entry.path)) }
+                    }
+                    if !model.recentProjects.isEmpty { Divider() }
+                    Button("Clear Menu") { model.clearRecentProjects() }
+                        .disabled(model.recentProjects.isEmpty)
+                }
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save") { model.saveProject() }
+                    .keyboardShortcut("s", modifiers: .command)
+                Button("Save As…") { model.saveProjectAs() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+            }
             CommandGroup(after: .pasteboard) {
                 Button("Paste Artwork") { model.pasteArtwork() }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
@@ -29,7 +55,49 @@ struct PenliftApp: App {
     }
 }
 
+/// Gives the window what a document window has: the file behind the title, and the dot in
+/// the close button while there are unsaved changes.
+private struct WindowDocumentState: NSViewRepresentable {
+    let url: URL?
+    let edited: Bool
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        // The view joins its window after this first runs.
+        DispatchQueue.main.async {
+            view.window?.representedURL = url
+            view.window?.isDocumentEdited = edited
+        }
+    }
+}
+
+@MainActor
 final class PenliftAppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: AppModel?
+
+    /// Quitting with unsaved work asks first. Cancelling the question, or the save dialog
+    /// it leads to, keeps the app open.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.hasUnsavedChanges else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Do you want to save the changes made to “\(model.projectTitle)”?"
+        alert.informativeText = "Your changes will be lost if you don’t save them."
+        alert.addButton(withTitle: model.projectURL == nil ? "Save…" : "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don’t Save")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            model.saveProject()
+            return model.hasUnsavedChanges ? .terminateCancel : .terminateNow
+        case .alertThirdButtonReturn:
+            model.discardUnsavedWork()
+            return .terminateNow
+        default:
+            return .terminateCancel
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Developer aid: `Penlift --render-snapshots <directory>` draws the workspace
         // screens from fixture state to PNG files and exits. It never opens a port.

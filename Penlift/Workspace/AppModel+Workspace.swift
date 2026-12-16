@@ -352,6 +352,10 @@ extension AppModel {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let ext = url.pathExtension.lowercased()
+        if Self.projectFileExtensions.contains(ext) {
+            openProject(at: url)
+            return
+        }
         if ext == "ta4ink" || (ext == "json" && url.lastPathComponent.contains("ink")) {
             loadInkDocument(url: url)
             openTool(.inkCanvas)
@@ -939,6 +943,8 @@ extension AppModel {
     /// or send a stop, so nothing is left moving unattended: a plot is held, to be
     /// resumed deliberately, and a frame pass is ended.
     func appMovedToBackground() {
+        // iOS can end the app while it is off screen, without a chance to ask about saving.
+        performAutosave()
         if preparingStream { halt() }
         if let current = run, current.isActive {
             if current.kind == .frame {
