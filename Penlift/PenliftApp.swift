@@ -20,10 +20,16 @@ struct PenliftApp: App {
                 .navigationSubtitle(model.hasUnsavedChanges ? "Edited" : "")
                 .background(WindowDocumentState(url: model.projectURL, edited: model.hasUnsavedChanges))
                 .onAppear { appDelegate.model = model }
+                .task {
+                    // Picks up a kept sign-in from the keychain. Sends nothing, and the
+                    // snapshot run, which draws fixtures, skips it.
+                    if !CommandLine.arguments.contains("--render-snapshots") { await model.startAccount() }
+                }
         }
         .defaultSize(width: 1100, height: 720)
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
+            SettingsCommands()
             // One window shows the one open project, so New starts a project, not a window.
             CommandGroup(replacing: .newItem) {
                 Button("New Project") { model.newProject() }
@@ -52,6 +58,51 @@ struct PenliftApp: App {
             }
         }
         .handlesExternalEvents(matching: ["penlift", "ta4host"])
+
+        // Settings has a window of its own, opened from the app menu, ⌘, or the sidebar.
+        Window("Settings", id: SettingsWindow.id) {
+            SettingsWindow()
+                .environmentObject(model)
+        }
+        .defaultSize(width: 820, height: 620)
+        .windowResizability(.contentMinSize)
+    }
+}
+
+/// Settings… in the app menu, where every Mac app keeps it.
+private struct SettingsCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { openWindow(id: SettingsWindow.id) }
+                .keyboardShortcut(",", modifiers: .command)
+        }
+    }
+}
+
+/// The Settings window: the account and what belongs to it.
+struct SettingsWindow: View {
+    static let id = "settings"
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        PenliftSettingsView(account: model.account, machine: model.machine, compact: false)
+            .frame(minWidth: 720, idealWidth: 820, minHeight: 500, idealHeight: 620)
+            .background(SettingsWindowButtons())
+    }
+}
+
+/// A settings window is quick to reopen and sizes to its pane, so it is neither
+/// minimised to the Dock nor zoomed.
+private struct SettingsWindowButtons: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            view.window?.standardWindowButton(.miniaturizeButton)?.isEnabled = false
+            view.window?.standardWindowButton(.zoomButton)?.isEnabled = false
+        }
     }
 }
 

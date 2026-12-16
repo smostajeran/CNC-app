@@ -12,6 +12,9 @@ import SwiftUI
 enum WorkspaceSnapshots {
     static let reference = CGSize(width: 1100, height: 772)
     static let small = CGSize(width: 820, height: 612)
+    /// The Settings window as it opens, and tall enough to show a whole pane.
+    static let settings = CGSize(width: 820, height: 620)
+    static let settingsWhole = CGSize(width: 820, height: 1500)
 
     static func render(into directory: URL) async -> Bool {
         do {
@@ -48,6 +51,12 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if project.isEmpty { print("project rehearsal passed") }
+        let knife = KnifeRehearsal.run()
+        for failure in knife {
+            FileHandle.standardError.write(Data("Knife rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if knife.isEmpty { print("knife rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
 
         // Generate, driven against scripted replies: no key is read and nothing is sent.
@@ -77,6 +86,25 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if calibration.isEmpty { print("calibration rehearsal passed") }
+
+        // The optional account: its rehearsal, then Settings in each of its states. Both
+        // run against the reference service in memory; no keychain item is read.
+        let account = await AccountRehearsal.run()
+        for failure in account {
+            FileHandle.standardError.write(Data("Account rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if account.isEmpty { print("account rehearsal passed") }
+        for scene in await AccountFixtures.scenes(for: .mac) {
+            // The list of sections is always beside the pane in a Mac window.
+            guard let section = scene.section else { continue }
+            for (size, label) in [(settings, "820x620"), (settingsWhole, "whole-820x1500")] {
+                let view = PenliftSettingsView(
+                    account: scene.account, machine: scene.machine, compact: false, showing: section, loads: false
+                )
+                ok = await write(AnyView(view), "\(scene.name)-\(label)", size, directory) && ok
+            }
+        }
         print("screen reader pass read \(ScreenReading.answers) answers on \(ScreenReading.screens) screens")
         return ok
     }

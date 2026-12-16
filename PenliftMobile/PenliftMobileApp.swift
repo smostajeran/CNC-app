@@ -28,6 +28,8 @@ struct PenliftMobileApp: App {
                         PenChangeNotifier.shared.onContinue = { [weak model] in model?.continueAfterPenChange() }
                         model.penChangeAnnouncer = PenChangeNotifier.shared
                     }
+                    // Picks up a kept sign-in from the keychain. Sends nothing.
+                    .task { await model.startAccount() }
                     .onChange(of: scenePhase) { phase in
                         switch phase {
                         case .background:

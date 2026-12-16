@@ -33,6 +33,10 @@ struct MobileRootView: View {
             .onChange(of: busy) { UIApplication.shared.isIdleTimerDisabled = $0 }
             .onOpenURL { model.openArtwork(url: $0) }
             .workspaceDialogs(model)
+            .environment(\.openPenliftSettings, { model.showSettings = true })
+            .sheet(isPresented: $model.showSettings) {
+                MobileSettingsSheet(model: model)
+            }
     }
 
     private func measured(_ size: CGSize) {
@@ -111,18 +115,51 @@ struct MobileTopBar: View {
 
     private var toolsMenu: some View {
         Menu {
+            // The device tools wait for the current job to end. Settings does not: it
+            // holds the optional account and touches nothing on the plotter.
             Button("Move & calibrate") { openTool(.moveCalibrate) }
+                .disabled(!chrome.deviceToolsEnabled)
             Button("Advanced") { openTool(.advanced) }
+                .disabled(!chrome.deviceToolsEnabled)
+            Divider()
+            Button("Settings") { model.showSettings = true }
         } label: {
             Image(systemName: "wrench.and.screwdriver")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundColor(WS.ink)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
-                .opacity(chrome.deviceToolsEnabled ? 1 : 0.35)
         }
-        .disabled(!chrome.deviceToolsEnabled)
-        .accessibilityLabel("Device tools")
-        .accessibilityHint(chrome.deviceToolsEnabled ? "" : "Available when the current job has ended")
+        .accessibilityLabel("Tools and settings")
+        .accessibilityHint(chrome.deviceToolsEnabled ? "" : "The device tools are available when the current job has ended")
+    }
+}
+
+/// Settings on iPhone and iPad: a sheet over the workspace. A wide sheet shows the list
+/// of sections beside the open pane; a narrow one shows them in turn.
+struct MobileSettingsSheet: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        GeometryReader { proxy in
+            PenliftSettingsView(
+                account: model.account, machine: model.machine,
+                compact: proxy.size.width < 640,
+                close: { model.showSettings = false }
+            )
+        }
+        .roomySheet()
+    }
+}
+
+private extension View {
+    /// On iPad a sheet is by default a narrow column; Settings reads better at page size.
+    @ViewBuilder
+    func roomySheet() -> some View {
+        if #available(iOS 18.0, *) {
+            presentationSizing(.page)
+        } else {
+            self
+        }
     }
 }

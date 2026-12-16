@@ -81,10 +81,8 @@ public enum PageComposer {
             }
             var instrument = PenProfile.profile(for: layer.pen.writingInstrument)
             instrument.nominalFeedMmMin = layer.pen.drawFeed
+            let isKnife = layer.pen.tool == .knife
             var commands: [PlotCommand] = []
-            if layer.pen.pauseBefore {
-                commands.append(.penChange("Pause before \(layer.name)"))
-            }
             for el in elems {
                 if case .textBox(let text, let style) = el.kind {
                     if !style.fontKind.isImplemented {
@@ -133,6 +131,17 @@ public enum PageComposer {
                         )
                     }
                 }
+                if isKnife {
+                    // A cut is one depth at one speed; its order and direction are the knife's.
+                    commands.append(contentsOf: placed.commands.map { command in
+                        switch command {
+                        case .move(let p): return .move(PlotPoint(x: p.x, y: p.y, pressure: layer.pen.pressure))
+                        case .line(let p): return .line(PlotPoint(x: p.x, y: p.y, pressure: layer.pen.pressure))
+                        case .penChange: return command
+                        }
+                    })
+                    continue
+                }
                 // Turn strokes for this pen's pull before pressure and speed are planned along them.
                 let directed = StrokeDirector.direct(
                     placed, mode: layer.pen.strokeDirection, pull: layer.pen.pullDirection
@@ -165,11 +174,17 @@ public enum PageComposer {
                 }
                 commands.append(contentsOf: planned.commands)
             }
-            if layer.pen.pauseAfter {
-                commands.append(.penChange("Pause after \(layer.name)"))
-            }
             var job = PlotJob(commands: commands)
-            if layer.pen.passes > 1 {
+            if isKnife {
+                job = DragKnife.plan(job, settings: layer.pen.knife, passes: layer.pen.passes)
+            }
+            if layer.pen.pauseBefore {
+                job = PlotJob(commands: [.penChange("Pause before \(layer.name)")] + job.commands)
+            }
+            if layer.pen.pauseAfter {
+                job = PlotJob(commands: job.commands + [.penChange("Pause after \(layer.name)")])
+            }
+            if !isKnife, layer.pen.passes > 1 {
                 job = repeatPasses(job, count: layer.pen.passes)
             }
             layerJobs.append((layer, job))
@@ -181,7 +196,9 @@ public enum PageComposer {
         // Do not re-optimize the merged job — that would drop M0 pen-change markers and
         // reshuffle strokes across pens.
         let optimizedLayerJobs: [(PageLayer, PlotJob)] = layerJobs.map { layer, job in
-            (layer, PathOptimizer.optimize(job, mode: .rowsLeftToRight))
+            // A knife's cuts are already in the order it needs, each starting from where
+            // the blade was left by the one before.
+            (layer, layer.pen.tool == .knife ? job : PathOptimizer.optimize(job, mode: .rowsLeftToRight))
         }
 
         let job = mergeLayerJobs(layerJobs)

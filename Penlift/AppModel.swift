@@ -162,6 +162,10 @@ final class AppModel: ObservableObject {
     @Published var studioPanel: StudioPanel = .templates
     /// The Generate panel's conversation with Claude and the drawing it is holding.
     let generate = GenerateSession()
+    /// The optional Penlift account, shown in Settings. Nothing that plots depends on it.
+    let account = AccountModel()
+    /// Settings is open as a sheet (iPhone and iPad; the Mac has a window for it).
+    @Published var showSettings = false
     /// A drag on the studio's paper draws a line instead of moving what is under it.
     @Published var studioDrawingActive = false
     /// The freehand drawing that new strokes join until another one is started.
@@ -2230,6 +2234,28 @@ final class AppModel: ObservableObject {
         let n = page.layers.count + 1
         let id = page.addLayer(named: "Pen \(n)", pen: page.nextPen())
         selectedLayerID = id
+        recomposePage()
+    }
+
+    /// Puts the small test cut on the page for the selected knife, near the page's corner.
+    /// It is placed, checked and plotted like any other item, then deleted.
+    func addKnifeTestCut() {
+        guard let layer = activePenLayer, layer.pen.tool == .knife else { return }
+        checkpointDocument()
+        let art = KnifeTestCut.artwork
+        let el = PageElement(
+            name: "Test cut",
+            kind: .paths(art),
+            xMm: 10,
+            yMm: 10,
+            widthMm: art.widthMm,
+            heightMm: art.heightMm,
+            lockAspect: true,
+            layerID: layer.id,
+            zOrder: (page.elements.map(\.zOrder).max() ?? 0) + 1
+        )
+        page.elements.append(el)
+        selectElement(el.id)
         recomposePage()
     }
 

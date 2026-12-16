@@ -139,10 +139,7 @@ struct BedPreview: View {
                         context.stroke(
                             strokes(part, g),
                             with: .color(Color(penHex: pen.colorHex)),
-                            style: StrokeStyle(
-                                lineWidth: PenStroke.lineWidth(tipMm: pen.tipWidthMm, scale: g.scale, hairline: 1),
-                                lineCap: .round, lineJoin: .round
-                            )
+                            style: PenStroke.style(for: pen, scale: g.scale, hairline: 1)
                         )
                     }
                 } else {

@@ -89,6 +89,7 @@ struct WorkspaceEmergencyStop: View {
 }
 
 struct WorkspaceSidebar: View {
+    @Environment(\.openPenliftSettings) private var openSettings
     let chrome: WorkspaceChrome
     let activeTool: DeviceTool?
     let select: (WorkspaceStage) -> Void
@@ -122,6 +123,17 @@ struct WorkspaceSidebar: View {
                 Rectangle()
                     .fill(WS.sidebarDivider)
                     .frame(height: 1)
+                // Settings holds the optional account. It touches nothing on the plotter,
+                // so it stays open to use while a job runs.
+                Button(action: openSettings) {
+                    Text("Settings")
+                        .font(WS.font(12, .medium))
+                        .foregroundColor(WS.sidebarTool)
+                        .frame(maxWidth: .infinity, minHeight: WS.touch ? 36 : nil, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Your Penlift account, devices, plotters and purchase")
                 Text("TA-4 pen plotter")
                     .font(WS.font(11, .medium))
                     .foregroundColor(WS.sidebarSublabel)

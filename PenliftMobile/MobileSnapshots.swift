@@ -136,6 +136,35 @@ enum MobileSnapshots {
         }
         if calibration.isEmpty { print("calibration rehearsal passed") }
 
+        // The optional account: its rehearsal, then Settings in each of its states, as the
+        // sheet an iPhone shows and as the wider one an iPad shows. Both run against the
+        // reference service in memory; no keychain item is read.
+        let account = await AccountRehearsal.run()
+        for failure in account {
+            print("Account rehearsal failed: \(failure)")
+            ok = false
+        }
+        if account.isEmpty { print("account rehearsal passed") }
+        let none = EdgeInsets()
+        let sheets: [(platform: DevicePlatform, name: String, size: CGSize, compact: Bool)] = [
+            (.iphone, "iphone-393x852", CGSize(width: 393, height: 852), true),
+            (.iphone, "iphone-whole-393x1900", CGSize(width: 393, height: 1900), true),
+            (.ipad, "ipad-sheet-712x1000", CGSize(width: 712, height: 1000), false),
+        ]
+        for sheet in sheets {
+            for state in await AccountFixtures.scenes(for: sheet.platform) {
+                // A wide sheet always has the list of sections beside the pane.
+                if state.section == nil, !sheet.compact { continue }
+                let view = SnapshotScreen(insets: none) {
+                    PenliftSettingsView(
+                        account: state.account, machine: state.machine, compact: sheet.compact,
+                        showing: state.section, loads: false, close: {}
+                    )
+                }
+                ok = await write(view, "\(state.name)-\(sheet.name)", sheet.size, scene, directory) && ok
+            }
+        }
+
         let result = directory.appendingPathComponent("RESULT")
         try? Data((ok ? "ok" : "failed").utf8).write(to: result)
         return ok
