@@ -13,6 +13,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 - [Pens and Generate](docs/pens-and-generate.md)
 - [Projects: saving, opening and autosave](docs/projects.md)
 - [Cutting with a knife](docs/knife-cutting.md)
+- [Accounts: API contract](docs/account/api-v1.md), [backend handover](docs/account/handover.md) and [privacy drafts](docs/account/privacy.md)
 
 ## Project layout
 

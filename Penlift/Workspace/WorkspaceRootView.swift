@@ -6,6 +6,7 @@ import SwiftUI
 /// Connection status and Emergency Stop live in the window toolbar on every screen.
 struct WorkspaceRootView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let inputs = model.workspaceInputs
@@ -33,6 +34,7 @@ struct WorkspaceRootView: View {
             .onAppear { model.refreshPorts() }
             .onOpenURL { model.openArtwork(url: $0) }
             .workspaceDialogs(model)
+            .environment(\.openPenliftSettings, { openWindow(id: SettingsWindow.id) })
     }
 }
 #endif
