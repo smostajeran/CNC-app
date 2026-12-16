@@ -55,6 +55,7 @@ struct MobileWorkspace: View {
 
         VStack(spacing: 0) {
             MobileTopBar(
+                model: model,
                 chrome: chrome,
                 compact: compact,
                 openTool: { model.openTool($0) },
@@ -76,6 +77,7 @@ struct MobileWorkspace: View {
 /// Connection status and Emergency Stop, on every screen. A compact screen has no
 /// sidebar, so the device tools open from a menu here.
 struct MobileTopBar: View {
+    @ObservedObject var model: AppModel
     let chrome: WorkspaceChrome
     let compact: Bool
     let openTool: (DeviceTool) -> Void
@@ -86,11 +88,13 @@ struct MobileTopBar: View {
             if compact {
                 ConnectionChip(badge: chrome.connection)
                 Spacer(minLength: 4)
+                ProjectControls(model: model, compact: true)
                 toolsMenu
             } else {
                 Text("Penlift")
                     .font(WS.font(17, .semibold))
                     .foregroundColor(WS.ink)
+                ProjectControls(model: model)
                 Spacer(minLength: 8)
                 ConnectionChip(badge: chrome.connection)
             }

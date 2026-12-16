@@ -27,7 +27,7 @@ enum CalibrationRehearsal {
         // soft limits on, which on a stock build refuse every pen lift.
         plotter.set("$23", 2)
         plotter.set("$20", 1)
-        let model = AppModel(transport: plotter)
+        let model = AppModel(transport: plotter, workStore: nil)
         model.savesMachineProfile = false
         model.machine = .ta4
 

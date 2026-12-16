@@ -30,6 +30,19 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>Penlift Project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>penlift</string>
+				<string>quill</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>G-code Job</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>

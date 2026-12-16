@@ -42,6 +42,12 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if removal.isEmpty { print("artwork removal rehearsal passed") }
+        let project = ProjectRehearsal.run()
+        for failure in project {
+            FileHandle.standardError.write(Data("Project rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if project.isEmpty { print("project rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
 
         // Generate, driven against scripted replies: no key is read and nothing is sent.
@@ -122,7 +128,9 @@ private struct SnapshotFrame: View {
 
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("Penlift")
+                ProjectControls(model: model, showsName: false)
+                // The window title: the project's name, and "Edited" while it has unsaved work.
+                Text(model.projectTitle + (model.hasUnsavedChanges ? " — Edited" : ""))
                     .font(WS.font(15, .semibold))
                     .foregroundColor(WS.ink)
                 Spacer()
