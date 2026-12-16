@@ -9,12 +9,14 @@ Each pen on the page has a name, a colour and a tip width, alongside its speed, 
 - **Where:** Prepare, under **Pen settings**. The colour is a row of ink swatches; the tip is a width in millimetres with common sizes from 0.1 to 1.0 mm. **Add pen** adds one there.
 - **Previews** draw every line in its pen's colour, at its tip width to scale. A 0.7 mm marker looks broader than a 0.3 mm fineliner on the sheet, as it will on paper.
 - **Pen changes:** a job that uses more than one pen pauses between them. The pause names the pen to load, for example *Load Fineliner 0.3 mm, blue*, and shows its colour and line.
+- **On iPhone and iPad, a notification:** when the plot stops for a pen, Penlift posts a notification with a sound: *Swap the pen. Load Fineliner 0.3 mm, blue, then tap Continue.* It shows over the app, and stays on the lock screen and in Notification Centre until the plot goes on. Its **Continue** button opens Penlift and resumes the plot, the same as **Resume** on the Plot screen; tapping the notice itself only opens the app. Penlift asks to send notifications the first time a job with a pen change starts. A pause that is not for a pen notifies the same way, titled *Plot paused*.
 - **In the studio**, the bar under the paper has a pen menu for the selected item.
 
 Limits:
 
 - The tip width is for the preview and for Generate. It does not change the path: lines are not offset or thinned to allow for a broad tip, and filled shapes are still drawn as outlines.
 - The plotter cannot change pens by itself. Every pen change is a pause and a pen swapped by hand.
+- The notification comes from the iPhone or iPad that is running the plot, and the Mac app has none. A plot runs only while Penlift is on screen, so the notification is for someone who has stepped away from the phone, not for a phone that is doing something else. If notifications are refused in Settings, the pause still shows in the app.
 - A pen's colour is a name and a swatch for people. The plotter draws with whatever pen is in the holder.
 
 ### Stroke direction

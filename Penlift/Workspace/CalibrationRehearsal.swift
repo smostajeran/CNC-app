@@ -452,7 +452,81 @@ enum CalibrationRehearsal {
         check(model.runParse?.plotJob.drawBounds == expected, "the run preview disagreed with the frame")
         check(plotter.machinePosition - offset == SIMD3(90, 20, 5), "the plot left its frame")
         model.lastError = nil
+
+        // A job that stops for a pen says so through the announcer (a notification on
+        // iPhone and iPad), and Continue from there carries on.
+        let announcer = RecordingAnnouncer()
+        model.penChangeAnnouncer = announcer
+        check(model.startStream(gcode: job), "the one-pen job did not start: \(model.lastError ?? "")")
+        check(await settled { model.streamState == .completed }, "the one-pen job never finished")
+        check(announcer.prepared == 0 && announcer.announced.isEmpty, "a job with no pen change asked to notify")
+        model.continueAfterPenChange()
+        check(model.streamState == .completed, "Continue did something with no job waiting for a pen")
+
+        // A finished job still has the plotter for a moment while it parks the pen.
+        func free() async -> Bool { await settled { model.controllerTask == nil && model.busyReason == nil } }
+        check(await free(), "the plotter was still busy after the one-pen job")
+        let twoPens = job + "; PEN CHANGE: Fineliner 0.3 mm, blue — click Resume\nM0\n"
+            + "G0 X20 Y25\nG1 Z0 F1500\nG1 X30 Y25\nG0 Z5\n"
+        check(model.startStream(gcode: twoPens), "the two-pen job did not start: \(model.lastError ?? "")")
+        check(announcer.prepared == 1, "a job with a pen change did not ask to be allowed to notify")
+        check(await settled { model.streamState == .waitingForPenChange && !announcer.announced.isEmpty },
+              "the pen change was not announced")
+        check(announcer.announced.map(\.body) == ["Load Fineliner 0.3 mm, blue, then tap Continue."],
+              "the announcement was \(announcer.announced)")
+        check(announcer.withdrawn == 0, "the announcement was taken back while the job still waits")
+        let drawnBefore = plotter.lines.filter { $0.contains("Y25") }.count
+        check(drawnBefore == 0, "the second pen's lines were sent before Continue")
+        model.continueAfterPenChange()
+        check(announcer.withdrawn == 1, "Continue left the announcement up")
+        check(await settled { model.streamState == .completed }, "the job did not finish after Continue")
+        check(plotter.lines.contains { $0.contains("Y25") }, "the second pen's lines were never sent")
+
+        // The same job as a plot. Pulling down Notification Centre, or locking the phone,
+        // takes the app off screen: a plot that waits for a pen keeps waiting, its notice
+        // stays up, and Continue still carries on once the app is back.
+        check(await free(), "the plotter was still busy after the two-pen job")
+        check(model.importArtwork(text: twoPens, name: "TwoPens.gcode", isSVG: false, url: nil),
+              "the two-pen file did not load")
+        model.openCheck()
+        model.framePlotArea()
+        check(await settled { model.run?.kind == .frame && model.run?.phase == .completed && model.busyReason == nil },
+              "the two-pen frame did not complete: \(model.lastError ?? "")")
+        model.startPlot()
+        check(await settled { model.run?.phase == .waitingForPenChange && announcer.announced.count == 2 },
+              "the two-pen plot did not reach its pen change: \(model.lastError ?? "")")
+        model.appMovedToBackground()
+        check(model.run?.phase == .waitingForPenChange && model.streamState == .waitingForPenChange,
+              "leaving the screen ended the wait for a pen")
+        check(announcer.withdrawn == 1, "leaving the screen took the announcement back")
+        model.appReturnedToForeground()
+        model.continueAfterPenChange()
+        check(announcer.withdrawn == 2, "Continue after returning left the announcement up")
+        check(await settled { model.run?.phase == .completed },
+              "the plot did not finish after Continue from off screen: \(model.lastError ?? "")")
+        model.motionWarning = nil
+        model.lastError = nil
+
+        // Stopping instead of continuing takes the announcement back too.
+        check(await free(), "the plotter was still busy after the two-pen plot")
+        check(model.startStream(gcode: twoPens), "the last two-pen job did not start: \(model.lastError ?? "")")
+        check(await settled { model.streamState == .waitingForPenChange && announcer.announced.count == 3 },
+              "the third pen change was not announced")
+        model.halt()
+        check(await settled { announcer.withdrawn == 3 }, "stopping at a pen change left the announcement up")
+        model.lastError = nil
         return failures
+    }
+
+    /// Stands in for the notification centre.
+    private final class RecordingAnnouncer: PenChangeAnnouncing {
+        var prepared = 0
+        var announced: [PenChangeAlert] = []
+        var withdrawn = 0
+
+        func prepare() { prepared += 1 }
+        func announce(_ alert: PenChangeAlert) { announced.append(alert) }
+        func withdraw() { withdrawn += 1 }
     }
 
     private static func settled(
