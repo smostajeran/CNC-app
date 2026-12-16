@@ -61,6 +61,15 @@ enum WorkspaceFixtures {
             }
             return model
         },
+        Fixture(name: "p09-knife") {
+            let model = withArtwork(connected(base()))
+            model.prepareTool = .penLayer
+            if let id = model.activePenLayer?.id {
+                model.updateLayer(id) { $0.pen.useKnife(for: .fabric) }
+            }
+            model.addKnifeTestCut()
+            return model
+        },
         Fixture(name: "p07-two-pens") {
             let model = twoPenDesign()
             model.useStudioDesign()

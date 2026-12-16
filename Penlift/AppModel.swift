@@ -2233,6 +2233,28 @@ final class AppModel: ObservableObject {
         recomposePage()
     }
 
+    /// Puts the small test cut on the page for the selected knife, near the page's corner.
+    /// It is placed, checked and plotted like any other item, then deleted.
+    func addKnifeTestCut() {
+        guard let layer = activePenLayer, layer.pen.tool == .knife else { return }
+        checkpointDocument()
+        let art = KnifeTestCut.artwork
+        let el = PageElement(
+            name: "Test cut",
+            kind: .paths(art),
+            xMm: 10,
+            yMm: 10,
+            widthMm: art.widthMm,
+            heightMm: art.heightMm,
+            lockAspect: true,
+            layerID: layer.id,
+            zOrder: (page.elements.map(\.zOrder).max() ?? 0) + 1
+        )
+        page.elements.append(el)
+        selectElement(el.id)
+        recomposePage()
+    }
+
     /// Removes a pen nothing is drawn with.
     func removePenLayer(_ id: UUID) {
         guard page.canRemoveLayer(id) else { return }

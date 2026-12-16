@@ -352,13 +352,10 @@ struct StudioCanvas: View {
         for element in elements {
             let outline = cache.outline(for: element, profile: model.machine)
             let pen = pens[element.layerID]
-            let width = PenStroke.lineWidth(
-                tipMm: pen?.tipWidthMm ?? PenPreset.defaultTipWidthMm, scale: layout.scale
-            )
             context.stroke(
                 outline.path.applying(layout.transform(for: element)),
                 with: .color(pen.map { Color(penHex: $0.colorHex) } ?? WS.ink),
-                style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
+                style: PenStroke.style(for: pen, scale: layout.scale)
             )
         }
 

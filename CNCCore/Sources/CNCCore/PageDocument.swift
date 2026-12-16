@@ -111,6 +111,10 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
     public var strokeDirection: StrokeDirectionMode
     /// Which way this pen is pulled across the bed. Used unless `strokeDirection` is `.any`.
     public var pullDirection: PullDirection
+    /// What is in the holder: a pen that draws, or a drag knife that cuts.
+    public var tool: PenTool
+    /// Blade settings, used while `tool` is `.knife`.
+    public var knife: KnifeSettings
 
     public init(
         id: UUID = UUID(),
@@ -129,7 +133,9 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         handwritingMotion: Bool = true,
         handwritingGeometryVariation: Bool = false,
         strokeDirection: StrokeDirectionMode = .any,
-        pullDirection: PullDirection = .right
+        pullDirection: PullDirection = .right,
+        tool: PenTool = .pen,
+        knife: KnifeSettings = KnifeSettings()
     ) {
         self.id = id
         self.name = name
@@ -148,6 +154,8 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         self.handwritingGeometryVariation = handwritingGeometryVariation
         self.strokeDirection = strokeDirection
         self.pullDirection = pullDirection
+        self.tool = tool
+        self.knife = knife
     }
 
     public static let fineliner = PenPreset(
@@ -190,6 +198,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         case pauseBefore, pauseAfter, penDownZ, penUpZ, tipWidthMm
         case writingInstrument, handwritingMotion, handwritingGeometryVariation
         case strokeDirection, pullDirection
+        case tool, knife
     }
 
     public init(from decoder: Decoder) throws {
@@ -214,6 +223,8 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
             .flatMap(StrokeDirectionMode.init(rawValue:)) ?? .any
         pullDirection = (try c.decodeIfPresent(String.self, forKey: .pullDirection))
             .flatMap(PullDirection.init(rawValue:)) ?? .right
+        tool = (try c.decodeIfPresent(String.self, forKey: .tool)).flatMap(PenTool.init(rawValue:)) ?? .pen
+        knife = try c.decodeIfPresent(KnifeSettings.self, forKey: .knife) ?? KnifeSettings()
     }
 }
 

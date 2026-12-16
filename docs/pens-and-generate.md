@@ -12,6 +12,8 @@ Each pen on the page has a name, a colour and a tip width, alongside its speed, 
 - **On iPhone and iPad, a notification:** when the plot stops for a pen, Penlift posts a notification with a sound: *Swap the pen. Load Fineliner 0.3 mm, blue, then tap Continue.* It shows over the app, and stays on the lock screen and in Notification Centre until the plot goes on. Its **Continue** button opens Penlift and resumes the plot, the same as **Resume** on the Plot screen; tapping the notice itself only opens the app. Penlift asks to send notifications the first time a job with a pen change starts. A pause that is not for a pen notifies the same way, titled *Plot paused*.
 - **In the studio**, the bar under the paper has a pen menu for the selected item.
 
+A pen can also be a knife: see [Cutting with a knife](knife-cutting.md).
+
 Limits:
 
 - The tip width is for the preview and for Generate. It does not change the path: lines are not offset or thinned to allow for a broad tip, and filled shapes are still drawn as outlines.
