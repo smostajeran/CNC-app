@@ -121,6 +121,85 @@ struct PenTipPicker: View {
     }
 }
 
+/// How this pen's strokes are directed, and which way the pen is pulled across the bed.
+struct PenDirectionPicker: View {
+    let mode: StrokeDirectionMode
+    let pull: PullDirection
+    let pickMode: (StrokeDirectionMode) -> Void
+    let pickPull: (PullDirection) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Stroke direction")
+                .font(WS.font(11, .medium))
+                .foregroundColor(WS.steel)
+            HStack(spacing: 5) {
+                ForEach(StrokeDirectionMode.allCases) { choice in
+                    chip(
+                        choice.label, selected: choice == mode, size: 11,
+                        help: choice.detail, spoken: "\(choice.label) stroke direction"
+                    ) { pickMode(choice) }
+                }
+            }
+            if mode != .any {
+                HStack(spacing: 5) {
+                    ForEach(PullDirection.allCases) { direction in
+                        chip(
+                            direction.arrow, selected: direction == pull, size: 14,
+                            help: "The pen is pulled toward the \(Self.side(direction)) of the bed preview",
+                            spoken: "Pull \(direction.label.lowercased())"
+                        ) { pickPull(direction) }
+                    }
+                }
+            }
+            Text(caption)
+                .font(WS.font(10, .regular))
+                .foregroundColor(WS.steel)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var caption: String {
+        guard mode != .any else { return mode.detail }
+        return mode.detail + " Pulled toward the \(Self.side(pull)) of the bed preview."
+    }
+
+    private static func side(_ direction: PullDirection) -> String {
+        switch direction {
+        case .right: return "right"
+        case .left: return "left"
+        case .up: return "top"
+        case .down: return "bottom"
+        }
+    }
+
+    private func chip(
+        _ title: String, selected: Bool, size: CGFloat, help: String, spoken: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(WS.font(size, .medium))
+                .foregroundColor(selected ? WS.accent : WS.ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(selected ? Color(hex: 0xEBEFFF) : Color(hex: 0xF4F5F8))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(selected ? WS.accent : Color.clear, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(spoken)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 /// A short line drawn the way the pen draws it: its colour, at its tip width.
 struct PenSample: View {
     let pen: PenPreset

@@ -107,6 +107,10 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
     public var handwritingMotion: Bool
     /// When true, also apply small seeded XY imperfections (off by default for layout fidelity).
     public var handwritingGeometryVariation: Bool
+    /// Whether this pen's strokes are turned to start from one side, or split so it is never pushed.
+    public var strokeDirection: StrokeDirectionMode
+    /// Which way this pen is pulled across the bed. Used unless `strokeDirection` is `.any`.
+    public var pullDirection: PullDirection
 
     public init(
         id: UUID = UUID(),
@@ -123,7 +127,9 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         tipWidthMm: Double = PenPreset.defaultTipWidthMm,
         writingInstrument: WritingInstrument = .ballpoint,
         handwritingMotion: Bool = true,
-        handwritingGeometryVariation: Bool = false
+        handwritingGeometryVariation: Bool = false,
+        strokeDirection: StrokeDirectionMode = .any,
+        pullDirection: PullDirection = .right
     ) {
         self.id = id
         self.name = name
@@ -140,6 +146,8 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         self.writingInstrument = writingInstrument
         self.handwritingMotion = handwritingMotion
         self.handwritingGeometryVariation = handwritingGeometryVariation
+        self.strokeDirection = strokeDirection
+        self.pullDirection = pullDirection
     }
 
     public static let fineliner = PenPreset(
@@ -181,6 +189,7 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         case id, name, colorHex, pressure, drawFeed, liftDelayMs, passes
         case pauseBefore, pauseAfter, penDownZ, penUpZ, tipWidthMm
         case writingInstrument, handwritingMotion, handwritingGeometryVariation
+        case strokeDirection, pullDirection
     }
 
     public init(from decoder: Decoder) throws {
@@ -200,6 +209,11 @@ public struct PenPreset: Equatable, Sendable, Codable, Identifiable, Hashable {
         writingInstrument = try c.decodeIfPresent(WritingInstrument.self, forKey: .writingInstrument) ?? .ballpoint
         handwritingMotion = try c.decodeIfPresent(Bool.self, forKey: .handwritingMotion) ?? true
         handwritingGeometryVariation = try c.decodeIfPresent(Bool.self, forKey: .handwritingGeometryVariation) ?? false
+        // Read as text so a value from a newer version opens as the default instead of failing.
+        strokeDirection = (try c.decodeIfPresent(String.self, forKey: .strokeDirection))
+            .flatMap(StrokeDirectionMode.init(rawValue:)) ?? .any
+        pullDirection = (try c.decodeIfPresent(String.self, forKey: .pullDirection))
+            .flatMap(PullDirection.init(rawValue:)) ?? .right
     }
 }
 

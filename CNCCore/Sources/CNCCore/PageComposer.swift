@@ -133,7 +133,11 @@ public enum PageComposer {
                         )
                     }
                 }
-                var planned = placed
+                // Turn strokes for this pen's pull before pressure and speed are planned along them.
+                let directed = StrokeDirector.direct(
+                    placed, mode: layer.pen.strokeDirection, pull: layer.pen.pullDirection
+                )
+                var planned = directed
                 if layer.pen.handwritingMotion {
                     // Pressure/velocity planning is on by default; geometric jitter is opt-in
                     // so Compose preview and streamed G-code stay on the same XY layout.
@@ -149,7 +153,7 @@ public enum PageComposer {
                         annotatePlotJob: true
                     )
                     planned = HandwritingSimulator.enrich(
-                        job: placed, config: config, useRecordedPressure: el.isInkSketch
+                        job: directed, config: config, useRecordedPressure: el.isInkSketch
                     )
                 }
                 if layer.pen.handwritingMotion || el.isInkSketch {
@@ -157,7 +161,7 @@ public enum PageComposer {
                     let offset = el.isInkSketch ? 0 : layer.pen.pressure - instrument.basePressure
                     planned = applyPenLimits(planned, pressureOffset: offset, pen: instrument)
                 } else {
-                    planned = placed.applyingPressure(layer.pen.pressure)
+                    planned = directed.applyingPressure(layer.pen.pressure)
                 }
                 commands.append(contentsOf: planned.commands)
             }

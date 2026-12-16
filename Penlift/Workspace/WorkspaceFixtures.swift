@@ -50,6 +50,17 @@ enum WorkspaceFixtures {
             model.prepareTool = .penLayer
             return model
         },
+        Fixture(name: "p08-pen-pull-only") {
+            let model = withArtwork(connected(base()))
+            model.prepareTool = .penLayer
+            if let id = model.activePenLayer?.id {
+                model.updateLayer(id) {
+                    $0.pen.strokeDirection = .pullOnly
+                    $0.pen.pullDirection = .left
+                }
+            }
+            return model
+        },
         Fixture(name: "p07-two-pens") {
             let model = twoPenDesign()
             model.useStudioDesign()
