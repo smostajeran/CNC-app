@@ -696,22 +696,47 @@ private struct PenLayerInspector: View {
                 .help("Removes the selected pen when nothing is drawn with it")
             }
         }
+        let knife = active?.pen.tool == .knife
         if let active {
-            PenNameField(name: active.pen.name) { name in
+            PenToolPicker(tool: active.pen.tool) { tool in
+                edit { pen in
+                    switch tool {
+                    case .knife: if pen.tool != .knife { pen.useKnife(for: pen.knife.material ?? .paper) }
+                    case .pen: pen.usePen()
+                    }
+                }
+            }
+            PenNameField(name: active.pen.name, label: knife ? "Knife name" : "Pen name") { name in
                 edit { $0.name = name }
             }
-            PenSwatchPicker(hex: active.pen.colorHex) { hex in
+            PenSwatchPicker(hex: active.pen.colorHex, title: knife ? "Colour in the preview" : "Ink colour") { hex in
                 edit { $0.colorHex = hex }
             }
-            NumberField(label: "Tip width (mm)", value: active.pen.tipWidthMm, decimals: 2) { value in
-                edit { $0.tipWidthMm = value }
-            }
-            PenTipPicker(width: active.pen.tipWidthMm) { size in
-                edit { $0.tipWidthMm = size }
+            if knife {
+                KnifeMaterialPicker(material: active.pen.knife.material) { material in
+                    edit { $0.useKnife(for: material) }
+                }
+                HStack(spacing: 10) {
+                    NumberField(label: "Blade offset (mm)", value: active.pen.knife.bladeOffsetMm, decimals: 2) { value in
+                        edit { $0.knife.bladeOffsetMm = value }
+                    }
+                    .help("How far the blade's tip trails the centre of its holder. It is printed on the blade's packet: often 0.25 mm for a 45° blade and 0.5 mm for a 60° one.")
+                    NumberField(label: "Overcut (mm)", value: active.pen.knife.overcutMm, decimals: 1) { value in
+                        edit { $0.knife.overcutMm = value }
+                    }
+                    .help("How far a closed shape is cut past its start, so the piece comes free")
+                }
+            } else {
+                NumberField(label: "Tip width (mm)", value: active.pen.tipWidthMm, decimals: 2) { value in
+                    edit { $0.tipWidthMm = value }
+                }
+                PenTipPicker(width: active.pen.tipWidthMm) { size in
+                    edit { $0.tipWidthMm = size }
+                }
             }
         }
         HStack(spacing: 10) {
-            NumberField(label: "Feed (mm/min)", value: active?.pen.drawFeed, decimals: 0) { value in
+            NumberField(label: knife ? "Cut speed (mm/min)" : "Feed (mm/min)", value: active?.pen.drawFeed, decimals: 0) { value in
                 edit { $0.drawFeed = min(max(value, 50), 10_000) }
             }
             NumberField(label: "Passes", value: active.map { Double($0.pen.passes) }, decimals: 0) { value in
@@ -719,14 +744,18 @@ private struct PenLayerInspector: View {
             }
         }
         HStack(spacing: 10) {
-            NumberField(label: "Pressure (0–1)", value: active?.pen.pressure, decimals: 2) { value in
+            NumberField(label: knife ? "Cut pressure (0–1)" : "Pressure (0–1)", value: active?.pen.pressure, decimals: 2) { value in
                 edit { $0.pressure = min(max(value, 0), 1) }
             }
             NumberField(label: "Lift delay (ms)", value: active?.pen.liftDelayMs, decimals: 0) { value in
                 edit { $0.liftDelayMs = min(max(value, 0), 5_000) }
             }
         }
-        if let active {
+        if knife {
+            Button("Add test cut") { model.addKnifeTestCut() }
+                .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
+                .help("Adds a 10 mm square with a triangle inside to the page. Cut it on a spare corner: the triangle should drop out and the square lift away with sharp corners.")
+        } else if let active {
             PenDirectionPicker(
                 mode: active.pen.strokeDirection,
                 pull: active.pen.pullDirection,
@@ -750,6 +779,7 @@ private struct PenLayerInspector: View {
 /// The pen's name, as it is asked for at a pen change.
 private struct PenNameField: View {
     let name: String
+    var label = "Pen name"
     let commit: (String) -> Void
 
     @State private var text = ""
@@ -757,7 +787,7 @@ private struct PenNameField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Pen name")
+            Text(label)
                 .font(WS.font(11, .medium))
                 .foregroundColor(WS.steel)
             TextField("", text: $text)
@@ -768,7 +798,7 @@ private struct PenNameField: View {
                 .onChange(of: focused) { isFocused in
                     if !isFocused { apply() }
                 }
-                .accessibilityLabel("Pen name")
+                .accessibilityLabel(label)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { text = name }

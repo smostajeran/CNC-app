@@ -51,6 +51,12 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if project.isEmpty { print("project rehearsal passed") }
+        let knife = KnifeRehearsal.run()
+        for failure in knife {
+            FileHandle.standardError.write(Data("Knife rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if knife.isEmpty { print("knife rehearsal passed") }
         ok = await write(rehearsal.model, "\(rehearsal.name)-1100x772", reference, directory) && ok
 
         // Generate, driven against scripted replies: no key is read and nothing is sent.

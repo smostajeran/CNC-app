@@ -12,6 +12,18 @@ enum PenStroke {
     static func lineWidth(tipMm: Double, scale: CGFloat, hairline: CGFloat = 0.75) -> CGFloat {
         max(hairline, CGFloat(tipMm) * scale)
     }
+
+    /// How a tool's lines are stroked: a pen's at its tip width, a knife's as a thin
+    /// dashed cut line, since a cut has no width to show.
+    static func style(for pen: PenPreset?, scale: CGFloat, hairline: CGFloat = 0.75) -> StrokeStyle {
+        if pen?.tool == .knife {
+            return StrokeStyle(lineWidth: max(hairline, 1), lineCap: .butt, lineJoin: .round, dash: [5, 3])
+        }
+        return StrokeStyle(
+            lineWidth: lineWidth(tipMm: pen?.tipWidthMm ?? PenPreset.defaultTipWidthMm, scale: scale, hairline: hairline),
+            lineCap: .round, lineJoin: .round
+        )
+    }
 }
 
 extension Color {
@@ -32,13 +44,15 @@ extension Color {
 /// A row of ink colours to pick from, with a well for any other colour.
 struct PenSwatchPicker: View {
     let hex: String
+    /// What the colour is of: a pen's ink, or the colour a knife's cuts are shown in.
+    var title = "Ink colour"
     let pick: (String) -> Void
 
     private var current: String { hex.uppercased() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Ink colour")
+            Text(title)
                 .font(WS.font(11, .medium))
                 .foregroundColor(WS.steel)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 24, maximum: 28), spacing: 6)], alignment: .leading, spacing: 6) {
@@ -200,16 +214,119 @@ struct PenDirectionPicker: View {
     }
 }
 
-/// A short line drawn the way the pen draws it: its colour, at its tip width.
+/// A short line drawn the way the tool leaves it: a pen's in its colour at its tip width,
+/// a knife's as a dashed cut line.
 struct PenSample: View {
     let pen: PenPreset
     var scale: CGFloat = 4
 
     var body: some View {
-        Capsule()
-            .fill(Color(penHex: pen.colorHex))
-            .frame(width: 26, height: max(1, CGFloat(pen.tipWidthMm) * scale))
-            .frame(width: 26, height: 14)
-            .accessibilityHidden(true)
+        Group {
+            if pen.tool == .knife {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: 7))
+                    path.addLine(to: CGPoint(x: 26, y: 7))
+                }
+                .stroke(Color(penHex: pen.colorHex), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+            } else {
+                Capsule()
+                    .fill(Color(penHex: pen.colorHex))
+                    .frame(width: 26, height: max(1, CGFloat(pen.tipWidthMm) * scale))
+            }
+        }
+        .frame(width: 26, height: 14)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One choice in a row of choices.
+private struct PenChoiceChip: View {
+    let title: String
+    let selected: Bool
+    let help: String
+    let spoken: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(WS.font(11, .medium))
+                .foregroundColor(selected ? WS.accent : WS.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(selected ? Color(hex: 0xEBEFFF) : Color(hex: 0xF4F5F8))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(selected ? WS.accent : Color.clear, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(spoken)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// What is in the holder: a pen that draws, or a drag knife that cuts.
+struct PenToolPicker: View {
+    let tool: PenTool
+    let pick: (PenTool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Tool")
+                .font(WS.font(11, .medium))
+                .foregroundColor(WS.steel)
+            HStack(spacing: 5) {
+                PenChoiceChip(
+                    title: PenTool.pen.label, selected: tool == .pen,
+                    help: "Draws these lines with a pen", spoken: "Pen tool"
+                ) { pick(.pen) }
+                PenChoiceChip(
+                    title: PenTool.knife.label, selected: tool == .knife,
+                    help: "Cuts these lines with a swivel drag knife in the pen holder", spoken: "Knife tool"
+                ) { pick(.knife) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The material a knife is set up for. Picking one sets speed, passes, pressure and overcut.
+struct KnifeMaterialPicker: View {
+    let material: KnifeMaterial?
+    let pick: (KnifeMaterial) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Material")
+                .font(WS.font(11, .medium))
+                .foregroundColor(WS.steel)
+            HStack(spacing: 5) {
+                ForEach(KnifeMaterial.allCases) { choice in
+                    PenChoiceChip(
+                        title: choice.label, selected: choice == material,
+                        help: "Sets cut speed, passes, pressure and overcut to a starting point for \(choice.label.lowercased())",
+                        spoken: "\(choice.label) material"
+                    ) { pick(choice) }
+                }
+            }
+            Text(caption)
+                .font(WS.font(10, .regular))
+                .foregroundColor(WS.steel)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var caption: String {
+        let start = "A starting point: tune it with a test cut. Put a cutting mat under the material."
+        guard let advice = material?.advice else { return start }
+        return advice + " " + start
     }
 }

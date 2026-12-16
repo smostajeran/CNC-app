@@ -57,6 +57,10 @@ extension PenPreset {
 
     /// Enough to pick the pen out of a pot: "Fineliner 0.3 mm, black".
     public var summary: String {
+        if tool == .knife {
+            guard let material = knife.material else { return name }
+            return "\(name) for \(material.label.lowercased())"
+        }
         let base = "\(name) \(tipLabel)"
         guard let colorName else { return base }
         return "\(base), \(colorName)"
