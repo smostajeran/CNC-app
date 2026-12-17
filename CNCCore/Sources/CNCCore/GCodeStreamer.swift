@@ -158,6 +158,17 @@ public final class GCodeStreamer: @unchecked Sendable {
         _state = .running
     }
 
+    /// Start part-way through the loaded job. The lines before `line` count as done.
+    public func start(from line: Int) {
+        lock.lock(); defer { lock.unlock() }
+        resetCountersUnlocked()
+        let first = min(max(line, 0), _lines.count)
+        _index = first
+        _ackedCount = first
+        _state = .running
+        maybeFinishSendingUnlocked()
+    }
+
     public func pause() {
         lock.lock(); defer { lock.unlock() }
         if _state == .running { _state = .paused }

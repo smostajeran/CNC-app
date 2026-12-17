@@ -79,6 +79,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private var _refuses: Set<String> = []
     private var _limitPins = ""
     public var isOpen = false
+    private var linkDown = false
 
     private static let defaultSettings: [String: Double] = [
         "$3": 0, "$10": 1, "$20": 0, "$21": 0, "$22": 1, "$23": 0, "$27": 1,
@@ -167,12 +168,42 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         }
     }
 
-    public func open(path: String, baudRate: Int) throws { isOpen = true }
+    public func open(path: String, baudRate: Int) throws {
+        locked {
+            linkDown = false
+            // Whatever the plotter said while nobody was listening is gone.
+            outbox.removeAll()
+            owedReplies = 0
+        }
+        isOpen = true
+    }
+
     public func close() { isOpen = false }
+
+    /// The link goes away. The plotter keeps what it has and goes on running it.
+    public func dropLink() { locked { linkDown = true } }
+
+    /// Switched off and on again: the position is gone, and with homing on it wakes locked.
+    public func powerCycle() {
+        locked {
+            reset()
+            outbox.removeAll()
+            position = SIMD3(0, 0, 0)
+            motionEnds = .distantPast
+            state = (_settings["$22"] ?? 0) >= 1 ? .alarm : .idle
+        }
+    }
+
+    /// Brings the plotter up to the present without talking to it.
+    public func catchUp() { locked { advance() } }
+
+    /// Standing still with nothing left to run.
+    public var isAtRest: Bool { locked { state == .idle && rx.isEmpty && sync == nil } }
 
     public func write(_ data: Data) throws {
         lock.lock(); defer { lock.unlock() }
         advance()
+        if linkDown { throw NetworkLinkError.closedByPeer }
         if data.count == 1, let byte = data.first {
             if byte != GRBLRealtime.status, byte < 0x20 || byte == GRBLRealtime.feedHold || byte == GRBLRealtime.cycleStart {
                 _realtime.append(byte)
@@ -199,6 +230,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     public func read(maxLength: Int, timeout: TimeInterval) throws -> Data {
         lock.lock(); defer { lock.unlock() }
         advance()
+        if linkDown { throw NetworkLinkError.closedByPeer }
         // Replies leave in the order they were queued, as many as are due.
         var data = Data()
         let now = Date()
