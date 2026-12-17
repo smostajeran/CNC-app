@@ -25,7 +25,7 @@ public enum WorkspaceStage: Int, CaseIterable, Equatable, Sendable, Identifiable
         case .connect: return medium == .usb ? "USB & motor power" : "Network & motor power"
         case .prepare: return "Artwork & paper"
         case .check: return "Preflight & frame"
-        case .plot: return "Monitor job"
+        case .plot: return "Monitor plot"
         }
     }
 
@@ -360,14 +360,13 @@ public enum WorkspaceLayout: String, Equatable, Sendable {
     case device, chooseArtwork, prepareOverview, placement, paperOrigin, penLayer, check, plot
 }
 
+/// The question asked before a plot is ended, as a system alert shows it.
 public struct StopConfirmation: Equatable, Sendable {
-    public var eyebrow: String
     public var title: String
-    public var body: String
-    public var fileName: String
-    public var stateLine: String
-    public var keepTitle: String
+    /// What the plot is doing now and what stopping costs.
+    public var message: String
     public var stopTitle: String
+    public var cancelTitle: String
 }
 
 /// One screen of the workspace: what to say and which controls are live.

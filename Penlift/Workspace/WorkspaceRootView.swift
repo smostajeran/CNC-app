@@ -58,7 +58,7 @@ private struct WorkspaceDialogs: ViewModifier {
             }
             .alert("Reset machine settings?", isPresented: $model.confirmFactoryReset) {
                 Button("Cancel", role: .cancel) {}
-                Button("Reset to factory", role: .destructive) { model.performFactoryReset() }
+                Button("Reset to Factory", role: .destructive) { model.performFactoryReset() }
             } message: {
                 Text("This restores the controller’s factory numbers. Drawing size and speed may change — run Check machine afterward.")
             }
@@ -171,14 +171,20 @@ struct WorkspaceBody: View {
             }
         }
         .background(WS.window)
-        .overlay {
-            if let stopDialog {
-                StopConfirmationOverlay(
-                    dialog: stopDialog,
-                    keep: { model.showStopConfirmation = false },
-                    stop: { model.stopRun() }
-                )
-            }
+        // The system's alert: Cancel is what Return and Escape choose, and Stop is marked
+        // as the action that cannot be taken back.
+        .alert(
+            stopDialog?.title ?? "",
+            isPresented: Binding(
+                get: { stopDialog != nil },
+                set: { if !$0 { model.showStopConfirmation = false } }
+            ),
+            presenting: stopDialog
+        ) { dialog in
+            Button(dialog.stopTitle, role: .destructive) { model.stopRun() }
+            Button(dialog.cancelTitle, role: .cancel) { model.showStopConfirmation = false }
+        } message: { dialog in
+            Text(dialog.message)
         }
     }
 
