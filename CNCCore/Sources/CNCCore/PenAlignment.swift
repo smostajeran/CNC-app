@@ -90,6 +90,14 @@ public struct PenSeating: Equatable, Sendable {
         /// A test mark is on the sheet, waiting to be judged.
         case judging
         case seated
+
+        /// True while the lift is down or moving for the seating.
+        public var isActive: Bool {
+            switch self {
+            case .lowering, .holding, .marking, .judging: return true
+            case .needed, .seated: return false
+            }
+        }
     }
 
     public enum Verdict: Equatable, Sendable {
@@ -108,12 +116,7 @@ public struct PenSeating: Equatable, Sendable {
     public init() {}
 
     /// True while the lift is down or moving for the seating: nothing else may move the plotter.
-    public var isActive: Bool {
-        switch phase {
-        case .lowering, .holding, .marking, .judging: return true
-        case .needed, .seated: return false
-        }
-    }
+    public var isActive: Bool { phase.isActive }
 
     /// Starts over: the head goes to the margin and the lift comes down.
     public mutating func begin() {

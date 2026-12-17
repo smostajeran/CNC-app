@@ -7,9 +7,16 @@ public struct PenChangeAlert: Equatable, Sendable {
     public var body: String
 
     /// - Parameter label: what the job wrote before the pause, as `PenChangeNote.labels` reads it.
-    public static func make(for label: String?) -> PenChangeAlert {
+    /// - Parameter seatsPen: the plotter waits with its lift at the seating height, so the
+    ///   new pen is fitted with its tip resting on the paper.
+    public static func make(for label: String?, seatsPen: Bool = false) -> PenChangeAlert {
         if let pen = PenChangeNote.penName(for: label) {
-            return PenChangeAlert(title: "Swap the pen", body: "Load \(pen), then tap Continue.")
+            return PenChangeAlert(
+                title: "Swap the pen",
+                body: seatsPen
+                    ? "Load \(pen) and rest its tip on the paper, then tap Continue."
+                    : "Load \(pen), then tap Continue."
+            )
         }
         if let label = label?.trimmingCharacters(in: .whitespaces), PenChangeNote.isPlainPause(label) {
             return PenChangeAlert(
