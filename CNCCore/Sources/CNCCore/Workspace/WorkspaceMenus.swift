@@ -43,6 +43,7 @@ public extension Workspace {
                     (.runPreflight, "Run Preflight"), (.goToCheck, "Run Preflight"),
                     (.returnToPreflight, "Run Preflight"),
                 ]),
+                command([(.alignPen, "Align Pen")]),
                 command([(.framePlotArea, "Frame Plot Area")]),
                 command([(.startPlot, "Start Plot")]),
             ],

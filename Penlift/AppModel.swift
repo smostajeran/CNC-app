@@ -94,7 +94,19 @@ final class AppModel: ObservableObject {
     /// True while Unlock recovery is in flight (soft-reset briefly reports Alarm — suppress nag).
     @Published var isUnlocking = false
     /// X/Y successfully homed on this USB connection. Cleared after E-Stop / disconnect.
-    @Published var xyHomedThisSession = false
+    @Published var xyHomedThisSession = false {
+        // Where the plotter stands is no longer known: a lift that was holding a pen for
+        // seating may have moved.
+        didSet { if oldValue, !xyHomedThisSession { penSeatingLost() } }
+    }
+    /// Seating the pen that is in the clamp at its drawing height.
+    @Published var penSeating = PenSeating()
+    /// The pen and height the seating belongs to: a different first pen is seated afresh.
+    var penSeatedKey: String?
+    /// Off for fixtures and rehearsals that are not about the pen.
+    var requiresPenSeating = true
+    /// The running plot waits at each pen change with its lift at the seating height.
+    var runSeatsPenAtChanges = false
     /// Homing is running. The plotter sends no status reports until it ends.
     var awaitingHomeCompletion = false
     /// How long the homing cycle may take before it is reported as not finishing.
@@ -424,7 +436,7 @@ final class AppModel: ObservableObject {
                 self.runPausesReached += 1
                 self.pauseLabel = label
                 self.penChangeMessage = PenChangeNote.instruction(for: label)
-                self.penChangeAnnouncer?.announce(PenChangeAlert.make(for: label))
+                self.penChangeAnnouncer?.announce(PenChangeAlert.make(for: label, seatsPen: self.runSeatsPenAtChanges))
             }
         }
         refreshPorts()
@@ -957,7 +969,7 @@ final class AppModel: ObservableObject {
     ///
     /// One runs at a time; `controllerTask` names it while it does. `done` and `failed`
     /// run on the main actor. Without `failed`, the reason is shown as an error.
-    private func runOnController<T: Sendable>(
+    func runOnController<T: Sendable>(
         _ label: String,
         _ work: @escaping @Sendable () throws -> T,
         done: @escaping @MainActor (T) -> Void,
@@ -3117,6 +3129,7 @@ final class AppModel: ObservableObject {
         if streamState == .waitingForPenChange {
             penChangeMessage = nil
             pauseLabel = nil
+            penChangedDuringPlot()
         }
         runner.resume()
     }

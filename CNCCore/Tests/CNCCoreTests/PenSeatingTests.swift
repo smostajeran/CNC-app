@@ -143,6 +143,17 @@ final class PenSeatingTests: XCTestCase {
         XCTAssertFalse(plan.canRaise(trim: 0.3))
     }
 
+    func testTheTestMarkIsDrawnAtTheLowestHeightTheJobGoesTo() {
+        // A stroke's height follows its pressure, so a job goes a little above and below
+        // its pen's setting. The mark shows the heaviest contact the job will make.
+        let plan = PenSeatPlan.forPen(.fineliner, profile: .ta4, paper: paper, artwork: nil, jobLowestZ: 0.263)
+        XCTAssertEqual(plan.drawZ(trim: 0), 0.263, accuracy: 1e-9)
+        XCTAssertEqual(plan.drawZ(trim: -0.1), 0.163, accuracy: 1e-9)
+        XCTAssertEqual(plan.seatZ, 0.5, accuracy: 1e-9)
+        XCTAssertTrue(plan.canLower(trim: -0.1))
+        XCTAssertFalse(plan.canLower(trim: -0.2))
+    }
+
     func testAPensOwnHeightsMoveItsSeat() {
         var pen = PenPreset.fineliner
         pen.penDownZ = 1
@@ -201,6 +212,13 @@ final class PenSeatingTests: XCTestCase {
         XCTAssertNil(screen.bar.button(.startPlot))
         XCTAssertEqual(screen.checklist[2].title, "Pen height")
         XCTAssertEqual(screen.checklist[2].tone, .warning)
+        // A pen already clamped would be pushed into the paper by the lift coming down.
+        XCTAssertEqual(screen.callout?.title, "Before the lift comes down")
+        XCTAssertEqual(
+            screen.callout?.body,
+            "Loosen the clamp so the pen can slide up, or take the pen out. The lift lowers by a fixed distance: "
+                + "a pen clamped while it was raised is driven into the paper by that distance."
+        )
         XCTAssertFalse(Workspace.canStart(inputs))
 
         // Even a framed job does not start with an unseated pen.

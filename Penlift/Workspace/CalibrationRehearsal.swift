@@ -28,6 +28,8 @@ enum CalibrationRehearsal {
         plotter.set("$23", 2)
         plotter.set("$20", 1)
         let model = AppModel(transport: plotter, workStore: nil)
+        // The pen's seating has its own run-through, which switches this on.
+        model.requiresPenSeating = false
         model.savesMachineProfile = false
         model.machine = .ta4
 
@@ -259,7 +261,8 @@ enum CalibrationRehearsal {
         // Pen.
         model.setupStep = .pen
         model.penDown()
-        check(await settled { plotter.machinePosition.z == 0 }, "the pen did not come down")
+        // Pen down is the seating height, where a seated pen's tip rests on the paper.
+        check(await settled { abs(plotter.machinePosition.z - model.machine.penSeatZ) < 0.001 }, "the pen did not come down")
         model.setupPenIsSet()
         check(await settled { plotter.machinePosition.z == 5 }, "the pen was not left raised")
         check(model.setupProgress.penSet, "the pen does not count as set")
@@ -362,7 +365,8 @@ enum CalibrationRehearsal {
         check(!client.consoleLines.contains("error:8"), "a jog straight after a pen lift was refused")
         check(model.lastError == nil, "a jog straight after a pen lift reported: \(model.lastError ?? "")")
         model.penDown()
-        check(await settled { plotter.machinePosition.z == 0 }, "the pen did not come down")
+        // Pen down is the seating height, where a seated pen's tip rests on the paper.
+        check(await settled { abs(plotter.machinePosition.z - model.machine.penSeatZ) < 0.001 }, "the pen did not come down")
 
         // Soft limits switched on behind the app's back, on a profile that does not know
         // yet that they stop the pen. The job is inside the bed, so only the lift is at stake.
@@ -395,7 +399,7 @@ enum CalibrationRehearsal {
             "part of the job was sent although its pen lift was refused"
         )
         check(model.coordinator.busyReason == nil, "the refused start left the plotter marked as busy")
-        check(plotter.machinePosition.z == 0, "the pen moved although its lift was refused")
+        check(abs(plotter.machinePosition.z - model.machine.penSeatZ) < 0.001, "the pen moved although its lift was refused")
 
         // The same lift by hand is refused the same way.
         model.lastError = nil
@@ -458,6 +462,13 @@ enum CalibrationRehearsal {
         check(
             await settled { model.controllerTask == nil && model.busyReason == nil },
             "the plotter was still busy after the stopped plot"
+        )
+
+        // The pen is seated at its drawing height before a plot, and at each pen change.
+        failures += await PenSeatRehearsal.run(model: model, plotter: plotter).map { "pen: " + $0 }
+        check(
+            await settled { model.controllerTask == nil && model.busyReason == nil },
+            "the plotter was still busy after the pen was seated"
         )
 
         // A plot that loses its link goes on from where it stopped.

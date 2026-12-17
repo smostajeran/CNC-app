@@ -214,7 +214,18 @@ public struct PenSeatPlan: Equatable, Sendable {
     private let adjustable: Bool
 
     /// A pen layer of a page: seated at the touch height, drawing a little below it.
-    public static func forPen(_ pen: PenPreset, profile: MachineProfile, paper: PlotBounds, artwork: PlotBounds?) -> PenSeatPlan {
+    ///
+    /// `jobLowestZ` is the lowest height this pen's strokes go to in the job as composed
+    /// without a trim. A stroke's height follows its pressure, so that can differ a little
+    /// from the pen's own setting; the test mark is drawn there, at the heaviest contact
+    /// the job will make.
+    public static func forPen(
+        _ pen: PenPreset,
+        profile: MachineProfile,
+        paper: PlotBounds,
+        artwork: PlotBounds?,
+        jobLowestZ: Double? = nil
+    ) -> PenSeatPlan {
         var heights = profile
         heights.penHeightTrimMm = 0
         if let down = pen.penDownZ { heights.penDownZ = down }
@@ -224,7 +235,7 @@ public struct PenSeatPlan: Equatable, Sendable {
             spot: spot,
             seatZ: heights.penSeatZ,
             ticks: pen.tool == .knife ? 0 : spot.ticks,
-            baseDrawZ: heights.z(forPressure: pen.pressure),
+            baseDrawZ: min(max(jobLowestZ ?? heights.z(forPressure: pen.pressure), heights.penDownZ), heights.penSeatZ),
             floorZ: heights.penDownZ,
             adjustable: true
         )

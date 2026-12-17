@@ -889,13 +889,13 @@ public enum Workspace {
             screen.badge = Badge("\(tool.capitalized) not aligned", .warning)
             screen.callout = Callout(
                 .warning,
-                "Why this matters",
-                "The lift lowers the \(tool) by a fixed distance. One fitted while the lift is raised is driven into "
-                    + "the \(sheet) by that distance."
+                "Before the lift comes down",
+                "Loosen the clamp so the \(tool) can slide up, or take the \(tool) out. The lift lowers by a fixed "
+                    + "distance: a \(tool) clamped while it was raised is driven into the \(sheet) by that distance."
             )
             screen.bar = ActionBar(
                 "\(tool.capitalized) alignment required",
-                "The head moves to the corner of the sheet and the lift comes down. Keep clear of the carriage.",
+                "Loosen the clamp first. The head then moves to the corner of the sheet and the lift comes down.",
                 [
                     BarButton(.penAlreadySeated, "Already seated"),
                     BarButton(.alignPen, "Align \(tool)", role: .primary),

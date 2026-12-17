@@ -18,11 +18,24 @@ final class WorkspaceMenuTests: XCTestCase {
     func testEveryCommandIsListedEvenWhenNothingCanBeDone() {
         let menu = Workspace.plotMenu(screen([]))
         XCTAssertEqual(menu.map { $0.map(\.title) }, [
-            ["Run Preflight", "Frame Plot Area", "Start Plot"],
+            ["Run Preflight", "Align Pen", "Frame Plot Area", "Start Plot"],
             ["Pause Plot", "Stop Plot…"],
             ["Find Home…"],
         ])
         XCTAssertTrue(menu.joined().allSatisfy { !$0.enabled })
+    }
+
+    func testAlignPenIsLiveOnlyWhileThePenWaitsToBeAligned() {
+        let waiting = Workspace.plotMenu(screen([
+            BarButton(.penAlreadySeated, "Already seated"), BarButton(.alignPen, "Align pen", role: .primary),
+        ]))
+        XCTAssertEqual(command("Align Pen", in: waiting)?.enabled, true)
+        XCTAssertEqual(command("Align Pen", in: waiting)?.action, .alignPen)
+        // While the lift holds the pen, the answer is given at the plotter, not from a menu.
+        let holding = Workspace.plotMenu(screen([
+            BarButton(.cancelPenSeating, "Cancel"), BarButton(.penIsSeated, "Pen is seated", role: .primary),
+        ]))
+        XCTAssertEqual(command("Align Pen", in: holding)?.enabled, false)
     }
 
     func testACommandIsLiveWhenTheScreenOffersItsAction() {
