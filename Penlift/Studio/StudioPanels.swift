@@ -199,6 +199,9 @@ private struct StudioTemplatesPanel: View {
         .buttonStyle(.plain)
         .disabled(!fits)
         .accessibilityLabel("\(template.name) template")
+        // The label above replaces the tile's own text, so what the template is, and why
+        // one is switched off, is given as its value: a screen reader says both.
+        .accessibilityValue(fits ? template.summary : "Needs a larger plotter bed")
     }
 }
 

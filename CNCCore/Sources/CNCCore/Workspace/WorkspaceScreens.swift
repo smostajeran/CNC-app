@@ -325,7 +325,7 @@ public enum Workspace {
                 ]
             )
         )
-        screen.checklistEyebrow = "JOB SETTINGS"
+        screen.checklistEyebrow = "PLOT SETTINGS"
         screen.checklistTitle = "Paper & pen"
         screen.badge = fitBadge(inputs.fit, fitting: Badge("Artwork loaded", .info))
         screen.legend = legend(for: inputs.fit)
@@ -1080,8 +1080,9 @@ public enum Workspace {
                 .info,
                 "Before plotting again",
                 alarm
-                    ? "The controller came back locked. Unlock it in Connect and home X/Y, then run preflight and frame the sheet again."
-                    : "Check the paper and pen, then run preflight and frame the sheet again."
+                    ? "The controller came back locked, so the pen may still be on the paper. Unlock it in Connect "
+                        + "and home X/Y, then run preflight and frame the sheet again."
+                    : "The pen is raised. Check the paper and pen, then run preflight and frame the sheet again."
             )
             panel.eyebrow = "FINAL PLOT PROGRESS"
             panel.badge = Badge("Stopped", .warning)
@@ -1292,7 +1293,8 @@ public enum Workspace {
         case .stopUnconfirmed:
             doing = "is at \(percent)%, and the plotter has not acknowledged the last stop"
         default:
-            doing = "is plotting at \(percent)%"
+            // Asking holds a moving plot; the plotter has not reported the hold yet.
+            doing = "is pausing at \(percent)%"
         }
         return StopConfirmation(
             title: "Stop this plot?",

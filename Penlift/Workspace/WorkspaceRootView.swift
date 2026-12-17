@@ -32,6 +32,8 @@ struct WorkspaceRootView: View {
                 }
             }
             .onAppear { model.refreshPorts() }
+            // The window already open takes the file; without this each one opens another.
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .onOpenURL { model.openArtwork(url: $0) }
             .workspaceDialogs(model)
             .environment(\.openPenliftSettings, { openWindow(id: SettingsWindow.id) })
