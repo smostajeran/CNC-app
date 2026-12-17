@@ -76,7 +76,7 @@ public enum Workspace {
                 : ActionBar(
                     "Device offline",
                     "Plug in a USB data cable, then scan for the plotter.",
-                    [BarButton(.refreshCables, "Refresh cables", role: .primary)]
+                    [BarButton(.refreshCables, "Scan for plotter", role: .primary)]
                 )
         )
         screen.checklistEyebrow = "BEFORE MOVING THE PEN"
@@ -140,7 +140,7 @@ public enum Workspace {
                     : ActionBar(
                         "Plotter cable found",
                         "\(port) · Connect to check the controller.",
-                        [BarButton(.refreshCables, "Refresh cables"), BarButton(.connect, "Connect", role: .primary)]
+                        [BarButton(.refreshCables, "Scan for plotter"), BarButton(.connect, "Connect", role: .primary)]
                     )
             }
         case .fault(let message):
@@ -148,7 +148,7 @@ public enum Workspace {
             screen.bar = ActionBar(
                 "Connection failed",
                 message,
-                (network ? [] : [BarButton(.refreshCables, "Refresh cables")])
+                (network ? [] : [BarButton(.refreshCables, "Scan for plotter")])
                     + [BarButton(.connect, "Connect", role: .primary, enabled: inputs.portLabel != nil)]
             )
         case .connecting:
@@ -302,7 +302,7 @@ public enum Workspace {
         screen.callout = Callout(
             .info,
             "Next: place on paper",
-            "Once there is artwork, adjust its size and position, then check the job before plotting."
+            "Once there is artwork, adjust its size and position, then check it before plotting."
         )
         return screen
     }
@@ -313,7 +313,7 @@ public enum Workspace {
             layout: .prepareOverview,
             eyebrow: "02 / ARTWORK",
             title: "Prepare your artwork",
-            subtitle: "Review the page, pen, and placement before sending the job to the plotter.",
+            subtitle: "Review the page, pen, and placement before sending it to the plotter.",
             bar: ActionBar(
                 "Artwork loaded",
                 "\(artwork.fileName) · \(layerCount(artwork))",
@@ -343,7 +343,7 @@ public enum Workspace {
         var callout = Callout(
             .info,
             "Keep the path on the sheet",
-            "If the path crosses a paper edge, move or scale it here before checking the job."
+            "If the path crosses a paper edge, move or scale it here before running preflight."
         )
         var badge = Badge("Fits on sheet", .ok)
         switch inputs.fit {
@@ -402,7 +402,7 @@ public enum Workspace {
             )
         } else {
             bar = ActionBar(
-                "Paper origin not confirmed for this job",
+                "Paper origin not confirmed for this plot",
                 "Set the corner before returning to placement.",
                 [
                     BarButton(.homeXY, "Home X/Y", enabled: canMove),
@@ -751,13 +751,13 @@ public enum Workspace {
                 [disabledFrame, BarButton(.adjustPlacement, "Adjust paper", role: .primary)]
             )
         } else if let issue = inputs.jobIssues.first {
-            pathRow = ChecklistRow("!", .danger, "Job check failed", issue)
+            pathRow = ChecklistRow("!", .danger, "Preflight failed", issue)
             frameRow = ChecklistRow(
-                "–", .warning, "Frame pass unavailable", "Fix the job before framing."
+                "–", .warning, "Frame pass unavailable", "Fix the problem before framing."
             )
             screen.id = "check.jobBlocked"
             screen.title = "Preflight found a problem"
-            screen.subtitle = "\(artwork.displayName) cannot be plotted as it is. Fix the job before framing."
+            screen.subtitle = "\(artwork.displayName) cannot be plotted as it is. Fix the problem before framing."
             screen.badge = Badge("Blocked", .danger)
             screen.legend = [LegendItem("Pen path", .penPath)]
             screen.preview = .path
@@ -770,7 +770,7 @@ public enum Workspace {
             )
             screen.bar = ActionBar(
                 "Preflight blocked",
-                "Fix the job, then run preflight again.",
+                "Fix the problem, then run preflight again.",
                 [disabledFrame, BarButton(.backToArtwork, "Back to artwork", role: .primary)]
             )
         } else if let blocker {
@@ -916,7 +916,7 @@ public enum Workspace {
 
         let name = artwork.displayName
         let percent = Int((run.progress * 100).rounded(.down))
-        let stopJob = BarButton(.requestStop, "Stop job…", role: .destructive)
+        let stopJob = BarButton(.requestStop, "Stop plot…", role: .destructive)
         let paper = InfoRow("Paper", inputs.sheet.sizeLabel)
         let elapsed = InfoRow("Elapsed", clock(run.elapsed))
         let endedBar = ActionBar(
@@ -933,8 +933,8 @@ public enum Workspace {
             subtitle: "The plotter is drawing. Keep hands and tools clear of the moving carriage.",
             bar: ActionBar(
                 "Plotting",
-                "Leave the paper in place while the job runs.",
-                [stopJob, BarButton(.holdPlot, "Hold plot", role: .primary)]
+                "Leave the paper in place while the plot runs.",
+                [stopJob, BarButton(.holdPlot, "Pause plot", role: .primary)]
             )
         )
         screen.badge = Badge("Plotting", .info)
@@ -943,10 +943,10 @@ public enum Workspace {
         screen.callout = Callout(
             .info,
             "Carriage in motion",
-            "Use Hold if you need to pause the job. Keep clear of the moving carriage."
+            "Pause the plot if you need to. Keep clear of the moving carriage."
         )
         var panel = ProgressPanel(
-            eyebrow: "JOB PROGRESS",
+            eyebrow: "PLOT PROGRESS",
             fraction: run.progress,
             badge: Badge("Plotting", .info),
             fillTone: .info,
@@ -967,12 +967,12 @@ public enum Workspace {
             screen.id = confirmed ? "plot.paused" : "plot.pausing"
             screen.title = confirmed ? "Plot paused" : "Pausing plot"
             screen.subtitle = confirmed
-                ? "The job is on hold. Resume when the plot area is clear."
-                : "Hold sent. Waiting for the plotter to report that it has stopped."
+                ? "The plot is paused. Resume when the plot area is clear."
+                : "Pause sent. Waiting for the plotter to report that it has stopped."
             screen.badge = Badge(confirmed ? "Paused" : "Pausing", .warning)
             screen.callout = Callout(
                 .warning,
-                confirmed ? "Job is on hold" : "Hold requested",
+                confirmed ? "Plot is paused" : "Pause requested",
                 confirmed
                     ? "Keep the sheet in place. Resume only when the plot area is clear."
                     : "The carriage may still be slowing down. Keep clear until the plot shows as paused."
@@ -980,7 +980,7 @@ public enum Workspace {
             panel.badge = screen.badge!
             panel.rows = [elapsed, InfoRow("Remaining", confirmed ? "Paused" : "Pausing"), paper]
             screen.bar = ActionBar(
-                confirmed ? "Job on hold" : "Hold requested",
+                confirmed ? "Plot paused" : "Pause requested",
                 "Do not move the sheet if you plan to resume.",
                 [stopJob, BarButton(.resumePlot, "Resume plot", role: .primary)]
             )
@@ -990,11 +990,11 @@ public enum Workspace {
             let label = inputs.pauseLabel?.trimmingCharacters(in: .whitespaces) ?? ""
             if let pen = PenChangeNote.penName(for: label) {
                 screen.title = "Load \(pen)"
-                screen.subtitle = "The job is waiting for this pen. Fit it, then continue the plot."
+                screen.subtitle = "The plot is waiting for this pen. Fit it, then continue the plot."
                 screen.badge = Badge("Pen change", .warning)
                 screen.callout = Callout(
                     .warning,
-                    "Job is waiting for \(pen)",
+                    "Plot is waiting for \(pen)",
                     "Keep the sheet in place. Continue only when the new pen is secure and the plot area is clear."
                 )
                 panel.rows = [InfoRow("Pen to load", pen)] + pausedRows
@@ -1004,17 +1004,17 @@ public enum Workspace {
                 screen.badge = Badge("Paused", .warning)
                 screen.callout = Callout(
                     .warning,
-                    "Job is paused",
+                    "Plot is paused",
                     "Keep the sheet in place. Continue only when the plot area is clear."
                 )
                 panel.rows = pausedRows
             } else {
                 screen.title = "Change the pen"
-                screen.subtitle = "The job is waiting. Fit the next pen, then continue the plot."
+                screen.subtitle = "The plot is waiting. Fit the next pen, then continue the plot."
                 screen.badge = Badge("Pen change", .warning)
                 screen.callout = Callout(
                     .warning,
-                    "Job is waiting for a pen",
+                    "Plot is waiting for a pen",
                     "Keep the sheet in place. Continue only when the new pen is secure and the plot area is clear."
                 )
                 panel.rows = pausedRows
@@ -1083,7 +1083,7 @@ public enum Workspace {
                     ? "The controller came back locked. Unlock it in Connect and home X/Y, then run preflight and frame the sheet again."
                     : "Check the paper and pen, then run preflight and frame the sheet again."
             )
-            panel.eyebrow = "FINAL JOB PROGRESS"
+            panel.eyebrow = "FINAL PLOT PROGRESS"
             panel.badge = Badge("Stopped", .warning)
             panel.line = "Run ended before completion"
             panel.rows = [elapsed, paper]
@@ -1254,7 +1254,7 @@ public enum Workspace {
             panel.line = finishedLine(artwork)
             panel.rows = [elapsed, InfoRow("Remaining", "00:00"), paper]
             screen.bar = ActionBar(
-                "Job finished",
+                "Plot finished",
                 "\(artwork.fileName) · 100% complete",
                 [
                     BarButton(.backToArtwork, "Back to artwork"),
@@ -1283,30 +1283,23 @@ public enum Workspace {
             return nil
         }
         let percent = Int((run.progress * 100).rounded(.down))
-        let stateLine: String
-        var keep = "Keep paused"
+        let doing: String
         switch run.phase {
         case .holding(let confirmed):
-            stateLine = "\(confirmed ? "Paused" : "Pausing") at \(percent)%"
+            doing = "is \(confirmed ? "paused" : "pausing") at \(percent)%"
         case .waitingForPenChange:
-            stateLine = "Waiting for a pen change at \(percent)%"
-            keep = "Keep waiting"
+            doing = "is waiting for a pen change at \(percent)%"
         case .stopUnconfirmed:
-            stateLine = "Stop not acknowledged at \(percent)%"
-            keep = "Cancel"
+            doing = "is at \(percent)%, and the plotter has not acknowledged the last stop"
         default:
-            stateLine = "Plotting at \(percent)%"
-            keep = "Keep plotting"
+            doing = "is plotting at \(percent)%"
         }
         return StopConfirmation(
-            eyebrow: "JOB CONTROL",
             title: "Stop this plot?",
-            body: "Stopping ends the current run. Your artwork stays open, but you'll need to run preflight "
-                + "and frame the sheet before starting again.",
-            fileName: artwork.fileName,
-            stateLine: stateLine,
-            keepTitle: keep,
-            stopTitle: "Stop plot"
+            message: "\(artwork.fileName) \(doing). Stopping ends this run. Your artwork stays open, but "
+                + "you'll need to run preflight and frame the sheet before starting again.",
+            stopTitle: "Stop Plot",
+            cancelTitle: "Cancel"
         )
     }
 

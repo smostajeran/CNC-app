@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import CNCCore
 import Foundation
 
@@ -434,6 +437,30 @@ extension AppModel {
     }
 
     // MARK: - Undo
+
+    // MARK: Edit menu
+
+    /// Whether Undo and Redo step through the page: in the studio and on the Compose page.
+    private var pageOwnsUndo: Bool { deviceTool == .design || deviceTool == .compose }
+
+    /// Elsewhere Undo belongs to the text field being edited, which answers for itself.
+    var menuCanUndo: Bool { pageOwnsUndo ? canUndo : true }
+    var menuCanRedo: Bool { pageOwnsUndo ? canRedo : true }
+
+    func menuUndo() { menuStep(#selector(UndoManager.undo), studio: studioUndo, compose: undoDocument) }
+    func menuRedo() { menuStep(#selector(UndoManager.redo), studio: studioRedo, compose: redoDocument) }
+
+    private func menuStep(_ fallback: Selector, studio: () -> Void, compose: () -> Void) {
+        switch deviceTool {
+        case .design: studio()
+        case .compose: compose()
+        default:
+            #if os(macOS)
+            // The same message the system's Undo sends: `undo:` to whatever has the keyboard.
+            NSApp.sendAction(Selector(fallback == #selector(UndoManager.undo) ? "undo:" : "redo:"), to: nil, from: nil)
+            #endif
+        }
+    }
 
     func studioUndo() {
         studioFlush()

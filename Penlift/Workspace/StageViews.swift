@@ -280,7 +280,7 @@ private struct PreviewCardContent: View {
             }
             Spacer(minLength: 8)
             if note {
-                Text("Top view · millimeters")
+                Text("Top view · millimetres")
                     .font(WS.font(11, .medium))
                     .foregroundColor(WS.steel)
                     .lineLimit(1)
@@ -580,7 +580,7 @@ private struct PlacementInspector: View {
             }
         }
         HStack(spacing: 9) {
-            Button("Center on sheet") { model.centerArtworkOnSheet() }
+            Button("Centre on sheet") { model.centerArtworkOnSheet() }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))
             Button("Fit to sheet") { model.fitArtworkToSheet() }
                 .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 10, fontSize: 12, expands: true))

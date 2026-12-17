@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CNCCore
 import SwiftUI
 
 @main
@@ -56,6 +57,18 @@ struct PenliftApp: App {
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                 Button("Export Inkscape Template…") { model.exportInkscapeTemplate() }
             }
+            // Undo and Redo, where every Mac app keeps them. In the studio and on the Compose
+            // page they step through changes to the page; anywhere else they go to the text
+            // field being edited, as the system's own do.
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { model.menuUndo() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(!model.menuCanUndo)
+                Button("Redo") { model.menuRedo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!model.menuCanRedo)
+            }
+            WorkspaceCommands(model: model)
         }
         .handlesExternalEvents(matching: ["penlift", "ta4host"])
 
@@ -66,6 +79,63 @@ struct PenliftApp: App {
         }
         .defaultSize(width: 820, height: 620)
         .windowResizability(.contentMinSize)
+    }
+}
+
+/// The View, Plot and Help menus. Each command does what the matching button on screen
+/// does, and is live exactly when that button is.
+private struct WorkspaceCommands: Commands {
+    @ObservedObject var model: AppModel
+
+    var body: some Commands {
+        // View: the four steps and the tools beside them.
+        CommandGroup(before: .sidebar) {
+            ForEach(Workspace.stageMenu(chrome)) { step in
+                Toggle(step.title, isOn: Binding(
+                    get: { step.selected },
+                    set: { _ in model.select(stage: step.stage) }
+                ))
+                .keyboardShortcut(KeyEquivalent(step.shortcut), modifiers: .command)
+                .disabled(!step.enabled)
+            }
+            Divider()
+            Button("Design Studio") { model.openTool(.design) }
+                .disabled(!chrome.deviceToolsEnabled)
+            Button("Move & Calibrate") { model.openTool(.moveCalibrate) }
+                .disabled(!chrome.deviceToolsEnabled)
+            Button("Advanced") { model.openTool(.advanced) }
+                .disabled(!chrome.deviceToolsEnabled)
+            Divider()
+        }
+        CommandMenu("Plot") {
+            let groups = Workspace.plotMenu(model.workspaceScreen)
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                ForEach(group) { command in
+                    // A tool that covers the workspace hides its buttons, so their commands rest too.
+                    Button(command.title) { model.perform(command.action) }
+                        .disabled(!command.enabled || model.deviceTool != nil)
+                }
+                Divider()
+            }
+            // The same shortcut as the red button, listed where shortcuts are looked up.
+            Button("Emergency Stop") { model.halt() }
+                .keyboardShortcut(".", modifiers: .command)
+                .disabled(!chrome.emergencyStopEnabled)
+        }
+        CommandGroup(replacing: .help) {
+            Button("Penlift Help") {
+                if let url = URL(string: "https://github.com/smostajeran/CNC-app#readme") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            Divider()
+            Button("Set Up Plotter…") { model.openSetup() }
+                .disabled(!chrome.deviceToolsEnabled)
+        }
+    }
+
+    private var chrome: WorkspaceChrome {
+        Workspace.chrome(model.workspaceInputs, selected: model.sidebarStage)
     }
 }
 

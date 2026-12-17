@@ -64,7 +64,7 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.callout?.title, "USB is not motor power")
         XCTAssertEqual(screen.deviceRows.map(\.value), ["390 × 200 mm", "Not detected", "Not yet confirmed"])
         XCTAssertEqual(screen.bar.title, "Device offline")
-        XCTAssertEqual(titles(screen.bar), ["Refresh cables"])
+        XCTAssertEqual(titles(screen.bar), ["Scan for plotter"])
 
         let chrome = Workspace.chrome(WorkspaceInputs(), selected: .connect)
         XCTAssertEqual(chrome.connection, Badge("Offline", .neutral))
@@ -290,14 +290,14 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.title, "Plotting Harbour chart")
         XCTAssertEqual(screen.badge, Badge("Plotting", .info))
         XCTAssertEqual(screen.legend.map(\.label), ["Plotted", "Remaining"])
-        XCTAssertEqual(screen.progress?.eyebrow, "JOB PROGRESS")
+        XCTAssertEqual(screen.progress?.eyebrow, "PLOT PROGRESS")
         XCTAssertEqual(screen.progress?.percentLabel, "62%")
         XCTAssertEqual(screen.progress?.line, "Pen 1 of 1 · Fineliner")
         XCTAssertEqual(screen.progress?.rows.map(\.label), ["Elapsed", "Remaining", "Paper"])
         XCTAssertEqual(screen.progress?.rows[0].value, "06:12")
         XCTAssertEqual(screen.progress?.rows[1].value, "≈ 03:48")
         XCTAssertEqual(screen.progress?.rows[2].value, "297 × 200 mm")
-        XCTAssertEqual(titles(screen.bar), ["Stop job…", "Hold plot"])
+        XCTAssertEqual(titles(screen.bar), ["Stop plot…", "Pause plot"])
         XCTAssertEqual(screen.bar.button(.requestStop)?.role, .destructive)
 
         let chrome = Workspace.chrome(inputs, selected: .plot)
@@ -321,12 +321,12 @@ final class WorkspaceScreenTests: XCTestCase {
         let screen = Workspace.plot(inputs)
         XCTAssertEqual(screen.id, "plot.paused")
         XCTAssertEqual(screen.title, "Plot paused")
-        XCTAssertEqual(screen.subtitle, "The job is on hold. Resume when the plot area is clear.")
+        XCTAssertEqual(screen.subtitle, "The plot is paused. Resume when the plot area is clear.")
         XCTAssertEqual(screen.badge, Badge("Paused", .warning))
         XCTAssertEqual(screen.progress?.rows[1].value, "Paused")
-        XCTAssertEqual(screen.callout?.title, "Job is on hold")
-        XCTAssertEqual(screen.bar.title, "Job on hold")
-        XCTAssertEqual(titles(screen.bar), ["Stop job…", "Resume plot"])
+        XCTAssertEqual(screen.callout?.title, "Plot is paused")
+        XCTAssertEqual(screen.bar.title, "Plot paused")
+        XCTAssertEqual(titles(screen.bar), ["Stop plot…", "Resume plot"])
         XCTAssertEqual(screen.bar.button(.resumePlot)?.enabled, true)
     }
 
@@ -391,7 +391,7 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.checklistTitle, "Jog the pen")
         XCTAssertEqual(screen.legend.map(\.label), ["Paper-origin target"])
         XCTAssertEqual(screen.callout?.title, "Before moving")
-        XCTAssertEqual(screen.bar.title, "Paper origin not confirmed for this job")
+        XCTAssertEqual(screen.bar.title, "Paper origin not confirmed for this plot")
         XCTAssertEqual(screen.bar.detail, "Set the corner before returning to placement.")
         XCTAssertEqual(titles(screen.bar), ["Home X/Y", "Set paper origin"])
         XCTAssertEqual(screen.bar.button(.setPaperOrigin)?.enabled, true)
@@ -636,22 +636,34 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(Workspace.chrome(quiet, selected: .plot).connection, Badge("Not responding", .warning))
     }
 
+    func testTheStopQuestionSaysWhatThePlotIsDoing() {
+        let waiting = plotting { $0.streamerReported(.waitingForPenChange, progress: 0.62, now: 373) }
+        XCTAssertEqual(
+            Workspace.stopConfirmation(waiting)?.message.components(separatedBy: ". ").first,
+            "Harbour chart.svg is waiting for a pen change at 62%"
+        )
+        let pausing = plotting { $0.streamerReported(.paused, progress: 0.62, now: 373) }
+        XCTAssertEqual(
+            Workspace.stopConfirmation(pausing)?.message.components(separatedBy: ". ").first,
+            "Harbour chart.svg is pausing at 62%"
+        )
+    }
+
     func testDStopConfirmationKeepsTheJobPausedUntilConfirmed() {
         let inputs = plotting {
             $0.streamerReported(.paused, progress: 0.62, now: 373)
             $0.controllerReported(state: "Hold:0")
         }
         let dialog = try! XCTUnwrap(Workspace.stopConfirmation(inputs))
-        XCTAssertEqual(dialog.eyebrow, "JOB CONTROL")
+        // A system alert: a question, what stopping costs, a named action and Cancel.
         XCTAssertEqual(dialog.title, "Stop this plot?")
         XCTAssertEqual(
-            dialog.body,
-            "Stopping ends the current run. Your artwork stays open, but you'll need to run preflight and frame the sheet before starting again."
+            dialog.message,
+            "Harbour chart.svg is paused at 62%. Stopping ends this run. Your artwork stays open, but you'll "
+                + "need to run preflight and frame the sheet before starting again."
         )
-        XCTAssertEqual(dialog.fileName, "Harbour chart.svg")
-        XCTAssertEqual(dialog.stateLine, "Paused at 62%")
-        XCTAssertEqual(dialog.keepTitle, "Keep paused")
-        XCTAssertEqual(dialog.stopTitle, "Stop plot")
+        XCTAssertEqual(dialog.stopTitle, "Stop Plot")
+        XCTAssertEqual(dialog.cancelTitle, "Cancel")
         // The screen underneath is still the paused plot.
         XCTAssertEqual(Workspace.plot(inputs).id, "plot.paused")
 
@@ -686,7 +698,7 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.subtitle, "The plotter acknowledged the stop. Harbour chart is still open.")
         XCTAssertEqual(screen.badge, Badge("Stopped", .warning))
         XCTAssertEqual(screen.legend.map(\.label), ["Plotted", "Unplotted"])
-        XCTAssertEqual(screen.progress?.eyebrow, "FINAL JOB PROGRESS")
+        XCTAssertEqual(screen.progress?.eyebrow, "FINAL PLOT PROGRESS")
         XCTAssertEqual(screen.progress?.badge, Badge("Stopped", .warning))
         XCTAssertEqual(screen.progress?.line, "Run ended before completion")
         XCTAssertEqual(screen.progress?.rows.map(\.label), ["Elapsed", "Paper"])
@@ -754,7 +766,7 @@ final class WorkspaceScreenTests: XCTestCase {
     func testConnectStatesBetweenOfflineAndReady() {
         var inputs = WorkspaceInputs()
         inputs.portLabel = "usbserial-1420"
-        XCTAssertEqual(titles(Workspace.connect(inputs).bar), ["Refresh cables", "Connect"])
+        XCTAssertEqual(titles(Workspace.connect(inputs).bar), ["Scan for plotter", "Connect"])
         XCTAssertEqual(Workspace.connect(inputs).deviceRows[1].value, "Found, not connected")
 
         inputs.link = .connecting
@@ -791,7 +803,7 @@ final class WorkspaceScreenTests: XCTestCase {
         let screen = waitingForPen(label: "Fineliner 0.3 mm, black")
         XCTAssertEqual(screen.id, "plot.penChange")
         XCTAssertEqual(screen.title, "Load Fineliner 0.3 mm, black")
-        XCTAssertEqual(screen.callout?.title, "Job is waiting for Fineliner 0.3 mm, black")
+        XCTAssertEqual(screen.callout?.title, "Plot is waiting for Fineliner 0.3 mm, black")
         XCTAssertEqual(screen.progress?.rows.first, InfoRow("Pen to load", "Fineliner 0.3 mm, black"))
         XCTAssertEqual(screen.bar.button(.resumePlot)?.enabled, true)
     }
@@ -809,7 +821,7 @@ final class WorkspaceScreenTests: XCTestCase {
     func testPlainPauseDoesNotAskForAPen() {
         let screen = waitingForPen(label: "Pause before Outline")
         XCTAssertEqual(screen.title, "Paused before Outline")
-        XCTAssertEqual(screen.callout?.title, "Job is paused")
+        XCTAssertEqual(screen.callout?.title, "Plot is paused")
         XCTAssertEqual(screen.bar.button(.resumePlot)?.title, "Continue plot")
     }
 }

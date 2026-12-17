@@ -128,7 +128,7 @@ One window, four stages in the sidebar, and the same toolbar on every screen: co
 | **Connect** | USB, 12 V motor power and the controller are confirmed separately. A USB connection alone never counts as motor power. |
 | **Prepare** | Create a design in the design studio, open or drop an SVG / G-code file, paste, sketch, or build a page. Place the artwork on the sheet, set the paper origin on the bed, review pen layers. |
 | **Check** | Preflight. **Frame plot area** is refused until the artwork fits the sheet and the plotter is ready; **Start plot** unlocks only after a pen-raised frame pass has finished for this exact job. |
-| **Plot** | Progress from acknowledged lines. **Hold** pauses, **Stop job…** holds and asks before ending the plot, **Emergency Stop** halts and resets the controller at once. |
+| **Plot** | Progress from acknowledged lines. **Pause plot** pauses, **Stop plot…** pauses and asks before ending the plot, **Emergency Stop** halts and resets the controller at once. |
 
 With artwork loaded, the Prepare bar offers **Remove** (take the artwork off the page and choose again; a notice offers **Undo**), **Replace…** (open another file) and **Run preflight**. Removing artwork keeps the paper size, pen settings and paper origin, and is refused while a job is running.
 
