@@ -70,6 +70,42 @@ public struct PlotResumePoint: Equatable, Sendable {
         return nil
     }
 
+    /// Whether the plotter stands where the plot stopped. Nil while its report does not
+    /// say enough to tell.
+    ///
+    /// GRBL leaves the work offset out of most status reports, and after the plotter is
+    /// reached again the next one that carries it can be many seconds away. The offset
+    /// the plot started with is kept in the plotter's own memory, so a report without
+    /// one is read with that. An offset the report does carry always wins.
+    ///
+    /// A plotter at its own machine zero is taken to have been switched off: that is
+    /// where one wakes, and where work zero is machine zero it is also where a job ends.
+    public func stoodStill(at status: GRBLStatus, offsetAtStart: SIMD3<Double>?) -> Bool? {
+        let offset: SIMD3<Double>?
+        if status.sawWCO {
+            offset = status.wco
+        } else if status.sawMPos, status.sawWPos {
+            offset = status.mpos - status.wpos
+        } else {
+            offset = offsetAtStart
+        }
+        let machine: SIMD3<Double>
+        let work: SIMD3<Double>
+        if status.sawMPos {
+            guard let offset else { return nil }
+            machine = status.mpos
+            work = status.sawWPos ? status.wpos : status.mpos - offset
+        } else if status.sawWPos {
+            guard let offset else { return nil }
+            work = status.wpos
+            machine = status.wpos + offset
+        } else {
+            return nil
+        }
+        if abs(machine.x) < 0.001, abs(machine.y) < 0.001 { return false }
+        return isStopPosition(x: work.x, y: work.y)
+    }
+
     /// The plotter reports a place it could have stopped at. A plotter that restarted
     /// reports its own zero, and one that was jogged reports wherever it was left.
     public func isStopPosition(x: Double, y: Double, tolerance: Double = 0.05) -> Bool {

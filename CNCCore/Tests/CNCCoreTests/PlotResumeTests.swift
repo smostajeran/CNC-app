@@ -83,6 +83,62 @@ final class PlotResumeTests: XCTestCase {
         XCTAssertTrue(p.isStopPosition(x: 40, y: 40))
     }
 
+    // MARK: Reading the plotter's position
+
+    private func status(
+        machine: SIMD3<Double>? = nil, work: SIMD3<Double>? = nil, offset: SIMD3<Double>? = nil
+    ) -> GRBLStatus {
+        var status = GRBLStatus(state: "Idle")
+        if let machine { status.mpos = machine; status.sawMPos = true }
+        if let work { status.wpos = work; status.sawWPos = true }
+        if let offset { status.wco = offset; status.sawWCO = true }
+        // As the client fills in the one the report left out.
+        if let machine, let offset, work == nil { status.wpos = machine - offset }
+        return status
+    }
+
+    func testAWorkPositionTheReportCarriesIsReadAsItStands() throws {
+        let p = try XCTUnwrap(point(confirmed: 11, sent: 13))
+        XCTAssertEqual(p.stoodStill(at: status(work: SIMD3(50, 40, 5)), offsetAtStart: SIMD3(-100, -80, 0)), true)
+        XCTAssertEqual(p.stoodStill(at: status(work: SIMD3(12, 40, 5)), offsetAtStart: SIMD3(-100, -80, 0)), false)
+    }
+
+    func testAMachinePositionIsReadWithTheOffsetThePlotStartedWith() throws {
+        // GRBL leaves the work offset out of most reports. Waiting for one after the
+        // plotter is reached again can take many seconds; the offset the plot started
+        // with is in the plotter's own memory and has not changed.
+        let p = try XCTUnwrap(point(confirmed: 11, sent: 13))
+        let report = status(machine: SIMD3(-50, -40, 5))
+        XCTAssertEqual(p.stoodStill(at: report, offsetAtStart: SIMD3(-100, -80, 0)), true)
+        XCTAssertEqual(p.stoodStill(at: report, offsetAtStart: SIMD3(0, 0, 0)), false)
+    }
+
+    func testAnOffsetTheReportCarriesWinsOverTheRememberedOne() throws {
+        // Work zero was moved while the link was down: the plotter is not where the
+        // job's coordinates put the stroke.
+        let p = try XCTUnwrap(point(confirmed: 11, sent: 13))
+        let report = status(machine: SIMD3(-50, -40, 5), offset: SIMD3(-90, -80, 0))
+        XCTAssertEqual(p.stoodStill(at: report, offsetAtStart: SIMD3(-100, -80, 0)), false)
+    }
+
+    func testWithNoOffsetAtAllThePositionIsNotKnownYet() throws {
+        let p = try XCTUnwrap(point(confirmed: 11, sent: 13))
+        XCTAssertNil(p.stoodStill(at: status(machine: SIMD3(-50, -40, 5)), offsetAtStart: nil))
+        XCTAssertNil(p.stoodStill(at: GRBLStatus(state: "Idle"), offsetAtStart: SIMD3(-100, -80, 0)))
+    }
+
+    func testAPlotterAtItsOwnZeroIsTakenToHaveRestarted() throws {
+        // A plotter that was switched off wakes at machine zero. Where work zero is
+        // machine zero, that is also where every job ends, so the two cannot be told
+        // apart: it is never taken as the place the plot stopped.
+        let p = try XCTUnwrap(point(confirmed: 15, sent: 15))
+        XCTAssertTrue(p.isStopPosition(x: 0, y: 0))
+        XCTAssertEqual(p.stoodStill(at: status(machine: SIMD3(0, 0, 0)), offsetAtStart: SIMD3(0, 0, 0)), false)
+        XCTAssertEqual(p.stoodStill(at: status(work: SIMD3(0, 0, 0)), offsetAtStart: SIMD3(0, 0, 0)), false)
+        // With work zero elsewhere, the end of the job is not machine zero.
+        XCTAssertEqual(p.stoodStill(at: status(machine: SIMD3(-100, -80, 0)), offsetAtStart: SIMD3(-100, -80, 0)), true)
+    }
+
     // MARK: Pen changes
 
     private static let twoPens = """

@@ -174,6 +174,10 @@ final class AppModel: ObservableObject {
     /// The frame pass or plot started from the workspace. Nil for calibration jobs.
     @Published var run: PlotRun? {
         didSet {
+            // An interrupted plot is only kept while its run is still waiting on the link.
+            if interruptedPlot != nil {
+                if run?.kind == .plot, case .connectionLost? = run?.phase {} else { interruptedPlot = nil }
+            }
             // Only the start and end of this plot change its batch record.
             guard let run, run.batchPageID != nil, oldValue?.isActive != run.isActive else { return }
             if batch.update(for: run) {
@@ -203,6 +207,15 @@ final class AppModel: ObservableObject {
     @Published var runPreviewJob: PlotJob?
     @Published var confirmHomeXY = false
     var runLineCount = 0
+    /// The lines of the plot that is running, kept so that one that loses its link can go on.
+    var runGCode: String?
+    /// A plot that lost its link and can be picked up where it stopped.
+    @Published var interruptedPlot: InterruptedPlot? {
+        didSet { if (interruptedPlot == nil) != (oldValue == nil) { updateReconnectTimer() } }
+    }
+    var reconnectTimer: Timer?
+    /// Off for the drawn fixtures, which must never try to open a port.
+    var reachesPlotterAgainByItself = true
     /// The label of each pause in the running job, in order, and how many have been reached.
     var runPauseLabels: [String?] = []
     var runPausesReached = 0
@@ -516,7 +529,7 @@ final class AppModel: ObservableObject {
                 return
             }
             path = selectedPort
-            UserDefaults.standard.set(selectedPort, forKey: Self.portKey)
+            if savesMachineProfile { UserDefaults.standard.set(selectedPort, forKey: Self.portKey) }
         case .network:
             guard let endpoint = bridgeEndpoint else {
                 lastError = bridgeAddress.trimmingCharacters(in: .whitespaces).isEmpty
@@ -526,7 +539,7 @@ final class AppModel: ObservableObject {
             }
             path = endpoint.path
             bridgeAddress = endpoint.label
-            UserDefaults.standard.set(endpoint.label, forKey: Self.bridgeKey)
+            if savesMachineProfile { UserDefaults.standard.set(endpoint.label, forKey: Self.bridgeKey) }
         }
         lastError = nil
         motionWarning = nil
@@ -534,12 +547,15 @@ final class AppModel: ObservableObject {
         connectionState = .connecting
         controllerResponded = false
         controllerQuiet = false
-        UserDefaults.standard.set(baudRate, forKey: Self.baudKey)
+        if savesMachineProfile { UserDefaults.standard.set(baudRate, forKey: Self.baudKey) }
         let baud = baudRate
         let client = self.client
+        // A plot waiting to go on is reached without a reset: the plotter may still be
+        // running the moves it was sent, and a reset then loses its position.
+        let reset = interruptedPlot == nil
         Task.detached(priority: .userInitiated) {
             do {
-                try client.connect(path: path, baudRate: baud)
+                try client.connect(path: path, baudRate: baud, reset: reset)
                 await MainActor.run {
                     self.connectionState = .connected
                     self.xyHomedThisSession = false
@@ -3028,6 +3044,64 @@ final class AppModel: ObservableObject {
             clearPendingStart()
             lastError = error.localizedDescription
             return false
+        }
+    }
+
+    /// Sends an interrupted plot again from the stroke it stopped in. Pressing Resume is
+    /// the user's word that the plotter has power and the paper has not moved.
+    func resumeInterruptedPlot() {
+        guard let plan = interruptedPlot, resumeOffer == .ready, isConnected, controllerTask == nil,
+              pendingStartID == nil else { return }
+        lastError = nil
+        motorsPowerConfirmed = true
+        penChangeMessage = nil
+        runner.loadGCode(plan.gcode)
+        runPauseLabels = PenChangeNote.labels(in: plan.gcode)
+        runPausesReached = plan.point.pausesBefore
+        if PenChangeAlert.isNeeded(for: plan.gcode) { penChangeAnnouncer?.prepare() }
+        pauseLabel = nil
+        runner.penLiftFeed = machine.penLiftFeed
+        let id = UUID()
+        // A plotter that found home again is trusted from there; one that did not must
+        // still be standing where the plot stopped.
+        let homedAgain = xyHomedThisSession
+        let client = self.client
+        pendingStartID = id
+        controllerTask = "Preparing the plotter"
+        do {
+            try runner.startInBackground(from: plan.point.lineIndex, expectedStatus: nil, validate: { [weak self] in
+                guard let self, self.pendingStartID == id else { throw CancellationError() }
+                guard self.isConnected, !self.linkWatchPaused, self.plotSignature == plan.signature else {
+                    throw GRBLClientError.notReady("The plotter or artwork changed. Start a new run from preflight.")
+                }
+                if !homedAgain {
+                    guard plan.point.stoodStill(at: client.lastStatus, offsetAtStart: plan.offsetAtStart) == true else {
+                        throw InterruptedPlot.Moved()
+                    }
+                }
+            }, completion: { [weak self] result in
+                guard let self, self.pendingStartID == id else { return }
+                self.clearPendingStart()
+                switch result {
+                case .success:
+                    self.plotResumed()
+                case .failure(let error):
+                    if error is InterruptedPlot.Moved {
+                        self.interruptedPlot?.positionRejected = true
+                        self.lastError = "The plotter is not where the plot stopped."
+                    } else {
+                        let failure = ControllerFailure(error)
+                        if let height = failure.refusedPenHeight {
+                            self.penLiftWasRefused(height: height)
+                        } else {
+                            self.lastError = failure.message
+                        }
+                    }
+                }
+            })
+        } catch {
+            clearPendingStart()
+            lastError = error.localizedDescription
         }
     }
 

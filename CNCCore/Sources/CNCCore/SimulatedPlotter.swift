@@ -80,6 +80,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private var _limitPins = ""
     public var isOpen = false
     private var linkDown = false
+    private var _plannerBlocks: Int?
 
     private static let defaultSettings: [String: Double] = [
         "$3": 0, "$10": 1, "$20": 0, "$21": 0, "$22": 1, "$23": 0, "$27": 1,
@@ -180,6 +181,14 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
 
     public func close() { isOpen = false }
 
+    /// How many moves the plotter plans ahead. With that many waiting it reads no more
+    /// lines, so their `ok` waits too, as GRBL's does with its planner full. Nil plans
+    /// without limit, which answers a whole short job at once.
+    public var plannerBlocks: Int? {
+        get { locked { _plannerBlocks } }
+        set { locked { _plannerBlocks = newValue } }
+    }
+
     /// The link goes away. The plotter keeps what it has and goes on running it.
     public func dropLink() { locked { linkDown = true } }
 
@@ -279,6 +288,10 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
                 continue
             }
             guard sync == nil, !critical, state != .hold, state != .homing, !rx.isEmpty else { return }
+            if let blocks = _plannerBlocks, state == .run,
+               motionEnds.timeIntervalSince(now) > (Double(blocks) - 0.5) * _moveSeconds {
+                return
+            }
             execute(rx.removeFirst())
         }
     }

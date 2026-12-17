@@ -453,6 +453,19 @@ enum CalibrationRehearsal {
         check(plotter.machinePosition - offset == SIMD3(90, 20, 5), "the plot left its frame")
         model.lastError = nil
 
+        // A plot that loses its link goes on from where it stopped.
+        failures += await ResumeRehearsal.run(model: model, plotter: plotter).map { "resume: " + $0 }
+        check(
+            await settled { model.controllerTask == nil && model.busyReason == nil },
+            "the plotter was still busy after the resumed plots"
+        )
+        // The plotter was reached again a moment ago, and says where work zero is only in
+        // some of its reports. The jobs below are checked against it.
+        check(
+            await settled { model.status.state == "Idle" && model.status.hasReliableWorkOffset },
+            "the plotter did not report its work offset after it was reached again"
+        )
+
         // A job that stops for a pen says so through the announcer (a notification on
         // iPhone and iPad), and Continue from there carries on.
         let announcer = RecordingAnnouncer()

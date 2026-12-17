@@ -13,6 +13,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 - [Pens and Generate](docs/pens-and-generate.md)
 - [Projects: saving, opening and autosave](docs/projects.md)
 - [Cutting with a knife](docs/knife-cutting.md)
+- [Resuming a plot after the connection drops](docs/plot-resume.md)
 - [Accounts: API contract](docs/account/api-v1.md), [backend handover](docs/account/handover.md) and [privacy drafts](docs/account/privacy.md)
 
 ## Project layout
@@ -64,7 +65,7 @@ To run it on a device, open `Penlift.xcodeproj`, choose the `PenliftMobile` sche
 - The network link has been tested against a loopback GRBL stand-in only (`NetworkTransportTests`), **not against a plotter**. Validate jogging, homing, Hold, Stop and Emergency Stop on hardware before relying on it.
 - A network link, like USB, does not confirm motor power.
 - iOS suspends an app that leaves the screen. Penlift holds a running plot and stops a frame pass when that happens, and keeps the screen awake while a job runs. Resume the plot from the app.
-- Wi-Fi can drop. The controller keeps executing what it has buffered, and Emergency Stop needs the link. Keep the plotter's own power switch within reach.
+- Wi-Fi can drop. The controller finishes what it has buffered and stops, and Emergency Stop needs the link, so keep the plotter's own power switch within reach. Penlift reaches the plotter again by itself and offers to [resume the plot](docs/plot-resume.md).
 
 **Layout.** Below 700 pt wide or 480 pt tall (iPhone, iPad in Split View) the sidebar becomes a stage strip, each stage is one scrolling column, and the action bar is pinned at the bottom. Wider screens use the Mac layout with larger touch targets. Compose needs a wide screen and is not offered in the compact layout. Projects are saved and opened through Files as copies.
 

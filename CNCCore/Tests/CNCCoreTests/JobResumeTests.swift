@@ -63,6 +63,7 @@ final class JobResumeTests: XCTestCase {
         // The reason for the gentle reconnect: the ordinary one resets, and a reset
         // during a move ends in ALARM:3 with the position gone.
         let grbl = SimulatedPlotter()
+        grbl.plannerBlocks = 2
         grbl.moveSeconds = 1.0
         let (runner, coordinator, client) = try makeRunner(grbl)
         defer { keep(coordinator) }
@@ -78,6 +79,7 @@ final class JobResumeTests: XCTestCase {
 
     func testAGentleReconnectLeavesAMovingPlotterToFinish() throws {
         let grbl = SimulatedPlotter()
+        grbl.plannerBlocks = 2
         grbl.moveSeconds = 0.3
         let (runner, coordinator, client) = try makeRunner(grbl)
         defer { keep(coordinator) }
@@ -104,6 +106,7 @@ final class JobResumeTests: XCTestCase {
 
     func testAResumedJobRaisesThePenThenSendsOnlyTheRestOfTheJob() throws {
         let grbl = SimulatedPlotter()
+        grbl.plannerBlocks = 2
         grbl.moveSeconds = 0.05
         let (runner, coordinator, client) = try makeRunner(grbl)
         defer { keep(coordinator) }
@@ -144,6 +147,7 @@ final class JobResumeTests: XCTestCase {
             "G0 X40 Y40", "G1 Z0 F1000", "G1 X50 Y40 F1500", "G0 Z5",
         ]
         let grbl = SimulatedPlotter()
+        grbl.plannerBlocks = 2
         grbl.moveSeconds = 0.05
         let (runner, coordinator, client) = try makeRunner(grbl, job: job)
         defer { keep(coordinator) }
@@ -184,6 +188,7 @@ final class JobResumeTests: XCTestCase {
         // where the ordinary job ends.
         let job = Array(Self.job.dropLast()) + ["G0 X5 Y5"]
         let grbl = SimulatedPlotter()
+        grbl.plannerBlocks = 2
         grbl.moveSeconds = 0.05
         let (runner, coordinator, client) = try makeRunner(grbl, job: job)
         defer { keep(coordinator) }

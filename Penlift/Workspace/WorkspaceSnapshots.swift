@@ -86,6 +86,7 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if calibration.isEmpty { print("calibration rehearsal passed") }
+        if !calibration.contains(where: { $0.hasPrefix("resume: ") }) { print("resume rehearsal passed") }
 
         // The optional account: its rehearsal, then Settings in each of its states. Both
         // run against the reference service in memory; no keychain item is read.

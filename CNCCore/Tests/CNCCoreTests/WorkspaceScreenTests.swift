@@ -495,6 +495,96 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(Workspace.check(inputs).id, "check.jobBlocked")
     }
 
+    // MARK: A plot that lost its link and can go on
+
+    private func interrupted(_ offer: ResumeOffer?, online: Bool = true) -> WorkspaceScreen {
+        var inputs = plotting(0.47) { $0.linkLost(portOpen: false, now: 380) }
+        inputs.link = online ? .connected : .offline
+        inputs.controllerResponded = online
+        inputs.motorPowerConfirmed = false
+        inputs.resume = offer
+        return Workspace.plot(inputs)
+    }
+
+    func testWhileTheLinkIsDownTheScreenSaysItIsTryingAgain() {
+        let screen = interrupted(.reconnecting, online: false)
+        XCTAssertEqual(screen.id, "plot.connectionLost")
+        XCTAssertEqual(screen.badge, Badge("Reconnecting", .danger))
+        XCTAssertEqual(screen.callout?.tone, .danger, "the keep-clear warning stays")
+        XCTAssertEqual(screen.bar.title, "Trying to reconnect")
+        XCTAssertEqual(screen.bar.detail, "Penlift will offer to resume once the plotter answers.")
+        XCTAssertEqual(titles(screen.bar), ["Resume plot", "Check connection"])
+        XCTAssertEqual(screen.bar.button(.resumeInterruptedPlot)?.enabled, false)
+    }
+
+    func testAPlotterThatIsBackButStillMovingIsWaitedFor() {
+        let screen = interrupted(.settling)
+        XCTAssertEqual(screen.id, "plot.connectionLost")
+        XCTAssertEqual(screen.badge, Badge("Plotter is back", .warning))
+        XCTAssertEqual(screen.bar.title, "The plotter is back")
+        XCTAssertEqual(screen.bar.detail, "Waiting for it to stop, then raising the pen.")
+        XCTAssertEqual(titles(screen.bar), ["Start over", "Resume plot"])
+        XCTAssertEqual(screen.bar.button(.resumeInterruptedPlot)?.enabled, false)
+    }
+
+    func testAPlotThatCanGoOnOffersResume() {
+        let screen = interrupted(.ready)
+        XCTAssertEqual(screen.id, "plot.interrupted")
+        XCTAssertEqual(screen.title, "Plot interrupted at 47%")
+        XCTAssertEqual(screen.subtitle, "Harbour chart stopped when the connection dropped. The pen is raised.")
+        XCTAssertEqual(screen.badge, Badge("Interrupted", .warning))
+        XCTAssertEqual(screen.legend.map(\.label), ["Plotted", "Drawn again", "Remaining"])
+        XCTAssertEqual(screen.legend.map(\.swatch), [.plotted, .redraw, .remaining])
+        XCTAssertEqual(screen.preview, .frozen)
+        XCTAssertEqual(screen.callout?.tone, .warning)
+        XCTAssertEqual(screen.callout?.title, "Before you resume")
+        XCTAssertEqual(
+            screen.callout?.body,
+            "Check that the plotter's power light is on and the paper has not moved. "
+                + "Resume draws the interrupted stroke again, then carries on."
+        )
+        XCTAssertEqual(screen.progress?.eyebrow, "PROGRESS WHEN IT STOPPED")
+        XCTAssertEqual(screen.progress?.percentLabel, "47%")
+        XCTAssertEqual(screen.progress?.badge, Badge("Ready to resume", .warning))
+        XCTAssertEqual(screen.bar.title, "Ready to resume")
+        XCTAssertEqual(titles(screen.bar), ["Start over", "Resume plot"])
+        XCTAssertEqual(screen.bar.button(.resumeInterruptedPlot)?.enabled, true)
+        XCTAssertEqual(screen.bar.button(.resumeInterruptedPlot)?.role, .primary)
+        XCTAssertNil(screen.bar.button(.resumePlot), "Resume here is not the resume of a held plot")
+    }
+
+    func testAPlotterThatRestartedHasToFindHomeFirst() {
+        let screen = interrupted(.needsHome)
+        XCTAssertEqual(screen.id, "plot.interrupted.needsHome")
+        XCTAssertEqual(screen.title, "Plot interrupted at 47%")
+        XCTAssertEqual(screen.callout?.title, "Find home first")
+        XCTAssertEqual(
+            screen.callout?.body,
+            "The plotter restarted or was moved, so it no longer knows where the pen is. "
+                + "Check that its power light is on and the paper has not moved, then find home."
+        )
+        XCTAssertEqual(screen.bar.title, "Find home to resume")
+        XCTAssertEqual(titles(screen.bar), ["Start over", "Find home"])
+        XCTAssertEqual(screen.bar.button(.homeForResume)?.role, .primary)
+        XCTAssertNil(screen.bar.button(.resumeInterruptedPlot))
+    }
+
+    func testAPlotThatCannotGoOnSaysWhy() {
+        let screen = interrupted(.unavailable("This plotter has no home switches, so its position cannot be found again."))
+        XCTAssertEqual(screen.id, "plot.connectionLost")
+        XCTAssertEqual(screen.bar.title, "Resume unavailable")
+        XCTAssertEqual(screen.bar.detail, "This plotter has no home switches, so its position cannot be found again.")
+        XCTAssertEqual(titles(screen.bar), ["Return to preflight"])
+    }
+
+    func testAFramePassThatLostItsLinkIsNeverOfferedResume() {
+        var inputs = plotting(0.3) { $0.linkLost(portOpen: false, now: 380) }
+        inputs.resume = nil
+        inputs.link = .connected
+        inputs.controllerResponded = true
+        XCTAssertEqual(Workspace.plot(inputs).bar.title, "Resume unavailable")
+    }
+
     func testCConnectionLostShowsLastProgressAndDisablesResume() {
         var inputs = plotting(0.47) { $0.linkLost(portOpen: false, now: 380) }
         inputs.link = .offline

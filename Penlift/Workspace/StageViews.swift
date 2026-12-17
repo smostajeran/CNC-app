@@ -305,6 +305,8 @@ private struct LegendSwatchView: View {
             RoundedRectangle(cornerRadius: 1.5).fill(WS.accent).frame(width: 12, height: 3)
         case .remaining:
             RoundedRectangle(cornerRadius: 1.5).fill(Color(hex: 0xA6B4D7)).frame(width: 12, height: 3)
+        case .redraw:
+            RoundedRectangle(cornerRadius: 1.5).fill(BedPreview.redrawn).frame(width: 12, height: 3)
         case .outside:
             RoundedRectangle(cornerRadius: 1.5).fill(WS.danger).frame(width: 12, height: 3)
         }
@@ -917,7 +919,11 @@ extension AppModel {
             let corner = PlotPoint(x: page.bedOriginX, y: page.bedOriginY)
             content.originTarget = xyHomedThisSession ? (liveHeadPosition ?? corner) : corner
         case .progress, .frozen:
-            if let parts = runPreviewParts {
+            if let parts = interruptedPreviewParts, screen.legend.contains(where: { $0.swatch == .redraw }) {
+                content.done = parts.done
+                content.redraw = parts.redraw
+                content.remaining = parts.remaining
+            } else if let parts = runPreviewParts {
                 content.done = parts.done
                 content.remaining = parts.remaining
                 if screen.preview == .progress, run?.isActive == true {
