@@ -70,7 +70,9 @@ struct PenliftApp: App {
             }
             WorkspaceCommands(model: model)
         }
-        .handlesExternalEvents(matching: ["penlift", "ta4host"])
+        // Every file and link handed to Penlift belongs to the workspace window: a drawing
+        // or project opened from Finder, dropped on the Dock icon, or sent with `open`.
+        .handlesExternalEvents(matching: ["*"])
 
         // Settings has a window of its own, opened from the app menu, ⌘, or the sidebar.
         Window("Settings", id: SettingsWindow.id) {
@@ -79,6 +81,9 @@ struct PenliftApp: App {
         }
         .defaultSize(width: 820, height: 620)
         .windowResizability(.contentMinSize)
+        // Settings opens only when asked for. Left to itself it would answer for any file
+        // the workspace did not claim, and a drawing opened from Finder would show Settings.
+        .handlesExternalEvents(matching: [])
     }
 }
 

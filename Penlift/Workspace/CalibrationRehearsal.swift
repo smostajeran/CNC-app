@@ -453,6 +453,13 @@ enum CalibrationRehearsal {
         check(plotter.machinePosition - offset == SIMD3(90, 20, 5), "the plot left its frame")
         model.lastError = nil
 
+        // A plot stopped on purpose ends with the pen raised.
+        failures += await StopRehearsal.run(model: model, plotter: plotter).map { "stop: " + $0 }
+        check(
+            await settled { model.controllerTask == nil && model.busyReason == nil },
+            "the plotter was still busy after the stopped plot"
+        )
+
         // A plot that loses its link goes on from where it stopped.
         failures += await ResumeRehearsal.run(model: model, plotter: plotter).map { "resume: " + $0 }
         check(

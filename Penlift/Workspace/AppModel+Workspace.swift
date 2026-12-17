@@ -846,8 +846,23 @@ extension AppModel {
             // A reset that raised an alarm may have lost steps.
             xyHomedThisSession = false
             awaitingHomeCompletion = false
+        } else {
+            raisePenAfterStop()
         }
         requestStatus()
+    }
+
+    /// A stop holds the plotter where it is and resets it, so the pen stays where it was:
+    /// when it was drawing, down on the sheet. Once the plotter has acknowledged the stop
+    /// and is taking moves again, the pen is lifted clear. A locked plotter takes no move;
+    /// the Plot screen says the pen may still be down.
+    private func raisePenAfterStop() {
+        do {
+            try coordinator.penUp(machine)
+        } catch {
+            lastError = "The plot stopped, but the pen could not be raised: \(error.localizedDescription) "
+                + "Raise it in Move & calibrate before you move the sheet."
+        }
     }
 
     func workspaceHeardStatus(_ status: GRBLStatus) {

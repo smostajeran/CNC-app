@@ -636,6 +636,15 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(Workspace.chrome(quiet, selected: .plot).connection, Badge("Not responding", .warning))
     }
 
+    func testTheStopQuestionForAMovingPlotSaysItIsPausing() {
+        // Stop holds a moving plot while the question is on screen. The alert is written
+        // the instant Stop is pressed, before the plotter has reported the hold.
+        XCTAssertEqual(
+            Workspace.stopConfirmation(plotting())?.message.components(separatedBy: ". ").first,
+            "Harbour chart.svg is pausing at 62%"
+        )
+    }
+
     func testTheStopQuestionSaysWhatThePlotIsDoing() {
         let waiting = plotting { $0.streamerReported(.waitingForPenChange, progress: 0.62, now: 373) }
         XCTAssertEqual(
@@ -646,6 +655,28 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(
             Workspace.stopConfirmation(pausing)?.message.components(separatedBy: ". ").first,
             "Harbour chart.svg is pausing at 62%"
+        )
+    }
+
+    func testAStopThatLeftThePlotterLockedWarnsThatThePenMayBeDown() {
+        // A stop holds and resets the plotter with the pen where it was. The app raises it
+        // afterwards, but a locked plotter takes no move, so the pen may rest on the sheet.
+        let locked = plotting {
+            $0.stopRequested(now: 381)
+            $0.stopResolved(.acknowledged(alarm: true), now: 382)
+        }
+        XCTAssertEqual(
+            Workspace.plot(locked).callout?.body,
+            "The controller came back locked, so the pen may still be on the paper. Unlock it in Connect and "
+                + "home X/Y, then run preflight and frame the sheet again."
+        )
+        let free = plotting {
+            $0.stopRequested(now: 381)
+            $0.stopResolved(.acknowledged(alarm: false), now: 382)
+        }
+        XCTAssertEqual(
+            Workspace.plot(free).callout?.body,
+            "The pen is raised. Check the paper and pen, then run preflight and frame the sheet again."
         )
     }
 
