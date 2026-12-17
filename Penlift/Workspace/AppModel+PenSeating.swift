@@ -65,7 +65,7 @@ extension AppModel {
 
     /// The pen was seated earlier at the lowered height and has not been touched since.
     func penAlreadySeated() {
-        guard Workspace.canAlignPen(workspaceInputs) else { return }
+        guard Workspace.canAlignPen(workspaceInputs), penSeatPhase == .needed else { return }
         setPenHeightTrim(0)
         penSeating.skip()
         penSeatedKey = penSeatKey

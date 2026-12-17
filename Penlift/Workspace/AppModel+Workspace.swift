@@ -147,6 +147,7 @@ extension AppModel {
         inputs.pauseLabel = pauseLabel
         inputs.resume = resumeOffer
         inputs.penSeat = penSeatPhase
+        inputs.penSeatingInUse = requiresPenSeating
         inputs.penSeatNote = penSeating.note
         inputs.seatingKnife = seatingKnife
         inputs.pauseSeatsPen = runSeatsPenAtChanges

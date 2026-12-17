@@ -187,6 +187,8 @@ public struct WorkspaceInputs: Equatable, Sendable {
     public var penSeat: PenSeating.Phase = .seated
     /// Why the pen is being seated a second time.
     public var penSeatNote: String?
+    /// Pens are seated before a plot here, so a seated one can be aligned again.
+    public var penSeatingInUse = false
     /// The tool being seated is a knife: the words change, and no test mark is cut.
     public var seatingKnife = false
     /// The label of the pause the job is waiting at: the pen to load, or a plain pause.

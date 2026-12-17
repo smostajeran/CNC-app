@@ -230,6 +230,26 @@ final class PenSeatingTests: XCTestCase {
         XCTAssertTrue(Workspace.canStart(inputs))
     }
 
+    func testASeatedPenCanBeAlignedAgain() {
+        // A pen swapped by hand for another of the same kind looks the same to the app.
+        var inputs = readyJob()
+        inputs.penSeat = .seated
+        inputs.penSeatingInUse = true
+        XCTAssertEqual(
+            Workspace.check(inputs).bar.buttons.map(\.title),
+            ["Back to artwork", "Realign pen", "Frame plot area"]
+        )
+        inputs.framed = true
+        let ready = Workspace.check(inputs)
+        XCTAssertEqual(ready.bar.buttons.map(\.title), ["Realign pen", "Frame again", "Start plot"])
+        XCTAssertEqual(ready.bar.button(.alignPen)?.enabled, true)
+        XCTAssertTrue(Workspace.canAlignPen(inputs))
+        XCTAssertEqual(ready.checklist[2].detail, "Pen 1 · Fineliner · 1 pass. Seated at its drawing height.")
+        // Where seating is not in use, the screens are as they were.
+        inputs.penSeatingInUse = false
+        XCTAssertEqual(Workspace.check(inputs).bar.buttons.map(\.title), ["Frame again", "Start plot"])
+    }
+
     func testWhileTheLiftHoldsThePenNothingElseMoves() {
         var inputs = readyJob()
         inputs.penSeat = .holding

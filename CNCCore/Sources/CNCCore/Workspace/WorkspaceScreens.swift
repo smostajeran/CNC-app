@@ -532,8 +532,10 @@ public enum Workspace {
         canMoveForJob(inputs) && !inputs.penSeat.isActive
     }
 
+    /// A pen that is seated can be aligned again: one swapped by hand for another of the
+    /// same kind looks the same to the app.
     public static func canAlignPen(_ inputs: WorkspaceInputs) -> Bool {
-        canMoveForJob(inputs) && inputs.penSeat == .needed
+        canMoveForJob(inputs) && !inputs.penSeat.isActive
     }
 
     /// Start additionally needs the pen seated at its drawing height, and the pen-raised
@@ -856,6 +858,16 @@ public enum Workspace {
             screen.callout = Callout(.warning, "Frame pass did not finish", note)
         }
 
+        // With the pen seated and the job waiting for its frame pass or its start, the
+        // pen can be aligned again.
+        if inputs.penSeatingInUse, inputs.penSeat == .seated,
+           screen.id == "check.frameRequired" || screen.id == "check.ready" {
+            let tool = inputs.seatingKnife ? "knife" : "pen"
+            penRow.detail += " Seated at its drawing height."
+            let at = screen.bar.buttons.firstIndex { $0.action == .framePlotArea } ?? 0
+            screen.bar.buttons.insert(BarButton(.alignPen, "Realign \(tool)"), at: at)
+        }
+
         screen.checklist = [machineRow, pathRow, penRow, frameRow]
 
         // The button states never depend on which branch built the bar.
@@ -864,7 +876,8 @@ public enum Workspace {
             switch button.action {
             case .framePlotArea: button.enabled = canFrame(inputs)
             case .startPlot: button.enabled = canStart(inputs)
-            case .alignPen, .penAlreadySeated: button.enabled = canAlignPen(inputs)
+            case .alignPen: button.enabled = canAlignPen(inputs)
+            case .penAlreadySeated: button.enabled = canAlignPen(inputs) && inputs.penSeat == .needed
             default: break
             }
             return button
