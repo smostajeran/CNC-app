@@ -10,6 +10,8 @@ struct BedPreviewContent {
     var path: PlotJob?
     var done: PlotJob?
     var remaining: PlotJob?
+    /// The stroke an interrupted plot draws a second time when it goes on.
+    var redraw: PlotJob?
     /// Pen-down bounds of the drawing: the frame pass traces this.
     var drawBounds: PlotBounds?
     var selection: PlotBounds?
@@ -32,6 +34,7 @@ struct BedPreview: View {
 
     private static let steel = WS.steel
     private static let plotted = WS.accent
+    static let redrawn = Color(hex: 0xC27A1A)
     private static let remaining = Color(hex: 0xA6B4D7)
     private static let outside = WS.danger
 
@@ -111,6 +114,9 @@ struct BedPreview: View {
             }
             if let done = content.done {
                 context.stroke(strokes(done, g), with: .color(Self.plotted), lineWidth: 1.6)
+            }
+            if let redraw = content.redraw {
+                context.stroke(strokes(redraw, g), with: .color(Self.redrawn), lineWidth: 2)
             }
         case .outsideSheet:
             if let path = content.path {

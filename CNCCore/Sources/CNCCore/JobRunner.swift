@@ -71,6 +71,8 @@ public final class JobRunner: @unchecked Sendable {
         let resetCount: Int?
         let penHeights: ClosedRange<Double>?
         let liftFeed: Double
+        /// Set when a plot that lost its link is picked up part-way.
+        var resumeLine: Int?
     }
 
     public func loadGCode(_ text: String) {
@@ -100,7 +102,7 @@ public final class JobRunner: @unchecked Sendable {
 
     /// Reserve the port before leaving the UI thread. A stop can revoke this particular
     /// start even while the worker is waiting for the pen to finish rising.
-    private func reserveStart() throws -> Preparation {
+    private func reserveStart(from line: Int? = nil) throws -> Preparation {
         try queue.sync {
             guard preparationID == nil, !isStreaming, stopSequence.phase == .idle else {
                 throw CommandCoordinatorError.busy(.streaming)
@@ -110,7 +112,7 @@ public final class JobRunner: @unchecked Sendable {
             stopPump()
             let preparation = Preparation(
                 client: coordinator == nil ? nil : client, resetCount: client?.currentResetCount,
-                penHeights: penHeights, liftFeed: penLiftFeed
+                penHeights: penHeights, liftFeed: penLiftFeed, resumeLine: line
             )
             preparationID = preparation.id
             return preparation
@@ -119,6 +121,7 @@ public final class JobRunner: @unchecked Sendable {
 
     private func prepare(_ start: Preparation, expectedStatus: GRBLStatus?) throws {
         guard let client = start.client else { return }
+        if start.resumeLine != nil { try client.releaseHold() }
         try client.prepareForJob(
             penHeights: start.penHeights, liftFeed: start.liftFeed, expectedStatus: expectedStatus,
             checkStart: {
@@ -142,7 +145,11 @@ public final class JobRunner: @unchecked Sendable {
                 }
             }
             preparationID = nil
-            streamer.start()
+            if let line = start.resumeLine {
+                streamer.start(from: line)
+            } else {
+                streamer.start()
+            }
             emit(force: true)
             startPump()
             pump()
@@ -158,8 +165,10 @@ public final class JobRunner: @unchecked Sendable {
     }
 
     /// Blocking entry point for callers without a UI.
-    public func start() throws {
-        let start = try reserveStart()
+    ///
+    /// `line` picks up a plot that lost its link: the lines before it are not sent again.
+    public func start(from line: Int? = nil) throws {
+        let start = try reserveStart(from: line)
         defer { releaseStart(start) }
         try prepare(start, expectedStatus: nil)
         try commitStart(start)
@@ -169,11 +178,12 @@ public final class JobRunner: @unchecked Sendable {
     /// prerequisites on the main actor before committing any drawing commands.
     @MainActor
     public func startInBackground(
-        expectedStatus: GRBLStatus,
+        from line: Int? = nil,
+        expectedStatus: GRBLStatus?,
         validate: @escaping @MainActor () throws -> Void,
         completion: @escaping @MainActor (Result<Void, Error>) -> Void
     ) throws {
-        let start = try reserveStart()
+        let start = try reserveStart(from: line)
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {

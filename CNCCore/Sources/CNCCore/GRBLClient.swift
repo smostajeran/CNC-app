@@ -221,7 +221,7 @@ public final class GRBLClient: @unchecked Sendable {
         self.transport = transport
     }
 
-    public func connect(path: String, baudRate: Int = 115_200) throws {
+    public func connect(path: String, baudRate: Int = 115_200, reset: Bool = true) throws {
         setConnection(.connecting)
         stateLock.lock()
         closing = false
@@ -247,8 +247,13 @@ public final class GRBLClient: @unchecked Sendable {
         defer { readLock.unlock() }
         readBuffer.removeAll()
         do {
-            try softReset()
-            Thread.sleep(forTimeInterval: 0.4)
+            // A plot that lost its link is reached again without a reset: the plotter
+            // may still be running the moves it was sent, and a reset during a move ends
+            // in ALARM:3 with the position gone.
+            if reset {
+                try softReset()
+                Thread.sleep(forTimeInterval: 0.4)
+            }
             _ = try drain(timeout: 0.5)
         } catch {
             transport.close()
@@ -933,6 +938,25 @@ public final class GRBLClient: @unchecked Sendable {
     /// reset: rapid motion, the first work coordinate system, the XY plane, millimetres,
     /// absolute distances and feed per minute.
     public static let jobModalState = "G0 G54 G17 G21 G90 G94"
+
+    /// Lets go of a plotter that was left paused when its link dropped, so that it runs
+    /// what it had already been sent and comes to rest. A plotter that is not paused is
+    /// left alone.
+    public func releaseHold(timeout: TimeInterval = 5) throws {
+        try conversation("resuming the plot") {
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                try requestStatus()
+                guard let status = try nextStatus(within: 0.4) else { return }
+                guard status.activity == .held else { return }
+                try sendRealtime(GRBLRealtime.cycleStart)
+                // A pause in the program answers its `ok` now, long after the stream
+                // that sent it ended. Read it here so it is not taken for another's.
+                _ = try drain(timeout: 0.2)
+            }
+            throw GRBLClientError.notReady("The plotter stayed paused. Stop it, then start the plot again.")
+        }
+    }
 
     /// Gets the plotter ready for a job and returns once it is.
     ///

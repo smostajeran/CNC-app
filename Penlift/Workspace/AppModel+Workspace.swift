@@ -145,6 +145,7 @@ extension AppModel {
         inputs.paperOriginConfirmed = paperOriginConfirmed
         inputs.run = run
         inputs.pauseLabel = pauseLabel
+        inputs.resume = resumeOffer
         return inputs
     }
 
@@ -305,6 +306,10 @@ extension AppModel {
             openCheck()
         case .checkConnection:
             checkConnection()
+        case .resumeInterruptedPlot:
+            resumeInterruptedPlot()
+        case .homeForResume:
+            homeForResume()
         case .prepareAnotherPlot:
             run = nil
             runParse = nil
@@ -731,6 +736,7 @@ extension AppModel {
             self.frameSignatureInFlight = nil
             self.runParse = parse
             self.runPreviewJob = parse.plotJob.simplified()
+            self.runGCode = gcode
             self.runLineCount = self.runner.streamer.lines.count
             self.beginRun(.plot, estimatedTotal: parse.estimatedSeconds > 1 ? parse.estimatedSeconds : nil,
                           batchPageID: batchPageID)
@@ -855,6 +861,7 @@ extension AppModel {
             }
         }
         if controllerQuiet { controllerQuiet = false }
+        interruptedPlotHeard(status)
         refreshRelativeArtworkPlacement()
         if var current = run, case .holding(confirmed: false) = current.phase {
             current.controllerReported(state: status.state)
@@ -889,9 +896,12 @@ extension AppModel {
             runner.abandonKeepingProgress()
         }
         if var current = run, current.isActive {
+            // Read how far the plot got before the stream is let go.
+            let plan = current.kind == .plot ? interruptedPlotNow() : nil
             current.linkLost(portOpen: portOpen, now: Self.now())
             run = current
             runner.abandonKeepingProgress()
+            interruptedPlot = plan
         } else if var current = run {
             current.linkLost(portOpen: portOpen, now: Self.now())
             if current != run { run = current }

@@ -185,12 +185,28 @@ public struct WorkspaceInputs: Equatable, Sendable {
     public var run: PlotRun?
     /// The label of the pause the job is waiting at: the pen to load, or a plain pause.
     public var pauseLabel: String?
+    /// What can be done about a plot that lost its link. Nil when nothing can: a frame
+    /// pass, or a job that cannot be picked up part-way.
+    public var resume: ResumeOffer?
 
     public init() {}
 
     public var deviceReady: Bool {
         link == .connected && controllerResponded && motorPowerConfirmed && !alarm
     }
+}
+
+/// Where a plot that lost its link stands on the way to going on.
+public enum ResumeOffer: Equatable, Sendable {
+    /// The link is still down.
+    case reconnecting
+    /// The plotter answers, but is still moving or its pen is being raised.
+    case settling
+    /// The plotter is where the plot stopped, or has found home again.
+    case ready
+    /// The plotter restarted or was moved: its position has to be found again.
+    case needsHome
+    case unavailable(String)
 }
 
 public enum WorkspaceAction: String, Equatable, Sendable {
@@ -202,6 +218,7 @@ public enum WorkspaceAction: String, Equatable, Sendable {
     case goToConnect, openMoveCalibrate
     case requestStop, holdPlot, resumePlot, retryStop
     case returnToPreflight, checkConnection, prepareAnotherPlot, goToCheck
+    case resumeInterruptedPlot, homeForResume
 }
 
 public struct BarButton: Equatable, Sendable, Identifiable {
@@ -298,6 +315,8 @@ public struct InfoRow: Equatable, Sendable, Identifiable {
 
 public enum LegendSwatch: String, Equatable, Sendable {
     case penPath, framePath, framedPath, outside, plotted, remaining
+    /// The stroke a resumed plot draws a second time.
+    case redraw
 }
 
 public struct LegendItem: Equatable, Sendable, Identifiable {

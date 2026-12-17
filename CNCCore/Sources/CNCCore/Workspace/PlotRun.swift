@@ -169,6 +169,14 @@ public struct PlotRun: Equatable, Sendable {
         setPhase(.connectionLost(portOpen: portOpen), now: now)
     }
 
+    /// A plot that lost its link is being sent again from where it stopped. Progress is
+    /// kept, and the time spent offline is not counted as plot time.
+    public mutating func resumedAfterLinkLoss(now: TimeInterval) {
+        guard kind == .plot, case .connectionLost = phase else { return }
+        phase = .running
+        clockStartedAt = now
+    }
+
     private mutating func setPhase(_ next: RunPhase, now: TimeInterval) {
         tick(now: now)
         phase = next

@@ -1129,21 +1129,97 @@ public enum Workspace {
             panel.badge = Badge(portOpen ? "Not responding" : "Offline", .danger)
             panel.line = "No live position available"
             panel.rows = [InfoRow("Last elapsed", clock(run.elapsed)), InfoRow("Remaining", "Unknown"), paper]
-            // Once the plotter answers again the run still cannot continue: its position
-            // and buffered moves were lost with the link.
             let reconnected = inputs.link == .connected && inputs.controllerResponded
-            screen.bar = ActionBar(
-                "Resume unavailable",
-                reconnected
-                    ? "The plotter is back, but this run can't be resumed. Start a new run from preflight."
-                    : "Check the connection and confirm the plotter state before continuing.",
-                [
-                    BarButton(.resumePlot, "Resume plot", enabled: false),
+            let startOver = BarButton(.returnToPreflight, "Start over")
+            // A plot picked up again draws the interrupted stroke a second time.
+            let goingOn = [
+                LegendItem("Plotted", .plotted), LegendItem("Drawn again", .redraw), LegendItem("Remaining", .remaining),
+            ]
+            switch inputs.resume {
+            case .reconnecting?:
+                screen.badge = Badge("Reconnecting", .danger)
+                screen.bar = ActionBar(
+                    "Trying to reconnect",
+                    "Penlift will offer to resume once the plotter answers.",
+                    [
+                        BarButton(.resumeInterruptedPlot, "Resume plot", enabled: false),
+                        BarButton(.checkConnection, "Check connection", role: .primary),
+                    ]
+                )
+
+            case .settling?:
+                screen.badge = Badge("Plotter is back", .warning)
+                panel.badge = Badge("Coming to rest", .warning)
+                screen.bar = ActionBar(
+                    "The plotter is back",
+                    "Waiting for it to stop, then raising the pen.",
+                    [startOver, BarButton(.resumeInterruptedPlot, "Resume plot", role: .primary, enabled: false)]
+                )
+
+            case .ready?:
+                screen.id = "plot.interrupted"
+                screen.title = "Plot interrupted at \(percent)%"
+                screen.subtitle = "\(name) stopped when the connection dropped. The pen is raised."
+                screen.badge = Badge("Interrupted", .warning)
+                screen.legend = goingOn
+                screen.callout = Callout(
+                    .warning,
+                    "Before you resume",
+                    "Check that the plotter's power light is on and the paper has not moved. "
+                        + "Resume draws the interrupted stroke again, then carries on."
+                )
+                panel.eyebrow = "PROGRESS WHEN IT STOPPED"
+                panel.badge = Badge("Ready to resume", .warning)
+                panel.line = "The pen is raised"
+                screen.bar = ActionBar(
+                    "Ready to resume",
+                    "Resume confirms the plotter has power and the paper is where it was.",
+                    [startOver, BarButton(.resumeInterruptedPlot, "Resume plot", role: .primary)]
+                )
+
+            case .needsHome?:
+                screen.id = "plot.interrupted.needsHome"
+                screen.title = "Plot interrupted at \(percent)%"
+                screen.subtitle = "\(name) stopped when the connection dropped."
+                screen.badge = Badge("Interrupted", .warning)
+                screen.legend = goingOn
+                screen.callout = Callout(
+                    .warning,
+                    "Find home first",
+                    "The plotter restarted or was moved, so it no longer knows where the pen is. "
+                        + "Check that its power light is on and the paper has not moved, then find home."
+                )
+                panel.eyebrow = "PROGRESS WHEN IT STOPPED"
+                panel.badge = Badge("Position unknown", .warning)
+                panel.line = "Find home to resume"
+                screen.bar = ActionBar(
+                    "Find home to resume",
+                    "Find home confirms the plotter has power. The plot can go on once it is home.",
+                    [startOver, BarButton(.homeForResume, "Find home", role: .primary)]
+                )
+
+            case .unavailable(let reason)?:
+                screen.bar = ActionBar(
+                    "Resume unavailable", reason,
+                    [BarButton(.returnToPreflight, "Return to preflight", role: .primary)]
+                )
+
+            case nil:
+                // Once the plotter answers again the run still cannot continue: its position
+                // and buffered moves were lost with the link.
+                screen.bar = ActionBar(
+                    "Resume unavailable",
                     reconnected
-                        ? BarButton(.returnToPreflight, "Return to preflight", role: .primary)
-                        : BarButton(.checkConnection, "Check connection", role: .primary),
-                ]
-            )
+                        ? "The plotter is back, but this run can't be resumed. Start a new run from preflight."
+                        : "Check the connection and confirm the plotter state before continuing.",
+                    [
+                        BarButton(.resumePlot, "Resume plot", enabled: false),
+                        reconnected
+                            ? BarButton(.returnToPreflight, "Return to preflight", role: .primary)
+                            : BarButton(.checkConnection, "Check connection", role: .primary),
+                    ]
+                )
+            }
 
         case .faulted(let message):
             screen.id = "plot.faulted"

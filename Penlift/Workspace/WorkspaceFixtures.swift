@@ -112,6 +112,9 @@ enum WorkspaceFixtures {
             model.workspaceConnectionChanged(.fault(reason))
             return model
         },
+        Fixture(name: "rF-reconnecting") { interrupted(.reconnecting) },
+        Fixture(name: "rG-plot-interrupted", small: true) { interrupted(.ready) },
+        Fixture(name: "rH-find-home-to-resume") { interrupted(.needsHome) },
         Fixture(name: "rE-stopped") {
             let model = paused()
             mutateRun(model) {
@@ -520,6 +523,33 @@ enum WorkspaceFixtures {
             model.status.wpos.x = head.x
             model.status.wpos.y = head.y
         }
+        return model
+    }
+
+    /// A plot that lost its link at 42%, at one of the points on its way to going on.
+    private static func interrupted(_ offer: ResumeOffer) -> AppModel {
+        let model = plotting(progress: 0.42)
+        model.reachesPlotterAgainByItself = false
+        let reason = NetworkLinkError.closedByPeer.localizedDescription
+        model.connectionState = .fault(reason)
+        model.workspaceConnectionChanged(.fault(reason))
+        if let parse = model.runParse, let gcode = model.plotGCode {
+            let confirmed = Int(0.42 * Double(model.runLineCount))
+            if let point = PlotResumePoint.find(in: parse, confirmedLines: confirmed, sentLines: confirmed + 6) {
+                model.interruptedPlot = InterruptedPlot(
+                    gcode: gcode, point: point, signature: model.plotSignature,
+                    redrawFrom: parse.plottedFraction(ackedLines: point.lineIndex), offsetAtStart: nil
+                )
+            }
+        }
+        guard offer != .reconnecting else { return model }
+        model.connectionState = .connected
+        model.controllerResponded = true
+        model.status.state = offer == .needsHome ? "Alarm" : "Idle"
+        model.status.wpos.z = model.machine.penUpZ
+        model.machine.homingEnabled = true
+        // Found home again is the plain way to "ready" without a live plotter.
+        model.xyHomedThisSession = offer == .ready
         return model
     }
 
