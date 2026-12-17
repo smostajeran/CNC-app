@@ -5,9 +5,11 @@ final class PressureTests: XCTestCase {
     func testPressureMapsLightToHardZ() {
         var profile = MachineProfile.ta4
         profile.penDownZ = 0
+        // A range from an earlier version, which put a light pen above the paper, is replaced.
         profile.pressureMinZ = 1.5
         profile.pressureMaxZ = 0
         profile.clampPressureRange()
+        XCTAssertEqual(profile.pressureMinZ, profile.penSeatZ, accuracy: 0.001)
 
         XCTAssertEqual(profile.z(forPressure: 0), profile.pressureMinZ, accuracy: 0.001)
         XCTAssertEqual(profile.z(forPressure: 1), profile.pressureMaxZ, accuracy: 0.001)

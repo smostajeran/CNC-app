@@ -203,7 +203,7 @@ public enum PageComposer {
 
         let job = mergeLayerJobs(layerJobs)
         let optimizedJob = mergeLayerJobs(optimizedLayerJobs)
-        let baseGCode = renderGCode(from: job, layers: layerJobs.map(\.0), profile: profile)
+        let baseGCode = gcode(for: job, layers: layerJobs.map(\.0), paper: pageBounds, profile: profile)
         let drawFeed = layerJobs.map(\.0.pen.drawFeed).min() ?? profile.drawFeed
         let metrics = PathOptimizer.metrics(for: job, drawFeed: drawFeed, travelFeed: profile.jogFeed)
         let optimizedMetrics = PathOptimizer.metrics(
@@ -216,7 +216,7 @@ public enum PageComposer {
         return ComposedPage(
             job: useOpt ? optimizedJob : job,
             gcode: useOpt
-                ? renderGCode(from: optimizedJob, layers: layerJobs.map(\.0), profile: profile)
+                ? gcode(for: optimizedJob, layers: layerJobs.map(\.0), paper: pageBounds, profile: profile)
                 : baseGCode,
             metrics: metrics,
             optimizedMetrics: optimizedMetrics,
@@ -368,7 +368,11 @@ public enum PageComposer {
         return PlotJob(commands: commands)
     }
 
-    private static func renderGCode(from job: PlotJob, layers: [PageLayer], profile: MachineProfile) -> String {
+    /// The G-code for a job. `paper` is the sheet on the bed: with it, a change of pen
+    /// waits in the sheet's margin with the lift at the seating height, so the new pen is
+    /// fitted resting on the paper. Without it, the pen is left raised where it is.
+    static func gcode(for job: PlotJob, layers: [PageLayer], paper: PlotBounds?, profile: MachineProfile) -> String {
+        let seatSpot = paper.map { PenSeatSpot.choose(paper: $0, artwork: job.bounds) }
         var lines: [String] = [
             "; Penlift page composition",
             "G21",
@@ -388,8 +392,6 @@ public enum PageComposer {
                     penDown = false
                     lastPressure = nil
                 }
-                lines.append("; PEN CHANGE: \(label)")
-                lines.append("M0")
                 // Pause before/after stays on the current layer. Only inter-layer
                 // markers (pen name from mergeLayerJobs) advance activePen.
                 let isPause = label.lowercased().hasPrefix("pause ")
@@ -398,6 +400,23 @@ public enum PageComposer {
                     if layerIdx < layers.count {
                         activePen = layers[layerIdx].pen
                     }
+                }
+                // The pen that is loaded now is seated where the lift waits: in the
+                // margin, at the height its tip touches the paper.
+                let seated = !isPause && seatSpot != nil
+                if let seatSpot, seated {
+                    var zProfile = profile
+                    zProfile.penHeightTrimMm = 0
+                    if let down = activePen?.penDownZ { zProfile.penDownZ = down }
+                    if let up = activePen?.penUpZ { zProfile.penUpZ = up }
+                    lines.append("G0 Z\(fmt(profile.penUpZ))")
+                    lines.append("G0 X\(fmt(seatSpot.x)) Y\(fmt(seatSpot.y))")
+                    lines.append(contentsOf: zProfile.penLanding(to: zProfile.penSeatZ))
+                }
+                lines.append("; PEN CHANGE: \(label)")
+                lines.append("M0")
+                if seated {
+                    lines.append("G0 Z\(fmt(profile.penUpZ))")
                 }
             case .move(let p):
                 if penDown {
@@ -412,10 +431,13 @@ public enum PageComposer {
                 var zProfile = profile
                 if let down = activePen?.penDownZ { zProfile.penDownZ = down }
                 if let up = activePen?.penUpZ { zProfile.penUpZ = up }
+                // The trim was found with the first pen's test mark; a pen loaded at a
+                // pen change is seated afresh.
+                if layerIdx > 0 { zProfile.penHeightTrimMm = 0 }
                 zProfile.clampPressureRange()
                 if !penDown {
                     let z = zProfile.z(forPressure: pressure)
-                    lines.append("G1 Z\(fmt(z)) F\(fmt(feed))")
+                    lines.append(contentsOf: zProfile.penLanding(to: z, drawFeed: feed))
                     if let delay = activePen?.liftDelayMs, delay > 0 {
                         lines.append(String(format: "G4 P%.3f", delay / 1000))
                     }

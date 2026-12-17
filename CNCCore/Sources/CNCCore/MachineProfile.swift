@@ -9,9 +9,10 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     public var travelZ: Double
     public var penUpZ: Double
     public var penDownZ: Double
-    /// Z at lightest pressure (higher = less contact on TA-4 motor lift).
+    /// Z at no pressure: the height the pen is seated at, its tip resting on the paper.
+    /// Always `penSeatZ`; kept as a field because saved profiles carry it.
     public var pressureMinZ: Double
-    /// Z at hardest pressure (lower = more dig-in; clamped for safety).
+    /// Z at full pressure: `penDownZ`, the lowest height a pen draws at.
     public var pressureMaxZ: Double
     public var jogFeed: Double
     public var drawFeed: Double
@@ -45,6 +46,10 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     /// limits cover the pen axis too, and it is never homed, so on such a plotter the pen
     /// cannot be used while they are on. Cleared when the user switches them on again.
     public var softLimitsBlockPenLift: Bool
+    /// How far the drawing height of the pen now in the clamp was nudged after its test
+    /// mark, in millimetres (negative is lower). It belongs to one seating of one pen and
+    /// is never saved.
+    public var penHeightTrimMm: Double = 0
     /// True after the controlled commissioning wizard completes successfully.
     public var commissioningComplete: Bool
     /// The plotter's X and Y motors are the other way round from the bed axes: its long
@@ -137,23 +142,49 @@ public struct MachineProfile: Equatable, Sendable, Codable {
     private static let defaultsKey = "penlift.machineProfile"
     private static let legacyDefaultsKeys = ["quill.machineProfile", "ta4host.machineProfile"]
 
-    /// Soft floor: hard pressure cannot dig more than 1 mm below `penDownZ`, nor below 0 relative to travel.
-    public mutating func clampPressureRange() {
-        let softFloor = max(penDownZ - 1.0, 0)
-        let softCeiling = min(penDownZ + 3.0, travelZ)
-        pressureMaxZ = min(max(pressureMaxZ, softFloor), softCeiling)
-        pressureMinZ = min(max(pressureMinZ, softFloor), softCeiling)
-        // Ensure light Z is numerically above hard Z (less contact).
-        if pressureMinZ < pressureMaxZ {
-            swap(&pressureMinZ, &pressureMaxZ)
-        }
+    /// The most a pen is pressed into the paper: the lift sets a height, not a force, and
+    /// the clamp holds the pen rigidly, so every tenth of a millimetre bends the tip.
+    public static let maxPressMm = 0.5
+    /// How far a seated pen's drawing height may be nudged after a test mark: down as far
+    /// as the lowest drawing height, and a little up for a pen seated with a heavy hand.
+    public static let penTrimRange: ClosedRange<Double> = -0.5...0.3
+    /// The last stretch of every pen-down, taken slowly.
+    public static let landingMm = 1.0
+    public static let landingFeed = 300.0
+
+    /// The height the lift holds while a pen is seated: the tip rests on the paper here.
+    /// Drawing heights are counted down from it, so no setting lifts a seated pen off the
+    /// paper and none presses it more than `maxPressMm` into it.
+    public var penSeatZ: Double {
+        min(penDownZ + Self.maxPressMm, max(penUpZ, penDownZ))
     }
 
-    /// Map normalized pressure `0...1` to motor Z (0 = light, 1 = hard).
+    /// The pressure range follows the pen heights; a range saved by an earlier version,
+    /// which put a light pen above the paper, is replaced.
+    public mutating func clampPressureRange() {
+        pressureMinZ = penSeatZ
+        pressureMaxZ = penDownZ
+    }
+
+    /// The drawing height for a pressure of `0...1`: the seated height at none, the lowest
+    /// drawing height at full, moved by the trim found with a test mark.
     public func z(forPressure p: Double) -> Double {
         let t = min(max(p, 0), 1)
-        // Light pressure → pressureMinZ (higher); hard → pressureMaxZ (lower).
-        return pressureMinZ + (pressureMaxZ - pressureMinZ) * t
+        let base = penSeatZ - (penSeatZ - penDownZ) * t
+        let trim = min(max(penHeightTrimMm, Self.penTrimRange.lowerBound), Self.penTrimRange.upperBound)
+        return min(max(base + trim, penDownZ), penSeatZ + Self.penTrimRange.upperBound)
+    }
+
+    /// The G-code that puts the pen down at `z`: fast to a millimetre above, then slowly,
+    /// so the tip is set on the paper instead of driven into it. The move that follows
+    /// must name its own feed rate. A pen that draws slower than the landing lands at
+    /// its drawing speed.
+    public func penLanding(to z: Double, drawFeed: Double? = nil) -> [String] {
+        let feed = min(Self.landingFeed, drawFeed.map { max($0, 1) } ?? Self.landingFeed)
+        let slow = String(format: "G1 Z%.3f F%.3f", z, feed)
+        let approach = z + Self.landingMm
+        guard approach < penUpZ - 0.001 else { return [slow] }
+        return [String(format: "G0 Z%.3f", approach), slow]
     }
 
     /// Merge GRBL `$$` settings into this profile when present.

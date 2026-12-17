@@ -21,7 +21,10 @@ public enum GCodeNormalizer {
         var feedPerMinute = true
         var activeMetricFeed: String?
         let drawFeed = String(format: "F%.3f", profile.drawFeed)
-        let penDown = String(format: "G1 Z%.3f %@", profile.penDownZ, drawFeed)
+        // The pen lands slowly; the last line is a move of no length that puts the
+        // drawing feed back for the strokes that follow without one of their own.
+        let penDown = (profile.penLanding(to: profile.penDownZ, drawFeed: profile.drawFeed)
+            + [String(format: "G1 Z%.3f %@", profile.penDownZ, drawFeed)]).joined(separator: "\n")
         let penUp = String(format: "G0 Z%.3f", profile.penUpZ)
 
         for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
