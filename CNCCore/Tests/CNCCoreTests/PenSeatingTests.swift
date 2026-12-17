@@ -128,6 +128,50 @@ final class PenSeatingTests: XCTestCase {
         XCTAssertEqual(seating.phase, .holding)
     }
 
+    // MARK: The heights for one pen
+
+    func testAPenIsSeatedAtTheTouchHeightAndMarkedAtItsDrawingHeight() {
+        let plan = PenSeatPlan.forPen(.fineliner, profile: .ta4, paper: paper, artwork: nil)
+        XCTAssertEqual(plan.seatZ, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(plan.drawZ(trim: 0), 0.275, accuracy: 1e-9)
+        XCTAssertEqual(plan.drawZ(trim: -0.1), 0.175, accuracy: 1e-9)
+        XCTAssertEqual(plan.ticks, PenSeatSpot.maxTicks)
+        XCTAssertTrue(plan.canLower(trim: 0))
+        XCTAssertTrue(plan.canLower(trim: -0.1))
+        XCTAssertFalse(plan.canLower(trim: -0.2), "0.275 mm of room is two steps, not three")
+        XCTAssertTrue(plan.canRaise(trim: 0.2))
+        XCTAssertFalse(plan.canRaise(trim: 0.3))
+    }
+
+    func testAPensOwnHeightsMoveItsSeat() {
+        var pen = PenPreset.fineliner
+        pen.penDownZ = 1
+        let plan = PenSeatPlan.forPen(pen, profile: .ta4, paper: paper, artwork: nil)
+        XCTAssertEqual(plan.seatZ, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(plan.drawZ(trim: 0), 1.275, accuracy: 1e-9)
+    }
+
+    func testAKnifeIsSeatedWithoutATestCut() {
+        var knife = PenPreset.fineliner
+        knife.useKnife(for: .card)
+        let plan = PenSeatPlan.forPen(knife, profile: .ta4, paper: paper, artwork: nil)
+        XCTAssertEqual(plan.ticks, 0)
+        XCTAssertEqual(plan.seatZ, 0.5, accuracy: 1e-9)
+    }
+
+    func testAFileIsSeatedAtTheHeightItDrawsAt() {
+        let plan = PenSeatPlan.forFile(lowestZ: 0.25, profile: .ta4, paper: paper, artwork: nil)
+        XCTAssertEqual(plan.seatZ, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(plan.drawZ(trim: 0), 0.25, accuracy: 1e-9)
+        // The file sets its own heights: a faint mark means seating the pen again.
+        XCTAssertFalse(plan.canLower(trim: 0))
+        XCTAssertFalse(plan.canRaise(trim: 0))
+        // A file that names no height is seated at the usual one, without a mark.
+        let unknown = PenSeatPlan.forFile(lowestZ: nil, profile: .ta4, paper: paper, artwork: nil)
+        XCTAssertEqual(unknown.seatZ, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(unknown.ticks, 0)
+    }
+
     // MARK: On the Check screen
 
     private func readyJob() -> WorkspaceInputs {

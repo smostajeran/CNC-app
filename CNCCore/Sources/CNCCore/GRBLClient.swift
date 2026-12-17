@@ -560,9 +560,13 @@ public final class GRBLClient: @unchecked Sendable {
         try sendManualLine(Self.penJog(to: machine.penUpZ, feed: machine.penLiftFeed))
     }
 
+    /// Lowers the pen to the seating height, where a seated pen's tip rests on the paper,
+    /// slowly over the last millimetre.
     public func penDown(_ machine: MachineProfile) throws {
         try settlePenOffsetBeforeManualMove()
-        try sendManualLine(Self.penJog(to: machine.penDownZ, feed: machine.drawFeed))
+        for jog in Self.penLandingJogs(to: machine.penSeatZ, machine: machine) {
+            try sendManualLine(jog)
+        }
     }
 
     private func settlePenOffsetBeforeManualMove() throws {
@@ -885,7 +889,9 @@ public final class GRBLClient: @unchecked Sendable {
                 throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
             }
             try ask(String(format: "$J=G90 G21 X%.3f Y%.3f F%.3f", start, start, machine.jogFeed), timeout: 5)
-            try ask(Self.penJog(to: machine.penDownZ, feed: machine.drawFeed), timeout: 5)
+            for jog in Self.penLandingJogs(to: machine.z(forPressure: 0.5), machine: machine) {
+                try ask(jog, timeout: 5)
+            }
             do {
                 try ask(String(format: "$J=G91 G21 X%.3f F%.3f", length, machine.drawFeed), timeout: 5)
                 try ask(String(format: "$J=G91 G21 Y%.3f F%.3f", length, machine.drawFeed), timeout: 5)
@@ -903,6 +909,80 @@ public final class GRBLClient: @unchecked Sendable {
     /// A jog of the pen to a work height.
     static func penJog(to z: Double, feed: Double) -> String {
         String(format: "$J=G90 G21 Z%.3f F%.3f", z, feed)
+    }
+
+    /// The jogs that put the pen down at `z`: fast to a millimetre above, then slowly, so
+    /// the tip is set on the paper instead of driven into it.
+    static func penLandingJogs(to z: Double, machine: MachineProfile) -> [String] {
+        let slow = penJog(to: z, feed: min(MachineProfile.landingFeed, max(machine.drawFeed, 1)))
+        let approach = z + MachineProfile.landingMm
+        guard approach < machine.penUpZ - 0.001 else { return [slow] }
+        return [penJog(to: approach, feed: machine.penLiftFeed), slow]
+    }
+
+    /// Takes the raised pen to a place on the sheet, lowers the lift slowly to `z` and
+    /// leaves it there, so a pen can be seated with its tip resting on the paper.
+    /// Returns when the lift is still.
+    public func holdPenForSeating(
+        machine: MachineProfile,
+        x: Double,
+        y: Double,
+        z: Double,
+        timeout: TimeInterval = 120
+    ) throws {
+        try conversation("lowering the pen lift") {
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Find home, then try again."
+                )
+            }
+            guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+            }
+            try ask(String(format: "$J=G90 G21 X%.3f Y%.3f F%.3f", x, y, machine.jogFeed), timeout: 5)
+            for jog in Self.penLandingJogs(to: z, machine: machine) {
+                try ask(jog, timeout: 5)
+            }
+            if try waitUntilStill(timeout: timeout) == nil {
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+        }
+    }
+
+    /// Draws one short line at the height `z` and raises the pen: the test mark that
+    /// shows whether a seated pen draws. If the line is refused after the pen went down,
+    /// the pen is raised before the reason is passed on.
+    public func drawSeatMark(
+        machine: MachineProfile,
+        from: SIMD2<Double>,
+        to: SIMD2<Double>,
+        z: Double,
+        timeout: TimeInterval = 120
+    ) throws {
+        try conversation("drawing the test mark") {
+            if try waitUntilStill(timeout: standstillTimeout) == .alarm {
+                throw GRBLClientError.notReady(
+                    "The plotter is locked (Alarm). Find home, then try again."
+                )
+            }
+            guard try raisePen(to: machine.penUpZ, feed: machine.penLiftFeed) else {
+                throw GRBLClientError.penLiftRefused(height: machine.penUpZ)
+            }
+            try ask(String(format: "$J=G90 G21 X%.3f Y%.3f F%.3f", from.x, from.y, machine.jogFeed), timeout: 5)
+            do {
+                for jog in Self.penLandingJogs(to: z, machine: machine) {
+                    try ask(jog, timeout: 5)
+                }
+                try ask(String(format: "$J=G90 G21 X%.3f Y%.3f F%.3f", to.x, to.y, machine.drawFeed), timeout: 5)
+            } catch {
+                _ = try? ask(Self.penJog(to: machine.penUpZ, feed: machine.penLiftFeed), timeout: 5)
+                throw error
+            }
+            try ask(Self.penJog(to: machine.penUpZ, feed: machine.penLiftFeed), timeout: 5)
+            if try waitUntilStill(timeout: timeout) == nil {
+                Thread.sleep(forTimeInterval: 1.0)
+            }
+        }
     }
 
     /// The height a refused pen jog asked for, when `sent` is one and `reply` is GRBL's

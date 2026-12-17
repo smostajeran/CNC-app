@@ -200,3 +200,60 @@ public struct PenSeating: Equatable, Sendable {
         note = nil
     }
 }
+
+/// The heights and the place for seating one pen: where the lift holds while the pen is
+/// fitted, and where its test marks are drawn.
+public struct PenSeatPlan: Equatable, Sendable {
+    public let spot: PenSeatSpot
+    /// The lift holds here while the pen is seated.
+    public let seatZ: Double
+    /// Test marks that may be drawn. None for a knife, which would cut the material.
+    public let ticks: Int
+    private let baseDrawZ: Double
+    private let floorZ: Double
+    private let adjustable: Bool
+
+    /// A pen layer of a page: seated at the touch height, drawing a little below it.
+    public static func forPen(_ pen: PenPreset, profile: MachineProfile, paper: PlotBounds, artwork: PlotBounds?) -> PenSeatPlan {
+        var heights = profile
+        heights.penHeightTrimMm = 0
+        if let down = pen.penDownZ { heights.penDownZ = down }
+        if let up = pen.penUpZ { heights.penUpZ = up }
+        let spot = PenSeatSpot.choose(paper: paper, artwork: artwork)
+        return PenSeatPlan(
+            spot: spot,
+            seatZ: heights.penSeatZ,
+            ticks: pen.tool == .knife ? 0 : spot.ticks,
+            baseDrawZ: heights.z(forPressure: pen.pressure),
+            floorZ: heights.penDownZ,
+            adjustable: true
+        )
+    }
+
+    /// A G-code file sets its own heights: the pen is seated at the lowest one it names,
+    /// which is where it draws, and that height cannot be nudged.
+    public static func forFile(lowestZ: Double?, profile: MachineProfile, paper: PlotBounds, artwork: PlotBounds?) -> PenSeatPlan {
+        let spot = PenSeatSpot.choose(paper: paper, artwork: artwork)
+        let z = lowestZ ?? profile.penSeatZ
+        return PenSeatPlan(
+            spot: spot, seatZ: z, ticks: lowestZ == nil ? 0 : spot.ticks,
+            baseDrawZ: z, floorZ: z, adjustable: false
+        )
+    }
+
+    /// The height a test mark is drawn at, which is the height the job draws at.
+    public func drawZ(trim: Double) -> Double {
+        guard adjustable else { return baseDrawZ }
+        let limited = min(max(trim, MachineProfile.penTrimRange.lowerBound), MachineProfile.penTrimRange.upperBound)
+        return min(max(baseDrawZ + limited, floorZ), seatZ + MachineProfile.penTrimRange.upperBound)
+    }
+
+    public func canLower(trim: Double) -> Bool {
+        let next = trim - PenSeating.trimStepMm
+        return adjustable && next >= MachineProfile.penTrimRange.lowerBound - 1e-6 && baseDrawZ + next >= floorZ - 1e-6
+    }
+
+    public func canRaise(trim: Double) -> Bool {
+        adjustable && trim + PenSeating.trimStepMm <= MachineProfile.penTrimRange.upperBound + 1e-6
+    }
+}
