@@ -81,6 +81,8 @@ public actor PlatformAccountService: AccountBackend {
         self.now = now
         var abilities = AccountCapabilities(signInMethod: .password)
         abilities.changesPassword = true
+        abilities.deletesAccount = true
+        abilities.deletionAsksForPassword = true
         abilities.penliftAI = ai != nil
         capabilities = abilities
     }
@@ -325,6 +327,19 @@ public actor PlatformAccountService: AccountBackend {
     public func entitlements() async throws -> [PurchaseEntitlement] {
         let answer = try await signedIn(endpoint("GET", "/products/\(product)/entitlements"))
         return (answer["entitlements"] as? [[String: Any]] ?? []).compactMap { Self.entitlement($0, product: product) }
+    }
+
+    // MARK: Deleting the account
+
+    /// Deletes the account and everything the platform holds about it: every sign-in, the
+    /// password, devices and purchase records. It cannot be undone. A wrong password is
+    /// `wrongPassword`; after five tries in five minutes, right or wrong, `rateLimited`.
+    public func deleteAccount(password: String) async throws {
+        guard credentials != nil else { throw AccountError.signedOut }
+        // An empty password is never right, and is not worth one of the five tries.
+        guard !password.isEmpty else { throw AccountError.wrongPassword }
+        _ = try await signedIn(endpoint("POST", "/me/delete", ["password": password]))
+        forget(.accountDeleted)
     }
 
     // MARK: Penlift's AI

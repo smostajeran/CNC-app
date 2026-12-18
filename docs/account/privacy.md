@@ -17,7 +17,7 @@ Until then Penlift's current disclosures stay correct, because the app sends not
 | Tracking | None. No analytics, no advertising identifiers, no third-party SDKs. |
 | Stored on the device | Sign-in tokens and the installation ID, in the Keychain, not synced to iCloud. |
 | Export | Not in the app yet: the platform has no call for it. The app says to write to support. |
-| Deletion | Not in the app yet, for the same reason. **Required before a release with accounts** (Guideline 5.1.1(v)). |
+| Deletion | Settings → Privacy & Security → Delete Account, with the password. The platform removes the account, every sign-in, the password, the device list and purchase records at once, and keeps nothing that names the customer. Needs the platform's deletion call deployed ([platform.md](platform.md), item 6). The AI relay keeps its request counts under the customer's random ID, which then matches nothing. |
 
 ## Privacy policy: text to add (draft)
 

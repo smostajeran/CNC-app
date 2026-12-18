@@ -82,6 +82,8 @@ public final class ReferencePlatformServer: AccountHTTPTransport, @unchecked Sen
     private var outbox: [Mail] = []
     private var received: [AccountHTTPRequest] = []
     private var counter = 0
+    /// Tries at deleting, per customer, in the five-minute window they fell in.
+    private var deleteTries: [String: (window: Int, count: Int)] = [:]
     private var _aiUpstream: (@Sendable (Data) -> AIUpstreamReply)?
 
     public init(startingAt date: Date = Date(timeIntervalSince1970: 1_797_595_200)) {
@@ -223,6 +225,9 @@ public final class ReferencePlatformServer: AccountHTTPTransport, @unchecked Sen
                 "id": user.id, "email": user.email, "email_verified": true, "name": user.name, "created_at": stamp(user.createdAt),
             ]])
         }
+        if method == "POST", path == ["me", "delete"] {
+            return try deleteAccount(request)
+        }
         if path.count >= 3, path[0] == "products" {
             let (session, user) = try signedIn(request)
             guard _settings.products.contains(path[1]) else { throw refuse(404, "not_found", "Not found.") }
@@ -257,6 +262,34 @@ public final class ReferencePlatformServer: AccountHTTPTransport, @unchecked Sen
             }
         }
         throw refuse(404, "not_found", "Not found.")
+    }
+
+    // MARK: Deleting the account
+
+    /// As the platform does it: the password again, five tries per customer in each
+    /// five-minute window, right or wrong, then the customer and everything linked to them.
+    private func deleteAccount(_ request: AccountHTTPRequest) throws -> AccountHTTPResponse {
+        let (_, user) = try signedIn(request)
+        let body = try fields(request)
+        guard body.count == 1, let password = body["password"] as? String, (1...128).contains(password.count) else {
+            throw refuse(422, "invalid_input", "Send your password to delete your account.")
+        }
+        let window = Int(clock.timeIntervalSince1970 / 300)
+        var tries = deleteTries[user.id] ?? (window, 0)
+        if tries.window != window { tries = (window, 0) }
+        tries.count += 1
+        deleteTries[user.id] = tries
+        guard tries.count <= 5 else {
+            throw refuse(429, "rate_limited", "Too many tries. Wait five minutes.", retryAfter: 300)
+        }
+        guard password == user.password else { throw refuse(403, "invalid_password", "That password is not right.") }
+        users[user.id] = nil
+        sessions = sessions.filter { $0.value.userId != user.id }
+        devices.removeAll { $0.userId == user.id }
+        confirmations = confirmations.filter { $0.value != user.id }
+        resets = resets.filter { $0.value != user.id }
+        deleteTries[user.id] = nil
+        return answer(200, ["status": "deleted"])
     }
 
     // MARK: Signing in

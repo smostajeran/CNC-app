@@ -89,13 +89,22 @@ enum PlatformAccountFixtures {
         add("b08-platform-devices", account, .devices)
         add("b09-platform-purchase", account, .purchase)
         add("b10-platform-privacy", account, .privacy)
+
+        // Deleting: the password asked for, then the account gone.
+        let leaving = await signedIn(on: here, server: ReferencePlatformServer())
+        leaving.isConfirmingDeletion = true
+        add("b11-platform-delete-account", leaving, .privacy)
+        let leftServer = ReferencePlatformServer()
+        let left = await signedIn(on: here, server: leftServer)
+        await left.deleteAccount(password: password)
+        add("b12-platform-account-deleted", left, .profile)
         return scenes
     }
 }
 
 /// Uses the account screens' model the way a customer would, against the platform's
 /// stand-in: make an account, confirm it, sign in on two devices, remove one, change and
-/// reset the password, and meet a platform that has customers switched off.
+/// reset the password, delete the account, and meet a platform that has customers switched off.
 @MainActor
 enum PlatformAccountRehearsal {
     static func run() async -> [String] {
@@ -160,12 +169,9 @@ enum PlatformAccountRehearsal {
             check(!phone.isSignedIn && phone.signOutReason == .revokedElsewhere, "the removed iPhone is still signed in")
         }
 
-        // What the platform lacks is not offered, and is refused if asked anyway.
-        check(!mac.capabilities.deletesAccount && !mac.capabilities.exportsData, "deleting or exporting is offered")
-        let before = server.requests.count
-        await mac.deleteAccount()
-        check(mac.isSignedIn && server.requests.count == before, "an account was deleted on a platform that cannot")
-        mac.failure = nil
+        // Deleting asks for the password again; exporting is not offered.
+        check(mac.capabilities.deletesAccount && mac.capabilities.deletionAsksForPassword, "deleting is not offered, or not with the password")
+        check(!mac.capabilities.exportsData, "exporting is offered")
 
         // Changing the password keeps this Mac signed in and on the list.
         let wrong = await mac.changePassword(current: "not the password!", new: "another long passphrase", signOutOthers: true)
@@ -200,6 +206,24 @@ enum PlatformAccountRehearsal {
         await mac.refresh()
         check(mac.isSignedIn && mac.isOffline, "being offline signed the Mac out")
         server.reachable = true
+
+        // Deleting the account: no password and a wrong one delete nothing; the right one
+        // deletes it, signs out, and the address can no longer sign in.
+        mac.isConfirmingDeletion = true
+        let beforeDeleting = server.requests.count
+        let empty = await mac.deleteAccount(password: "")
+        check(!empty && mac.isSignedIn && server.requests.count == beforeDeleting, "an empty password was sent, or deleted the account")
+        let wrongDelete = await mac.deleteAccount(password: "not the password!")
+        check(!wrongDelete && mac.isSignedIn && mac.isConfirmingDeletion, "a wrong password deleted the account, or closed the prompt")
+        check(mac.failure == "That password is not right. Nothing was deleted.", "a wrong password when deleting: \(mac.failure ?? "no message")")
+        let deleted = await mac.deleteAccount(password: "a third long passphrase")
+        check(deleted && !mac.isSignedIn && mac.signOutReason == .accountDeleted, "the right password did not delete the account: \(mac.failure ?? "")")
+        check(!mac.isConfirmingDeletion && mac.notice != nil && mac.devices.isEmpty, "after deleting, the prompt or the account's lists stayed")
+        check(server.liveSessions(of: email) == 0, "a sign-in to the deleted account is still open")
+        mac.email = email
+        mac.password = "a third long passphrase"
+        await mac.signInWithPassword()
+        check(!mac.isSignedIn && mac.failure == AccountError.wrongPassword.message, "the deleted account signed in again")
 
         // The platform as it is today: customers switched off.
         let closedServer = ReferencePlatformServer()

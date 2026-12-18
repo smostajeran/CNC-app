@@ -160,6 +160,8 @@ final class AccountModel: ObservableObject {
     @Published private(set) var capabilities = AccountCapabilities(signInMethod: .password)
     /// Getting back into an account, as opposed to an ordinary sign-in.
     @Published var isRecovering = false
+    /// Settings is asking for the password to delete the account.
+    @Published var isConfirmingDeletion = false
     @Published var recoverySignsOutOthers = true
     /// Shown only by a demo service, which has no email to send.
     @Published private(set) var demoCode: String?
@@ -229,6 +231,7 @@ final class AccountModel: ObservableObject {
     }
 
     private func clearLists() {
+        isConfirmingDeletion = false
         devices = []
         sessions = []
         plotters = []
@@ -680,15 +683,26 @@ final class AccountModel: ObservableObject {
     }
 
     /// Deletes the account everywhere. This device keeps its projects, its plotter
-    /// settings and its purchase.
-    func deleteAccount() async {
+    /// settings and its purchase. A service that asks for the password again is sent
+    /// `password`; one that does not ignores it.
+    @discardableResult
+    func deleteAccount(password: String? = nil) async -> Bool {
+        let asksForPassword = capabilities.deletionAsksForPassword
         let done = await run("Deleting your account") { service in
-            try await service.deleteAccount()
+            if asksForPassword {
+                try await service.deleteAccount(password: password ?? "")
+            } else {
+                try await service.deleteAccount()
+            }
         }
         if done {
+            isConfirmingDeletion = false
             await syncState()
             notice = "Your account and its data were deleted. Projects and plotter settings on this device are unchanged."
+        } else if failure == AccountError.wrongPassword.message {
+            failure = "That password is not right. Nothing was deleted."
         }
+        return done
     }
 }
 

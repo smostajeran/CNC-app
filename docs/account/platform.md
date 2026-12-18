@@ -58,7 +58,8 @@ settled.
 | Plotters on the account | No | Section hidden |
 | Renaming a device, signing another device out without removing it, list of sign-ins | No | Hidden |
 | Email preferences, activity log | No | Hidden |
-| Export my data, delete my account | No | Replaced by "write to us" |
+| Delete my account, with the password | Once the platform's deletion call is merged and deployed | Shown under Privacy & Security |
+| Export my data | No | Replaced by "write to us" |
 | AI for Generate and Write | No | Through the Penlift AI relay, below |
 
 ## Penlift's AI
@@ -92,7 +93,7 @@ Nothing below can be closed from this repository.
 | 3 | Penlift switched on as a product on the platform, with its device limit | Owner | Signing in from Penlift |
 | 4 | The Penlift AI relay hosted, with its address in the app. The relay is built and tested ([relay.md](relay.md)); it runs nowhere yet | Owner (hosting) | Penlift's AI |
 | 5 | An Anthropic API key, entered by the owner into the relay's settings and never into this repository | Owner | Penlift's AI |
-| 6 | Deleting an account from inside the app. App Store Review Guideline 5.1.1(v) requires it for an app that lets people create an account; the platform has no call for it | Software Business OS | Release with accounts |
+| 6 | Deleting an account from inside the app (App Store Review Guideline 5.1.1(v)). The app side is done; the platform's call (`POST /v1/customer/me/delete`, with the password) is written and tested but not merged or deployed. An account whose address was never confirmed cannot sign in, so it cannot be deleted this way | Owner (review and merge) | Release with accounts |
 | 7 | Exporting the account's data | Software Business OS | Release with accounts |
 | 8 | Sign in with Apple on the platform. Guideline 4.8 does not require it for an app's own email-and-password accounts, so it is optional | Software Business OS | Nothing |
 | 9 | The cost of a real AI request, measured, before the allowance is opened to the public | App developer, with the relay | Public release of Penlift's AI |

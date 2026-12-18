@@ -41,6 +41,9 @@ month, the dollars spent. **Not** what was asked, what came back, the sign-in, o
 Its log names failures by kind (for example `claude refused a request: 401
 authentication_error`) and never quotes a request.
 
+A deleted account's counts stay under its ID, which matches nothing afterwards, and a
+sign-in to it keeps working here for up to the minute the check is trusted.
+
 The file is replaced whole on each change. That suits one running copy and some thousands
 of customers. If the file is there but unreadable the relay refuses to start, because
 starting from nothing would forget the month's spending.

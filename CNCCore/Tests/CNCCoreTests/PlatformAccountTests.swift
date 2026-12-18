@@ -73,7 +73,8 @@ final class PlatformAccountTests: XCTestCase {
         let abilities = app().service.capabilities
         XCTAssertEqual(abilities.signInMethod, .password)
         XCTAssertTrue(abilities.changesPassword && abilities.penliftAI)
-        XCTAssertFalse(abilities.plotters || abilities.deletesAccount || abilities.exportsData || abilities.editsProfile)
+        XCTAssertTrue(abilities.deletesAccount && abilities.deletionAsksForPassword)
+        XCTAssertFalse(abilities.plotters || abilities.exportsData || abilities.editsProfile)
         XCTAssertFalse(app(withAI: false).service.capabilities.penliftAI)
     }
 
@@ -353,6 +354,101 @@ final class PlatformAccountTests: XCTestCase {
         }
     }
 
+    // MARK: Deleting the account
+
+    func testAnAccountIsDeletedWithItsPasswordAndEverySignInEnds() async throws {
+        let mac = app()
+        try await join(mac)
+        let phone = app()
+        _ = try await phone.service.signIn(email: "ada@example.test", password: password, device: device("Ada's iPhone", .iphone))
+
+        do {
+            try await mac.service.deleteAccount(password: "not the password!")
+            XCTFail("deleted the account without knowing its password")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .wrongPassword)
+        }
+        let kept = await mac.service.state
+        XCTAssertEqual(kept, .signedIn(try XCTUnwrap(mac.store.load()).customer), "a wrong password signed this copy out")
+
+        let token = try XCTUnwrap(mac.store.load()).tokens.accessToken
+        try await mac.service.deleteAccount(password: password)
+        XCTAssertEqual(server.lastBody(to: "/v1/customer/me/delete") as? [String: String], ["password": password])
+        let state = await mac.service.state
+        XCTAssertEqual(state, .signedOut(.accountDeleted))
+        XCTAssertNil(mac.store.load(), "the deleted account's sign-in was kept on this device")
+        XCTAssertFalse(server.accepts(token))
+        do {
+            _ = try await phone.service.refreshCustomer()
+            XCTFail("the other device stayed signed in to a deleted account")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .sessionRevoked)
+        }
+        do {
+            _ = try await mac.service.signIn(email: "ada@example.test", password: password, device: device())
+            XCTFail("a deleted account signed in")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .wrongPassword)
+        }
+        // The address is free for a new account.
+        let again = try await join(app(), as: "ada@example.test")
+        XCTAssertEqual(again.profile.email, "ada@example.test")
+    }
+
+    func testNoPasswordIsNotSentAtAll() async throws {
+        let app = app()
+        try await join(app)
+        let before = server.requests.count
+        do {
+            try await app.service.deleteAccount(password: "")
+            XCTFail("asked to delete with no password")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .wrongPassword)
+        }
+        XCTAssertEqual(server.requests.count, before)
+        let state = await app.service.state
+        XCTAssertNotEqual(state, .signedOut(.accountDeleted))
+    }
+
+    func testGuessingThePasswordIsStoppedAndSaysHowLongToWait() async throws {
+        let app = app()
+        try await join(app)
+        for guess in 1...5 {
+            do {
+                try await app.service.deleteAccount(password: "guess number \(guess)")
+                XCTFail("a guess deleted the account")
+            } catch {
+                XCTAssertEqual(error as? AccountError, .wrongPassword)
+            }
+        }
+        do {
+            try await app.service.deleteAccount(password: password)
+            XCTFail("the right password got through after five wrong ones")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .rateLimited(retryAfter: 300))
+        }
+        let state = await app.service.state
+        XCTAssertNotEqual(state, .signedOut(.accountDeleted), "being stopped signed this copy out")
+        server.advance(by: 300)
+        try await app.service.deleteAccount(password: password)
+        let gone = await app.service.state
+        XCTAssertEqual(gone, .signedOut(.accountDeleted))
+    }
+
+    func testDeletingAfterTheSignInEndedElsewhereSignsThisCopyOut() async throws {
+        let app = app()
+        try await join(app)
+        server.endEverySession(of: "ada@example.test")
+        do {
+            try await app.service.deleteAccount(password: password)
+            XCTFail("a dead sign-in deleted the account")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .sessionRevoked)
+        }
+        let state = await app.service.state
+        XCTAssertEqual(state, .signedOut(.revokedElsewhere))
+    }
+
     // MARK: Answers as the platform really writes them
 
     func testDatesWithFractionsOfASecondAreRead() async throws {
@@ -478,8 +574,9 @@ final class PlatformAccountTests: XCTestCase {
         try await join(app)
         let before = server.requests.count
         do {
+            // The platform deletes only with the password.
             try await app.service.deleteAccount()
-            XCTFail("deleted an account the platform cannot delete")
+            XCTFail("deleted an account without its password")
         } catch {
             XCTAssertEqual(error as? AccountError, .unavailable)
         }

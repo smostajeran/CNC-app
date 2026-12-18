@@ -25,6 +25,9 @@ public struct AccountCapabilities: Equatable, Sendable {
     public var linksPurchase = false
     public var exportsData = false
     public var deletesAccount = false
+    /// Deleting the account asks for the password again, and goes through
+    /// `deleteAccount(password:)`.
+    public var deletionAsksForPassword = false
     public var activityLog = false
     public var consents = false
     /// Penlift's own AI can be asked with this sign-in.
@@ -122,6 +125,9 @@ public protocol AccountBackend: AnyObject, Sendable {
     func securityEvents() async throws -> [SecurityAuditEvent]
     func exportData() async throws -> Data
     func deleteAccount() async throws
+    /// Deletes the account for a service that asks for the password again. On success this
+    /// copy is signed out, with `SignOutReason.accountDeleted`.
+    func deleteAccount(password: String) async throws
 
     // Penlift's AI.
     func aiAllowance() async throws -> AIAllowance
@@ -165,6 +171,7 @@ public extension AccountBackend {
     func securityEvents() async throws -> [SecurityAuditEvent] { throw AccountError.unavailable }
     func exportData() async throws -> Data { throw AccountError.unavailable }
     func deleteAccount() async throws { throw AccountError.unavailable }
+    func deleteAccount(password: String) async throws { throw AccountError.unavailable }
 
     func aiAllowance() async throws -> AIAllowance { throw AccountError.unavailable }
     func aiCall(kind: AIKind, turns: [ClaudeTurn]) async throws -> AccountHTTPRequest { throw AccountError.unavailable }

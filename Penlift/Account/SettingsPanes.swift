@@ -877,6 +877,7 @@ struct PrivacyPane: View {
     let showProfile: () -> Void
 
     @State private var confirmsDeletion = false
+    @State private var deletionPassword = ""
 
     var body: some View {
         Group {
@@ -1074,18 +1075,89 @@ struct PrivacyPane: View {
     }
 
     private var yourData: some View {
-        WorkspaceCard {
+        let abilities = account.capabilities
+        return WorkspaceCard {
             VStack(alignment: .leading, spacing: 12) {
-                InspectorHeader(eyebrow: "YOUR DATA", title: "Export or delete")
-                SettingsNote("Export saves everything the account service holds about you as one file. Deleting removes it all, for good.")
-                WrappingRow(spacing: 9) {
-                    Button("Export My Data…", action: export)
-                        .buttonStyle(WorkspaceButtonStyle(kind: .secondary))
-                    Button("Delete Account…") { confirmsDeletion = true }
-                        .buttonStyle(WorkspaceButtonStyle(kind: .destructive))
+                InspectorHeader(
+                    eyebrow: "YOUR DATA",
+                    title: abilities.exportsData && abilities.deletesAccount ? "Export or delete"
+                        : abilities.exportsData ? "Export" : "Delete your account"
+                )
+                if abilities.exportsData {
+                    SettingsNote(abilities.deletesAccount
+                        ? "Export saves everything the account service holds about you as one file. Deleting removes it all, for good."
+                        : "Export saves everything the account service holds about you as one file.")
+                } else {
+                    SettingsNote("Deleting removes your account and everything the account service holds about you, for good. For a copy of what it holds, write to us.")
                 }
+                if account.isConfirmingDeletion {
+                    confirmDeletion
+                } else {
+                    WrappingRow(spacing: 9) {
+                        if abilities.exportsData {
+                            Button("Export My Data…", action: export)
+                                .buttonStyle(WorkspaceButtonStyle(kind: .secondary))
+                        } else {
+                            Link("Contact Support", destination: AccountConfiguration.supportURL)
+                                .buttonStyle(SettingsLinkStyle())
+                        }
+                        if abilities.deletesAccount {
+                            Button("Delete Account…") {
+                                if abilities.deletionAsksForPassword {
+                                    deletionPassword = ""
+                                    account.failure = nil
+                                    account.isConfirmingDeletion = true
+                                } else {
+                                    confirmsDeletion = true
+                                }
+                            }
+                            .buttonStyle(WorkspaceButtonStyle(kind: .destructive))
+                        }
+                    }
+                    .disabled(account.busy != nil)
+                }
+            }
+        }
+    }
+
+    /// For a service that asks for the password again: the password is the confirmation.
+    private var confirmDeletion: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CalloutView(callout: Callout(
+                .warning, "This cannot be undone",
+                "Your account, every sign-in, your device list and your purchase record are deleted from the account service now. Projects and plotter settings on your devices stay, and so does your App Store purchase."
+            ))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Password")
+                    .font(WS.font(11, .medium))
+                    .foregroundColor(WS.steel)
+                SecureField("", text: $deletionPassword)
+                    .textFieldStyle(.roundedBorder)
+                    .font(WS.font(13))
+                    .passwordEntry(new: false)
+                    .accessibilityLabel("Password")
+                    .onSubmit(delete)
+            }
+            WrappingRow(spacing: 9) {
+                Button("Delete Account", action: delete)
+                    .buttonStyle(WorkspaceButtonStyle(kind: .destructive))
+                    .disabled(account.busy != nil || deletionPassword.isEmpty)
+                Button("Cancel") {
+                    deletionPassword = ""
+                    account.failure = nil
+                    account.isConfirmingDeletion = false
+                }
+                .buttonStyle(WorkspaceButtonStyle(kind: .secondary))
                 .disabled(account.busy != nil)
             }
+        }
+    }
+
+    private func delete() {
+        guard !deletionPassword.isEmpty, account.busy == nil else { return }
+        let typed = deletionPassword
+        Task {
+            if await account.deleteAccount(password: typed) { deletionPassword = "" }
         }
     }
 

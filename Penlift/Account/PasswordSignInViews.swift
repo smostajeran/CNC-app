@@ -322,22 +322,6 @@ private extension View {
         #endif
     }
 
-    /// Lets the system's password manager offer a saved password, or a strong new one.
-    @ViewBuilder
-    func passwordEntry(new: Bool) -> some View {
-        #if os(macOS)
-        if #available(macOS 14.0, *) {
-            textContentType(new ? .newPassword : .password)
-        } else {
-            textContentType(.password)
-        }
-        #else
-        textContentType(new ? .newPassword : .password)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-        #endif
-    }
-
     @ViewBuilder
     func nameEntry() -> some View {
         #if os(macOS)
@@ -354,6 +338,24 @@ private extension View {
         self
         #else
         textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        #endif
+    }
+}
+
+extension View {
+    /// Lets the system's password manager offer a saved password, or a strong new one.
+    @ViewBuilder
+    func passwordEntry(new: Bool) -> some View {
+        #if os(macOS)
+        if #available(macOS 14.0, *) {
+            textContentType(new ? .newPassword : .password)
+        } else {
+            textContentType(.password)
+        }
+        #else
+        textContentType(new ? .newPassword : .password)
+            .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         #endif
     }
