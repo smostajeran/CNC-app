@@ -221,6 +221,96 @@ enum FormRehearsal {
         expect((filled?.count ?? 0) > (unfilled?.count ?? .max) + 500, "the filled PDF holds no writing")
         expect(copy?.page(at: 0)?.string?.contains("Membership form") == true, "the filled PDF lost the form's own print")
 
+        // Zoomed in to find a field: a pinch keeps what is under the fingers where it is.
+        let fingers = StudioInteraction()
+        let canvas = CGSize(width: 600, height: 800)
+        func shown() -> StudioSheetLayout {
+            StudioSheetLayout(size: canvas, format: model.page.format, inset: 20, form: form, zoom: fingers.zoom)
+        }
+        func press(_ point: CGPoint, to end: CGPoint? = nil) {
+            fingers.changed(start: point, location: point, layout: shown(), model: model)
+            if let end { fingers.changed(start: point, location: end, layout: shown(), model: model) }
+        }
+        func lift(_ point: CGPoint) { fingers.ended(start: point, layout: shown(), model: model) }
+        let field = PlotPoint(x: 150, y: 220)
+        let under = layout.point(form.paper(field))
+        expect(shown().sheet == layout.sheet && fingers.zoom.isFit, "the canvas does not begin with the whole sheet")
+        fingers.twoFingersBegan(model: model)
+        fingers.zoom(by: 1.5, about: under, in: layout.frame)
+        fingers.zoom(by: 2, about: under, in: layout.frame)
+        fingers.twoFingersEnded()
+        expect(near(Double(shown().scale / layout.scale), 3, 0.001), "a pinch of three times zoomed \(shown().scale / layout.scale) times")
+        let still = shown().point(form.paper(field))
+        expect(near(Double(still.x), Double(under.x), 0.01) && near(Double(still.y), Double(under.y), 0.01), "the field under the pinch moved to \(still)")
+        let round = shown().paper(shown().point(PlotPoint(x: 41, y: 77)))
+        expect(near(round.x, 41, 0.001) && near(round.y, 77, 0.001), "a point on the zoomed canvas does not map back to itself")
+        fingers.twoFingersBegan(model: model)
+        fingers.pan(by: CGSize(width: -40, height: -30), in: layout.frame)
+        fingers.twoFingersEnded()
+        let moved = shown().point(form.paper(field))
+        expect(near(Double(moved.x), Double(under.x) - 40, 0.01) && near(Double(moved.y), Double(under.y) - 30, 0.01), "two fingers moved the sheet to \(moved)")
+        fingers.pan(by: CGSize(width: 90_000, height: 90_000), in: layout.frame)
+        expect(shown().sheet.minX <= StudioSheetLayout.zoomMargin + 0.01 && shown().sheet.minY <= StudioSheetLayout.zoomMargin + 0.01 && shown().sheet.maxX > canvas.width, "the sheet was dragged out of sight: \(shown().sheet)")
+
+        // A tap on the zoomed form writes under the finger.
+        let far = PlotPoint(x: 30, y: 250)
+        let touch = shown().point(form.paper(far))
+        var written = model.page.elements.count
+        model.formTool = .write
+        model.formWords = "Close"
+        press(touch)
+        lift(touch)
+        expect(model.page.elements.count == written + 1, "a tap on the zoomed form did not write")
+        if let close = model.page.elements.last, model.page.elements.count == written + 1 {
+            let corners = upright(close, form)
+            expect(near(corners[0].x, far.x, 0.05) && near((corners[0].y + corners[3].y) / 2, far.y, 0.05), "the words written while zoomed start at \(corners[0])")
+        }
+
+        // A finger that turns out to be half of a pinch writes nothing, in either order of lifting.
+        written = model.page.elements.count
+        model.formWords = "Never"
+        let blank = shown().point(form.paper(PlotPoint(x: 60, y: 200)))
+        press(blank)
+        fingers.twoFingersBegan(model: model)
+        fingers.zoom(by: 1.1, about: blank, in: layout.frame)
+        fingers.twoFingersEnded()
+        lift(blank)
+        fingers.twoFingersBegan(model: model)
+        press(blank)
+        lift(blank)
+        fingers.twoFingersEnded()
+        expect(model.page.elements.count == written && model.formWords == "Never", "a pinch wrote on the form")
+        // And what its first finger had picked up goes back where it was.
+        if let held = model.page.elements.last {
+            let corners = ElementGeometry.corners(
+                of: held, box: PlotBounds(minX: 0, minY: 0, maxX: held.widthMm, maxY: held.heightMm)
+            )
+            let grip = shown().point(PlotPoint(x: (corners[0].x + corners[2].x) / 2, y: (corners[0].y + corners[2].y) / 2))
+            press(grip, to: CGPoint(x: grip.x + 30, y: grip.y + 12))
+            expect(model.page.elements.last.map { $0.xMm != held.xMm || $0.yMm != held.yMm } == true, "a drag on the zoomed form moved nothing")
+            fingers.twoFingersBegan(model: model)
+            expect(model.page.elements.last == held, "a pinch left what its first finger was dragging out of place")
+            fingers.twoFingersEnded()
+            lift(grip)
+            expect(model.page.elements.last == held && model.page.elements.count == written, "lifting after a pinch changed the form")
+        }
+        // The next tap is a tap again.
+        let next = shown().point(form.paper(PlotPoint(x: 60, y: 200)))
+        press(next)
+        lift(next)
+        expect(model.page.elements.count == written + 1 && model.formWords.isEmpty, "after a pinch a tap no longer writes")
+
+        // The zoom has its limits, and the whole sheet is one step away.
+        fingers.zoom(by: 500, about: next, in: layout.frame)
+        expect(near(Double(shown().scale / layout.scale), CanvasZoom.most, 0.001) && !fingers.zoom.canZoomIn, "the canvas zoomed past its limit")
+        fingers.zoomStep(closer: false, in: layout.frame)
+        expect(fingers.zoom.scale < CanvasZoom.most && !fingers.zoom.isFit, "a step back did not zoom out")
+        fingers.showWholeSheet()
+        expect(shown().sheet == layout.sheet, "the whole sheet does not come back")
+        fingers.zoomStep(closer: true, in: layout.frame)
+        fingers.zoom(by: 0.01, about: next, in: layout.frame)
+        expect(fingers.zoom.isFit && shown().sheet == layout.sheet, "zooming all the way out did not fit the sheet")
+
         // Another page is another sheet.
         model.formShow(page: 2)
         expect(model.page.form?.pageNumber == 2 && model.page.elements.isEmpty, "page two kept page one's writing")

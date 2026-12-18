@@ -11,18 +11,40 @@ struct StudioSheetLayout {
     /// A form is shown whole and the way it is read, even where it lies turned on the
     /// bed or runs past the paper.
     let form: PageForm?
+    /// The view and the sheet as first fitted in it, which a zoom is worked out against.
+    let frame: CanvasZoom.Frame
+    /// How far the sheet is zoomed, kept within what this view allows.
+    let zoom: CanvasZoom
 
-    init(size: CGSize, format: PageFormat, inset: CGFloat, form: PageForm? = nil) {
+    /// How close to the middle of the view an edge of a zoomed sheet can be brought, so
+    /// that a corner can be moved clear of the zoom buttons.
+    static var zoomMargin: CGFloat { WS.touch ? 64 : 48 }
+
+    init(size: CGSize, format: PageFormat, inset: CGFloat, form: PageForm? = nil, zoom: CanvasZoom = .fit) {
         self.format = format
         self.form = form
         let availableWidth = max(size.width - 2 * inset, 10)
         let availableHeight = max(size.height - 2 * inset, 10)
         let widthMm = CGFloat(max(form?.widthMm ?? format.widthMm, 1))
         let heightMm = CGFloat(max(form?.heightMm ?? format.heightMm, 1))
-        scale = min(availableWidth / widthMm, availableHeight / heightMm)
-        let width = widthMm * scale
-        let height = heightMm * scale
-        sheet = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+        let fitted = min(availableWidth / widthMm, availableHeight / heightMm)
+        let width = widthMm * fitted
+        let height = heightMm * fitted
+        let frame = CanvasZoom.Frame(
+            viewWidth: Double(size.width), viewHeight: Double(size.height),
+            sheetX: Double((size.width - width) / 2), sheetY: Double((size.height - height) / 2),
+            sheetWidth: Double(width), sheetHeight: Double(height),
+            marginPoints: Double(Self.zoomMargin)
+        )
+        let settled = zoom.settled(in: frame)
+        let corner = settled.place(x: frame.sheetX, y: frame.sheetY)
+        self.frame = frame
+        self.zoom = settled
+        scale = fitted * CGFloat(settled.scale)
+        sheet = CGRect(
+            x: CGFloat(corner.x), y: CGFloat(corner.y),
+            width: width * CGFloat(settled.scale), height: height * CGFloat(settled.scale)
+        )
     }
 
     /// Paper millimetres, Y up from the sheet's lower-left corner, to view points.
@@ -126,8 +148,17 @@ final class StudioInteraction: ObservableObject {
     @Published private(set) var guideX: Double?
     @Published private(set) var guideY: Double?
 
+    /// How far the canvas is zoomed in on the sheet.
+    @Published private(set) var zoom = CanvasZoom.fit
+
     let cache = StudioShapeCache()
     private var drag: Drag?
+    /// A finger or the pointer is down on the canvas.
+    private var pressed = false
+    /// Pinches and two-finger drags under way.
+    private var twoFingerGestures = 0
+    /// The press under way is part of a pinch, so it selects, moves and writes nothing.
+    private var pressIsPartOfPinch = false
 
     /// How close, in points, a press must be to a handle to take hold of it.
     var grabRadius: CGFloat = WS.touch ? 24 : 12
@@ -150,6 +181,54 @@ final class StudioInteraction: ObservableObject {
 
     private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
         hypot(a.x - b.x, a.y - b.y)
+    }
+
+    // MARK: - Zoom
+
+    /// Zooms by `factor`, keeping what is under `point` where it is.
+    func zoom(by factor: CGFloat, about point: CGPoint, in frame: CanvasZoom.Frame) {
+        zoom = zoom.zoomed(by: Double(factor), aboutX: Double(point.x), aboutY: Double(point.y), in: frame)
+    }
+
+    func pan(by moved: CGSize, in frame: CanvasZoom.Frame) {
+        zoom = zoom.panned(dx: Double(moved.width), dy: Double(moved.height), in: frame)
+    }
+
+    func zoomStep(closer: Bool, in frame: CanvasZoom.Frame) {
+        zoom = zoom.stepped(closer: closer, in: frame)
+    }
+
+    func showWholeSheet() {
+        zoom = .fit
+    }
+
+    /// A pinch or a two-finger drag began. Its first finger may already have picked
+    /// something up or begun a line: that is put back, and the press does nothing more.
+    func twoFingersBegan(model: AppModel) {
+        twoFingerGestures += 1
+        guard twoFingerGestures == 1 else { return }
+        if let current = drag {
+            if current.moved, let start = current.start {
+                switch current.mode {
+                case .move, .resize, .rotate, .width:
+                    model.studioDrag(start)
+                    model.studioEndDrag()
+                case .none, .draw:
+                    break
+                }
+            }
+            drag = nil
+        }
+        liveStroke = []
+        guideX = nil
+        guideY = nil
+        pressIsPartOfPinch = pressed
+    }
+
+    func twoFingersEnded() {
+        twoFingerGestures = max(twoFingerGestures - 1, 0)
+        // A finger still down stays part of the pinch until it lifts.
+        if twoFingerGestures == 0, !pressed { pressIsPartOfPinch = false }
     }
 
     private func begin(at location: CGPoint, layout: StudioSheetLayout, model: AppModel) -> Drag {
@@ -192,6 +271,9 @@ final class StudioInteraction: ObservableObject {
 
     /// The pointer went down at `start` and is now at `location`.
     func changed(start: CGPoint, location: CGPoint, layout: StudioSheetLayout, model: AppModel) {
+        pressed = true
+        if twoFingerGestures > 0 { pressIsPartOfPinch = true }
+        guard !pressIsPartOfPinch else { return }
         var current = drag ?? begin(at: start, layout: layout, model: model)
         if !current.moved {
             guard distance(start, location) > 3 else {
@@ -261,6 +343,12 @@ final class StudioInteraction: ObservableObject {
 
     /// The pointer came up. A press that never moved is a tap.
     func ended(start: CGPoint, layout: StudioSheetLayout, model: AppModel) {
+        pressed = false
+        if pressIsPartOfPinch || twoFingerGestures > 0 {
+            pressIsPartOfPinch = false
+            drag = nil
+            return
+        }
         let current = drag ?? begin(at: start, layout: layout, model: model)
         drag = nil
         guideX = nil
@@ -287,6 +375,7 @@ final class StudioInteraction: ObservableObject {
 
 /// The sheet of paper with the design on it. Tap to select, drag to move, drag a
 /// corner to resize, drag the round handle to turn. While drawing, a drag draws a line.
+/// Pinch to zoom in, and drag with two fingers to move a zoomed sheet.
 struct StudioCanvas: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var interaction = StudioInteraction()
@@ -299,14 +388,29 @@ struct StudioCanvas: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = StudioSheetLayout(
-                size: proxy.size, format: model.page.format, inset: Self.inset, form: model.page.form
+                size: proxy.size, format: model.page.format, inset: Self.inset, form: model.page.form,
+                zoom: interaction.zoom
             )
+            let frame = layout.frame
             let elements = model.studioElements
             let selection = model.studioSelection
+            // The zoom buttons sit beside the canvas, not inside it, so that a screen
+            // reader finds them where they are drawn.
+            ZStack(alignment: .bottomTrailing) {
             Canvas { context, _ in
                 draw(&context, layout: layout, elements: elements, selection: selection)
             }
             .background(Self.background)
+            .background(
+                CanvasZoomGestures(
+                    isZoomed: !layout.zoom.isFit,
+                    began: { interaction.twoFingersBegan(model: model) },
+                    zoomed: { interaction.zoom(by: $0, about: $1, in: frame) },
+                    panned: { interaction.pan(by: $0, in: frame) },
+                    ended: { interaction.twoFingersEnded() }
+                )
+            )
+            .clipped()
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -324,6 +428,23 @@ struct StudioCanvas: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Design on \(model.page.format.name) paper")
             .accessibilityValue(elements.isEmpty ? "Empty" : "\(elements.count) items")
+            // Read before the zoom buttons, which lie over it.
+            .accessibilitySortPriority(1)
+                StudioZoomControl(
+                    zoom: layout.zoom,
+                    closer: { interaction.zoomStep(closer: true, in: frame) },
+                    further: { interaction.zoomStep(closer: false, in: frame) },
+                    fit: { interaction.showWholeSheet() }
+                )
+                .accessibilityElement(children: .contain)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            // Keeps that order to the canvas and its buttons, not the whole screen.
+            .accessibilityElement(children: .contain)
+            // Another sheet or another form is shown whole to begin with.
+            .onChange(of: model.page.format) { _ in interaction.showWholeSheet() }
+            .onChange(of: model.page.form?.pageNumber) { _ in interaction.showWholeSheet() }
+            .onChange(of: model.page.form?.name) { _ in interaction.showWholeSheet() }
         }
     }
 

@@ -89,7 +89,7 @@ For making something to plot without a drawing program or an SVG file. **Prepare
 | **Picture** | Traces a picture into pen lines, as an outline or a single line. |
 | **Paper** | The paper sizes that fit the plotter's bed. |
 
-On the paper: tap to select, drag to move (it snaps to the centre of the sheet), drag a corner to resize, drag the round handle to turn, and drag the side handle of text or a frame to change its width. Undo and Redo cover every step. With nothing selected, **Clear all** empties the paper. The studio is part of Prepare: the design is already the artwork, and **Use design** returns to Prepare, where it is placed, checked, framed and plotted like any other artwork. The studio itself sends nothing to the plotter.
+On the paper: tap to select, drag to move (it snaps to the centre of the sheet), drag a corner to resize, drag the round handle to turn, and drag the side handle of text or a frame to change its width. Pinch to zoom in, up to eight times, and drag with two fingers to move the zoomed sheet; on a Mac, pinch on the trackpad and scroll, or use the zoom buttons in the corner of the paper (⌘+, ⌘− and ⌘0). Undo and Redo cover every step. With nothing selected, **Clear all** empties the paper. The studio is part of Prepare: the design is already the artwork, and **Use design** returns to Prepare, where it is placed, checked, framed and plotted like any other artwork. The studio itself sends nothing to the plotter.
 
 Limits:
 
