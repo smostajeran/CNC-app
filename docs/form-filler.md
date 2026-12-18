@@ -36,6 +36,17 @@ reaches 298 × 199 mm, that is all of an A4 form except the last 11 mm along its
 edge. The part out of reach is shaded on the form, and anything written there is
 reported as off the paper.
 
+## Zooming in on a field
+
+A whole form is small on a phone. Pinch on the form to zoom in on a field, and drag
+with two fingers to move around it; one finger still taps, writes and moves things.
+The button in the corner of the form zooms in a step at a time, and once zoomed it
+shows how far, with a button each side to zoom in and out. Tap the percentage to see
+the whole form again. On a Mac, pinch on the trackpad and scroll, or use the buttons.
+
+The form's picture is kept at about 150 dots per inch, so its small print turns soft
+when zoomed in far. What you write stays sharp.
+
 ## Getting the writing on the lines
 
 The pen cannot see the form. The writing lands in the right place only if the printed
