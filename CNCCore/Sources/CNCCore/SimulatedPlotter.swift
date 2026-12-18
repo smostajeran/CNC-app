@@ -82,6 +82,50 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private var linkDown = false
     private var _plannerBlocks: Int?
 
+    /// How the plotter's moves take their time.
+    public enum Timing: Sendable {
+        /// Every move takes `moveSeconds` and the head is at its end at once. For tests
+        /// and rehearsals, which want a plotter that is quick and the same every run.
+        case fixed
+        /// A move takes its distance over its speed, the head travels along it, and the
+        /// sheet records the ink. For using Penlift without a plotter.
+        case realistic
+    }
+
+    /// One planned move, in machine millimetres and the plotter's own clock.
+    private struct Segment {
+        var from: SIMD3<Double>
+        var to: SIMD3<Double>
+        var start: Date
+        var end: Date
+    }
+
+    private var _timing = Timing.fixed
+    /// Planned moves not yet finished, oldest first. Empty in fixed timing.
+    private var segments: [Segment] = []
+    /// When each unread line arrived, beside `rx`.
+    private var rxArrival: [Date] = []
+    private var lastReadAt = Date.distantPast
+    /// Nothing is read as if it had been read before this: a hold, a pause, a homing
+    /// cycle or a reset ended then.
+    private var notBefore = Date.distantPast
+    /// When the line now being executed was read.
+    private var execTime = Date.distantPast
+    /// When a feed hold stopped the head, until the cycle start.
+    private var heldAt: Date?
+    private var feed = 0.0
+    // The plotter's own clock: it runs `_speed` times as fast as the wall clock.
+    private var clockBase = Date()
+    private var clockAnchor = Date()
+    private var _speed = 1.0
+    /// The machine height at which the pen's tip meets the paper. Nil with no pen fitted.
+    private var _paperZ: Double?
+    /// Finished ink, in work millimetres on the plotter's own axes.
+    private var sheet: [[SIMD2<Double>]] = []
+    /// The last stroke on the sheet can still be added to: the pen has not lifted.
+    private var strokeOpen = false
+    private var _inkRevision = 0
+
     private static let defaultSettings: [String: Double] = [
         "$3": 0, "$10": 1, "$20": 0, "$21": 0, "$22": 1, "$23": 0, "$27": 1,
         "$100": 80, "$101": 80, "$130": 390, "$131": 200, "$132": 50,
@@ -189,6 +233,97 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         set { locked { _plannerBlocks = newValue } }
     }
 
+    public var timing: Timing {
+        get { locked { _timing } }
+        set { locked { _timing = newValue } }
+    }
+
+    /// How many times faster than real time the plotter runs. Changing it mid-move leaves
+    /// the head where it is.
+    public var speed: Double {
+        get { locked { _speed } }
+        set {
+            locked {
+                clockBase = clock()
+                clockAnchor = Date()
+                _speed = min(max(newValue, 0.1), 64)
+            }
+        }
+    }
+
+    /// Lets that much of the plotter's own time pass at once.
+    public func skip(_ seconds: TimeInterval) {
+        locked {
+            var left = seconds
+            while left > 0 {
+                let step = min(left, 0.02)
+                clockBase = clockBase.addingTimeInterval(step)
+                left -= step
+                advance()
+            }
+        }
+    }
+
+    /// Where the head is now, in machine millimetres: part-way along a move while one runs.
+    public var headPosition: SIMD3<Double> {
+        locked {
+            advance()
+            return _timing == .realistic ? head(at: motionClock()) : position
+        }
+    }
+
+    /// The machine height at which the pen's tip meets the paper. Nil with no pen fitted.
+    public var paperZ: Double? {
+        get { locked { _paperZ } }
+        set { locked { _paperZ = newValue } }
+    }
+
+    /// The pen is fitted with its tip resting on the paper at the lift's present height.
+    public func seatPen() {
+        locked {
+            advance()
+            _paperZ = head(at: motionClock()).z
+        }
+    }
+
+    /// The pen is taken out of the clamp.
+    public func removePen() { locked { _paperZ = nil; strokeOpen = false } }
+
+    /// What the pen has drawn, in work millimetres on the plotter's own axes, the stroke
+    /// now being drawn included as far as it has got. Realistic timing only.
+    public var ink: [[SIMD2<Double>]] {
+        locked {
+            advance()
+            var result = sheet
+            let now = motionClock()
+            if let active = segments.first, now > active.start {
+                let here = head(at: now)
+                if touches(active.from, here), active.from.x != here.x || active.from.y != here.y {
+                    let a = onSheet(active.from)
+                    let b = onSheet(here)
+                    if strokeOpen, result.last?.last == a {
+                        result[result.count - 1].append(b)
+                    } else {
+                        result.append([a, b])
+                    }
+                }
+            }
+            return result
+        }
+    }
+
+    /// Changes whenever finished ink is added or the sheet is changed.
+    public var inkRevision: Int { locked { _inkRevision } }
+
+    /// A blank sheet is put on the bed.
+    public func loadFreshSheet() {
+        locked {
+            sheet.removeAll()
+            strokeOpen = false
+            _inkRevision += 1
+        }
+    }
+
     /// The link goes away. The plotter keeps what it has and goes on running it.
     public func dropLink() { locked { linkDown = true } }
 
@@ -198,6 +333,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             reset()
             outbox.removeAll()
             position = SIMD3(0, 0, 0)
+            strokeOpen = false
             motionEnds = .distantPast
             state = (_settings["$22"] ?? 0) >= 1 ? .alarm : .idle
         }
@@ -233,6 +369,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         // A plotter in a limit alarm reads nothing until it is reset.
         guard !critical else { return }
         rx.append(line)
+        rxArrival.append(clock())
         advance()
     }
 
@@ -268,32 +405,121 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
 
     private var moving: Bool { state == .run || state == .jog || state == .homing }
 
+    /// The plotter's own time.
+    private func clock() -> Date {
+        clockBase.addingTimeInterval(Date().timeIntervalSince(clockAnchor) * _speed)
+    }
+
+    /// The time the head's travel is measured at: it stands still while a hold lasts.
+    private func motionClock() -> Date { heldAt ?? clock() }
+
+    /// Where the head is at a moment of the plotter's time.
+    private func head(at time: Date) -> SIMD3<Double> {
+        for segment in segments {
+            if time < segment.start { return segment.from }
+            if time < segment.end {
+                let span = segment.end.timeIntervalSince(segment.start)
+                let part = span > 0 ? time.timeIntervalSince(segment.start) / span : 1
+                return segment.from + (segment.to - segment.from) * part
+            }
+        }
+        return position
+    }
+
+    private func touches(_ from: SIMD3<Double>, _ to: SIMD3<Double>) -> Bool {
+        guard let paper = _paperZ else { return false }
+        return from.z <= paper + 1e-6 && to.z <= paper + 1e-6
+    }
+
+    private func onSheet(_ machine: SIMD3<Double>) -> SIMD2<Double> {
+        SIMD2(machine.x - offset.x, machine.y - offset.y)
+    }
+
+    /// Puts the ink of one finished piece of travel on the sheet.
+    private func lay(_ from: SIMD3<Double>, _ to: SIMD3<Double>) {
+        guard touches(from, to) else {
+            strokeOpen = false
+            return
+        }
+        // The pen pressing harder or easing off without moving: the stroke goes on.
+        guard from.x != to.x || from.y != to.y else { return }
+        let a = onSheet(from)
+        let b = onSheet(to)
+        if strokeOpen, sheet.last?.last == a {
+            sheet[sheet.count - 1].append(b)
+        } else {
+            sheet.append([a, b])
+        }
+        strokeOpen = true
+        _inkRevision += 1
+    }
+
+    /// Takes the moves that have finished off the plan and inks them.
+    private func harvest(upTo time: Date) {
+        while let first = segments.first, first.end <= time {
+            lay(first.from, first.to)
+            segments.removeFirst()
+        }
+    }
+
+    /// The head stops where it is: the rest of the plan is dropped.
+    private func settle(at time: Date) {
+        guard _timing == .realistic else { return }
+        harvest(upTo: time)
+        if let active = segments.first {
+            let here = head(at: time)
+            lay(active.from, here)
+            position = here
+        }
+        segments.removeAll()
+    }
+
     /// Brings the plotter up to the present: ends finished moves, then reads lines for
     /// as long as nothing makes it wait.
     private func advance() {
         while true {
-            let now = Date()
+            let now = clock()
             if moving, now >= motionEnds {
-                if state == .homing { finishHoming() } else { state = .idle }
+                if state == .homing {
+                    finishHoming()
+                    notBefore = now
+                } else {
+                    state = .idle
+                }
                 continue
             }
             if let waiting = sync, state == .idle {
                 if case .dwell(let seconds) = waiting, syncReadyAt == nil {
                     syncReadyAt = now.addingTimeInterval(seconds)
                 }
-                if let ready = syncReadyAt, now < ready { return }
+                if let ready = syncReadyAt, now < ready { break }
                 sync = nil
                 syncReadyAt = nil
                 finish(waiting)
+                notBefore = now
                 continue
             }
-            guard sync == nil, !critical, state != .hold, state != .homing, !rx.isEmpty else { return }
-            if let blocks = _plannerBlocks, state == .run,
-               motionEnds.timeIntervalSince(now) > (Double(blocks) - 0.5) * _moveSeconds {
-                return
+            guard sync == nil, !critical, state != .hold, state != .homing, !rx.isEmpty else { break }
+            if _timing == .realistic {
+                // A line is read when it arrived or when the planner had room for it,
+                // whichever came later, even if nobody was talking to the plotter then:
+                // how often a client polls must not change how fast the plotter runs.
+                var readAt = max(rxArrival.first ?? now, lastReadAt, notBefore)
+                if let blocks = _plannerBlocks, segments.count >= blocks {
+                    let roomAt = segments[segments.count - blocks].end
+                    if roomAt > now { break }
+                    readAt = max(readAt, roomAt)
+                }
+                execTime = min(readAt, now)
+                lastReadAt = execTime
+            } else if let blocks = _plannerBlocks, state == .run,
+                      motionEnds.timeIntervalSince(now) > (Double(blocks) - 0.5) * _moveSeconds {
+                break
             }
+            if !rxArrival.isEmpty { rxArrival.removeFirst() }
             execute(rx.removeFirst())
         }
+        harvest(upTo: motionClock())
     }
 
     private func finish(_ waiting: Sync) {
@@ -301,7 +527,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         case .pause:
             // The program pause is a feed hold; its `ok` follows the cycle start.
             state = .hold
-            holdSettles = Date()
+            holdSettles = clock()
             heldRemaining = 0
             pausedByProgram = true
         case .dwell:
@@ -334,11 +560,12 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         case .idle: word = "Idle"
         case .run: word = "Run"
         case .jog: word = "Jog"
-        case .hold: word = Date() >= holdSettles ? "Hold:0" : "Hold:1"
+        case .hold: word = clock() >= holdSettles ? "Hold:0" : "Hold:1"
         case .alarm: word = "Alarm"
         case .homing: word = "Home"
         }
-        var report = "<\(word)|MPos:\(triple(position))|FS:0,0"
+        let reported = _timing == .realistic ? head(at: motionClock()) : position
+        var report = "<\(word)|MPos:\(triple(reported))|FS:0,0"
         if !_limitPins.isEmpty { report += "|Pn:\(_limitPins)" }
         if wcoCounter > 0 {
             wcoCounter -= 1
@@ -356,30 +583,44 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private func feedHold() {
         switch state {
         case .run:
-            heldRemaining = max(0, motionEnds.timeIntervalSinceNow)
+            let now = clock()
+            heldRemaining = max(0, motionEnds.timeIntervalSince(now))
             state = .hold
-            holdSettles = Date().addingTimeInterval(_holdSeconds)
+            holdSettles = now.addingTimeInterval(_holdSeconds)
+            if _timing == .realistic { heldAt = now }
         case .jog:
             // A hold cancels a jog: the rest of it is dropped and the plotter goes idle.
-            motionEnds = min(motionEnds, Date().addingTimeInterval(_holdSeconds))
+            settle(at: clock())
+            motionEnds = min(motionEnds, clock().addingTimeInterval(_holdSeconds))
         case .idle:
             heldRemaining = 0
             state = .hold
-            holdSettles = Date()
+            holdSettles = clock()
         case .hold, .homing, .alarm:
             break
         }
     }
 
     private func cycleStart() {
-        guard state == .hold, Date() >= holdSettles else { return }
+        let now = clock()
+        guard state == .hold, now >= holdSettles else { return }
         if pausedByProgram {
             pausedByProgram = false
             say("ok")
         }
+        // The plan picks up where the hold stopped it.
+        if let heldAt {
+            let waited = now.timeIntervalSince(heldAt)
+            for index in segments.indices {
+                segments[index].start = segments[index].start.addingTimeInterval(waited)
+                segments[index].end = segments[index].end.addingTimeInterval(waited)
+            }
+            self.heldAt = nil
+        }
+        notBefore = now
         if heldRemaining > 0 {
             state = .run
-            motionEnds = Date().addingTimeInterval(heldRemaining)
+            motionEnds = now.addingTimeInterval(heldRemaining)
             heldRemaining = 0
         } else {
             state = .idle
@@ -387,9 +628,11 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     }
 
     private func enterCriticalAlarm() {
+        settle(at: motionClock())
+        heldAt = nil
         state = .alarm
         critical = true
-        rx.removeAll()
+        rx.removeAll(); rxArrival.removeAll()
         sync = nil
         syncReadyAt = nil
     }
@@ -397,10 +640,13 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     private func reset() {
         let wasHoming = state == .homing
         let inMotion = state == .run || state == .jog
-            || (state == .hold && Date() < holdSettles)
+            || (state == .hold && clock() < holdSettles)
+        settle(at: motionClock())
+        heldAt = nil
+        notBefore = clock()
         // Whatever was queued or unread, including a pending homing result, is gone.
         outbox.removeAll()
-        rx.removeAll()
+        rx.removeAll(); rxArrival.removeAll()
         owedReplies = 0
         sync = nil
         syncReadyAt = nil
@@ -530,6 +776,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         var machineCoordinates = false
         var delta = SIMD3<Double>(0, 0, 0)
         var hasFeed = false
+        var jogFeed = 0.0
         for word in parsed {
             switch word.letter {
             case "G":
@@ -540,7 +787,9 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             case "X": delta.x = word.value
             case "Y": delta.y = word.value
             case "Z": delta.z = word.value
-            case "F": hasFeed = true
+            case "F":
+                hasFeed = true
+                jogFeed = word.value
             default: say("error:16"); return
             }
         }
@@ -559,7 +808,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             }
         }
         if (_settings["$20"] ?? 0) >= 1, outsideTravel(target) { say("error:15"); return }
-        plan(to: target, as: .jog)
+        plan(to: target, as: .jog, feed: jogFeed)
         say("ok")
     }
 
@@ -595,7 +844,9 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             case "X": x = word.value
             case "Y": y = word.value
             case "Z": z = word.value
-            case "F": feedSet = true
+            case "F":
+                feedSet = true
+                feed = word.value
             case "L": l = word.value
             case "P": p = word.value
             case "S", "N", "T": break
@@ -652,16 +903,43 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         return false
     }
 
-    private func plan(to target: SIMD3<Double>, as kind: State) {
+    private func plan(to target: SIMD3<Double>, as kind: State, feed jogFeed: Double? = nil) {
         // A move that goes nowhere is dropped, as the planner drops it.
         guard target != position else { return }
         let inverted = Int(_settings["$3"] ?? 0) & 1 != 0
         let dx = target.x - position.x
         _physicalX += inverted ? -dx : dx
+        if _timing == .realistic {
+            // The move takes its length over its speed: the feed it was given, or for a
+            // travel move the fastest its axes allow (`$110`–`$112`), which caps a feed too.
+            let delta = target - position
+            let distance = (delta * delta).sum().squareRoot()
+            var limit = Double.infinity
+            for axis in 0..<3 where delta[axis] != 0 {
+                limit = min(limit, (_settings["$11\(axis)"] ?? 5000) * distance / abs(delta[axis]))
+            }
+            let wanted = jogFeed ?? (drawing ? feed : .infinity)
+            let rate = max(1, min(wanted, limit))
+            let start = max(execTime, motionEnds)
+            let end = start.addingTimeInterval(distance / rate * 60)
+            segments.append(Segment(from: position, to: target, start: start, end: end))
+            position = target
+            motionEnds = end
+            state = kind
+            return
+        }
         position = target
-        let start = moving ? max(Date(), motionEnds) : Date()
+        let start = moving ? max(clock(), motionEnds) : clock()
         motionEnds = start.addingTimeInterval(_moveSeconds)
         state = kind
+    }
+
+    /// Where a finished homing cycle leaves an axis.
+    private func homeCoordinate(_ axis: Int) -> Double {
+        if _homingForcesOrigin { return 0 }
+        let pulloff = _settings["$27"] ?? 0
+        let travel: [Double] = [_settings["$130"] ?? 0, _settings["$131"] ?? 0]
+        return Int(_settings["$23"] ?? 0) & (1 << axis) != 0 ? -travel[axis] + pulloff : -pulloff
     }
 
     private func home() {
@@ -671,7 +949,14 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
         let inverted = Int(_settings["$3"] ?? 0) & 1 != 0
         _homeSoughtPositiveX = seeksNegative == inverted
         state = .homing
-        motionEnds = Date().addingTimeInterval(_homingSeconds)
+        var seconds = _homingSeconds
+        if _timing == .realistic {
+            // The seek to the switches at `$25`, then a second for backing off and
+            // finding them again slowly.
+            let furthest = max(abs(position.x - homeCoordinate(0)), abs(position.y - homeCoordinate(1)))
+            seconds = furthest / max(1, _settings["$25"] ?? 2000) * 60 + 1
+        }
+        motionEnds = clock().addingTimeInterval(seconds)
     }
 
     private func finishHoming() {
@@ -703,7 +988,7 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
             say("ok")
             say("Grbl 1.1h ['$' for help]")
             say("[MSG:'$H'|'$X' to unlock]")
-            rx.removeAll()
+            rx.removeAll(); rxArrival.removeAll()
         }
     }
 }
