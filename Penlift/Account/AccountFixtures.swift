@@ -12,11 +12,13 @@ extension AppModel {
         // in memory. Debug builds only. It reaches nothing, keeps nothing, and unlocks
         // nothing, because nothing in Penlift is locked behind an account.
         if CommandLine.arguments.contains("--account-demo") {
-            let server = ReferenceAccountServer()
+            let server = ReferencePlatformServer()
             // The demonstration answers every AI request with one sample drawing.
             server.aiUpstream = PenliftAIDemo.upstream
             generate.use(store: MemoryKeyStore(), transport: PenliftServerTransport(server: server))
-            await account.use(.memory(server, device: DeviceFacts.descriptor, showsCodes: true))
+            var demo = AccountEnvironment.platform(server, device: DeviceFacts.descriptor)
+            demo.demoPlatform = server
+            await account.use(demo)
             return
         }
         #endif
@@ -186,6 +188,8 @@ enum AccountFixtures {
         await unavailable.use(.unavailable(device: here))
         scenes.append(Scene(name: "a15-settings-unavailable", account: unavailable, section: .profile, machine: machine))
 
+        // The same screens with the Sasan Platform behind them, which is what ships.
+        scenes += await PlatformAccountFixtures.scenes(for: platform)
         return scenes
     }
 

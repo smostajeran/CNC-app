@@ -10,15 +10,28 @@ import UIKit
 
 /// Where the account service is, for this copy of the app.
 enum AccountConfiguration {
-    /// The HTTPS address of Software Business OS's account service, from the `Info.plist`
-    /// key `PenliftAccountServiceURL`. It is empty until the service exists: accounts are
-    /// then switched off and the app sends nothing.
+    /// The HTTPS address of the Sasan Platform, Software Business OS's back end, from the
+    /// `Info.plist` key `PenliftAccountServiceURL` (for example `https://api.sasan.ai`). It is
+    /// empty until the platform takes customers: accounts are then switched off and the app
+    /// sends nothing.
     static var serviceURL: URL? {
         guard let text = Bundle.main.object(forInfoDictionaryKey: "PenliftAccountServiceURL") as? String,
               let url = URL(string: text.trimmingCharacters(in: .whitespaces)),
               url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return nil }
         return url
     }
+
+    /// The HTTPS address of the service that answers for Penlift's AI with the same
+    /// sign-in, from the `Info.plist` key `PenliftAIServiceURL`. Empty: the AI is not offered.
+    static var aiServiceURL: URL? {
+        guard let text = Bundle.main.object(forInfoDictionaryKey: "PenliftAIServiceURL") as? String,
+              let url = URL(string: text.trimmingCharacters(in: .whitespaces)),
+              url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return nil }
+        return url
+    }
+
+    /// Penlift's public name on the Sasan Platform.
+    static let platformProduct = "penlift"
 
     /// Whether this copy is signed with the Sign in with Apple capability. Set with the
     /// entitlement, by the `Info.plist` key `PenliftAppleSignInEnabled`.

@@ -15,6 +15,8 @@ private struct GeneratePanelBody: View {
     @ObservedObject var session: GenerateSession
     @ObservedObject var account: AccountModel
     @State private var keyText = ""
+    /// The key field is hidden until someone asks to pay with a key of their own.
+    @State private var showsOwnKey = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -48,21 +50,42 @@ private struct GeneratePanelBody: View {
         if let notice = session.notice {
             CalloutView(callout: Callout(.warning, "Not connected yet", notice))
         }
-        if account.isAvailable {
-            // The way in that needs nothing from Anthropic.
-            label("Use Penlift’s AI")
-            small("Sign in to your Penlift account and draw without a key. Each account gets a few requests a day.")
+        if account.isAvailable, account.capabilities.penliftAI {
+            // The way in that needs nothing from Anthropic: Penlift pays for the drawing.
+            small("Sign in to your Penlift account to draw. There is no key to make, and each account gets a few drawings a day.")
             SignInCard(account: account, narrow: true)
-            HStack(spacing: 8) {
-                Rectangle().fill(WS.mist).frame(height: 1)
-                Text("or use your own Claude account")
-                    .font(WS.font(10, .medium))
-                    .foregroundColor(WS.steel)
-                    .fixedSize()
-                Rectangle().fill(WS.mist).frame(height: 1)
-            }
-            .accessibilityHidden(true)
+            AccountBanners(account: account)
+        } else {
+            CalloutView(callout: Callout(
+                .info, "Sign-in is on its way",
+                "Drawing will work by signing in to a Penlift account. That is not switched on in this copy of Penlift yet."
+            ))
         }
+        // Paying with a key of one's own is for those who ask for it.
+        Button {
+            showsOwnKey.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: ownKeyShown ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text("Use my own Anthropic API key")
+            }
+        }
+        .buttonStyle(SettingsLinkStyle())
+        .accessibilityValue(ownKeyShown ? "Shown" : "Hidden")
+        if ownKeyShown {
+            ownKey
+        }
+    }
+
+    /// Open when asked for, and whenever there is something to say about a key in use.
+    private var ownKeyShown: Bool {
+        showsOwnKey || session.notice != nil || session.isSigningIn
+    }
+
+    @ViewBuilder
+    private var ownKey: some View {
         if session.canSignIn {
             signInChoice
             HStack(spacing: 8) {
@@ -92,7 +115,7 @@ private struct GeneratePanelBody: View {
                 .font(WS.font(11, .medium))
         }
         small(
-            "Either way, each drawing is charged to your Claude Console account’s API credit. "
+            "With your own key, each drawing is charged to your Claude Console account’s API credit. "
                 + "A claude.ai chat plan does not pay for it by itself; some plans include API credit you can claim."
         )
         if let credit = URL(string: "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers") {

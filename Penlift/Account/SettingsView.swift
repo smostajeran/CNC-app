@@ -181,7 +181,7 @@ struct PenliftSettingsView: View {
                     AccountBanners(account: account)
                     WorkspaceCard(horizontalPadding: 6, verticalPadding: 6) {
                         VStack(spacing: 0) {
-                            ForEach(SettingsSection.allCases) { item in
+                            ForEach(account.sections) { item in
                                 NavigationLink(value: item) {
                                     SettingsListRow(
                                         symbol: item.symbol, title: item.title,
@@ -189,7 +189,7 @@ struct PenliftSettingsView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                if item != SettingsSection.allCases.last {
+                                if item != account.sections.last {
                                     Rectangle().fill(WS.mist).frame(height: 1).padding(.leading, 54)
                                 }
                             }
@@ -311,7 +311,7 @@ private struct SettingsSidebar: View {
                 .padding(.vertical, 7)
 
                 VStack(spacing: 6) {
-                    ForEach(SettingsSection.allCases) { item in
+                    ForEach(account.sections) { item in
                         row(item)
                     }
                 }

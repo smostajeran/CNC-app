@@ -145,6 +145,12 @@ enum MobileSnapshots {
             ok = false
         }
         if account.isEmpty { print("account rehearsal passed") }
+        let platformAccount = await PlatformAccountRehearsal.run()
+        for failure in platformAccount {
+            print("Platform account rehearsal failed: \(failure)")
+            ok = false
+        }
+        if platformAccount.isEmpty { print("platform account rehearsal passed") }
         let none = EdgeInsets()
         let sheets: [(platform: DevicePlatform, name: String, size: CGSize, compact: Bool)] = [
             (.iphone, "iphone-393x852", CGSize(width: 393, height: 852), true),

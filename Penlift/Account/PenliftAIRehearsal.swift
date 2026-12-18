@@ -3,7 +3,7 @@ import Foundation
 
 /// Sends the app's AI requests to an account service held in memory, in place of the network.
 struct PenliftServerTransport: GenerateTransport {
-    let server: ReferenceAccountServer
+    let server: AccountHTTPTransport
     private let log = Log()
 
     final class Log: @unchecked Sendable {
@@ -71,33 +71,41 @@ enum PenliftAIRehearsal {
     }
 
     /// A workspace whose account service is in memory, with Generate open.
-    private static func workspace(_ server: ReferenceAccountServer) async -> (AppModel, PenliftServerTransport) {
+    private static func workspace(_ server: ReferencePlatformServer) async -> (AppModel, PenliftServerTransport) {
         let model = AppModel(workStore: nil)
         let transport = PenliftServerTransport(server: server)
         model.generate.use(store: MemoryKeyStore(), transport: transport)
-        await model.account.use(.memory(server, device: AccountFixtures.descriptor(.mac), showsCodes: true))
+        await model.account.use(.platform(server, device: AccountFixtures.descriptor(.mac)))
+        await model.account.loadAvailability()
         model.openStudio(.generate)
         model.generate.checkKey()
         return (model, transport)
     }
 
-    private static func signIn(_ model: AppModel, on server: ReferenceAccountServer) async {
-        model.account.email = AccountFixtures.email
-        await model.account.sendCode()
-        model.account.code = server.latestCode(for: AccountFixtures.email) ?? ""
-        await model.account.confirmCode()
-        model.account.notice = nil
+    private static func signIn(_ model: AppModel, on server: ReferencePlatformServer) async {
+        let account = model.account
+        account.show(.create)
+        account.name = "Mina Okafor"
+        account.email = PlatformAccountFixtures.email
+        account.password = PlatformAccountFixtures.password
+        await account.createAccount()
+        try? server.openConfirmationLink(for: PlatformAccountFixtures.email)
+        account.confirmedEmail()
+        account.email = PlatformAccountFixtures.email
+        account.password = PlatformAccountFixtures.password
+        await account.signInWithPassword()
+        account.notice = nil
         model.generate.checkKey()
         await model.account.refreshAIAllowance()
     }
 
     /// The Generate panel before and after signing in, for the screenshots.
     static func scenes() async -> [Scene] {
-        let waiting = ReferenceAccountServer()
+        let waiting = ReferencePlatformServer()
         waiting.aiUpstream = PenliftAIDemo.upstream
         let (signedOut, _) = await workspace(waiting)
 
-        let server = ReferenceAccountServer()
+        let server = ReferencePlatformServer()
         server.aiUpstream = PenliftAIDemo.upstream
         let (ready, _) = await workspace(server)
         await signIn(ready, on: server)
@@ -113,7 +121,7 @@ enum PenliftAIRehearsal {
         func expect(_ passed: Bool, _ step: String) {
             if !passed { failures.append(step) }
         }
-        let server = ReferenceAccountServer()
+        let server = ReferencePlatformServer()
         server.settings.ai.dailyRequests = 2
         let asked = Asked()
         server.aiUpstream = { body in
@@ -155,7 +163,7 @@ enum PenliftAIRehearsal {
         if let sent = transport.requests.last {
             let headers = sent.allHTTPHeaderFields ?? [:]
             let body = (sent.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
-            expect(sent.url?.host == "accounts.invalid" && sent.url?.path.hasSuffix("/v1/me/ai/messages") == true, "the request went to \(sent.url?.absoluteString ?? "nowhere")")
+            expect(sent.url?.absoluteString == "https://ai.invalid/v1/customer/products/penlift/ai/messages", "the request went to \(sent.url?.absoluteString ?? "nowhere")")
             expect(headers["Authorization"]?.hasPrefix("Bearer ") == true && headers["x-api-key"] == nil, "the request was not signed with the account alone")
             expect(body["kind"] as? String == "drawing" && body["system"] == nil && body["model"] == nil, "the app sent more than the conversation")
             expect((body["turns"] as? [[String: String]])?.first?["text"]?.contains(GenerateSample.idea) == true, "the request does not carry the idea")

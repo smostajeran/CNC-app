@@ -18,18 +18,32 @@ struct SignInCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 InspectorHeader(
                     eyebrow: account.isRecovering ? "ACCOUNT RECOVERY" : "OPTIONAL",
-                    title: account.isRecovering ? "Get back into your account" : "Sign in to Penlift"
+                    title: title
                 )
                 if let callout = signedOutCallout {
                     CalloutView(callout: callout)
                 }
-                switch account.signInStep {
-                case .start:
-                    start
-                case .code(_, let email):
-                    codeStep(email)
+                if account.capabilities.signInMethod == .password {
+                    PasswordSignIn(account: account, compact: compact)
+                } else {
+                    switch account.signInStep {
+                    case .code(_, let email):
+                        codeStep(email)
+                    default:
+                        start
+                    }
                 }
             }
+        }
+    }
+
+    private var title: String {
+        if account.isRecovering { return "Get back into your account" }
+        switch account.signInStep {
+        case .create: return "Create your Penlift account"
+        case .confirmEmail: return "Confirm your email"
+        case .forgot, .reset: return "Reset your password"
+        case .start, .code: return "Sign in to Penlift"
         }
     }
 

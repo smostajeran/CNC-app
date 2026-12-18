@@ -10,16 +10,22 @@ Until then Penlift's current disclosures stay correct, because the app sends not
 |---|---|
 | Account | Optional. Every part of Penlift works without one and without the internet. |
 | When the service is contacted | When the customer signs in, opens Settings while signed in, or presses something in Settings. Never at launch, never in the background. |
-| Sent at sign-in | Email address or Sign in with Apple token, the kind of device (Mac, iPad, iPhone), the app version, the device's language and region setting, a random installation ID made by the app. |
+| Sent at sign-in | On the Sasan Platform ([platform.md](platform.md)): email address and password, the device's name and kind (Mac, iPad, iPhone), the app version, a random installation ID made by the app. Creating an account also sends the name typed. |
 | Sent when the customer chooses | Name, display name, profile picture, country, language. Device name, model and system version when a device is registered. For a plotter: nickname, model, firmware version, drawing area and pen-lift type. Apple's signed purchase record when a purchase is linked. Email preferences. |
 | Sent when the customer uses Penlift's AI | Only for a customer who is signed in, has no Claude key saved, and presses Generate or asks Write for a summary: the description typed, or the words to summarise, and the conversation so far. The service adds its instructions, passes the request to Anthropic and passes the answer back. It keeps a count of requests and their size in tokens for the allowance and the budget. It does not keep the words sent or the answer. |
 | Never sent | Artwork, projects, G-code, how the plotter is reached (serial port, address, Wi-Fi), calibration, the Claude API key, contacts, location, usage or diagnostics. |
 | Tracking | None. No analytics, no advertising identifiers, no third-party SDKs. |
 | Stored on the device | Sign-in tokens and the installation ID, in the Keychain, not synced to iCloud. |
-| Export | Privacy & Security → Export My Data: one JSON file with everything the service holds. |
-| Deletion | Privacy & Security → Delete Account: ends every sign-in and removes the account's records. |
+| Export | Not in the app yet: the platform has no call for it. The app says to write to support. |
+| Deletion | Not in the app yet, for the same reason. **Required before a release with accounts** (Guideline 5.1.1(v)). |
 
 ## Privacy policy: text to add (draft)
+
+This draft was written for the version 1 contract. With accounts on the Sasan Platform
+the account keeps less: email address, name, password (stored hashed by the platform),
+the devices that signed in, and purchase records. The paragraphs on pictures, plotters,
+email preferences and sign-in codes do not apply until the platform has them. Revise
+before publishing.
 
 > **Penlift accounts**
 >

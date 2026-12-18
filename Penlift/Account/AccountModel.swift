@@ -6,25 +6,32 @@ import Foundation
 @MainActor
 struct AccountEnvironment {
     /// Nil when no account service is set up: accounts are switched off.
-    var service: AccountService?
+    var service: (any AccountBackend)?
     /// Nil when this copy cannot offer Sign in with Apple.
     var apple: AppleSignInProviding?
     var purchases: PurchaseChecking
     var device: DeviceDescriptor
     /// The codes a demo service "sent", to show on screen in place of an email.
     var demoCodes: ((String) -> String?)?
+    /// A demonstration platform, which has no email to send: the app opens its links
+    /// and shows its codes itself.
+    var demoPlatform: ReferencePlatformServer?
 
     /// The real thing: the configured service over HTTPS, credentials in the keychain.
     static var live: AccountEnvironment {
-        var service: AccountService?
+        // Accounts live on the Sasan Platform. Penlift's AI is a second address that
+        // takes the same sign-in; without it the account works and the AI is not offered.
+        var service: (any AccountBackend)?
         if let url = AccountConfiguration.serviceURL,
            let api = AccountAPIClient(
                baseURL: url, transport: URLSessionAccountTransport(), clientName: AccountConfiguration.clientName
            ) {
-            service = AccountService(
-                api: api, store: KeychainCredentialStore(), installation: KeychainInstallationIdentity(),
-                appVersion: DeviceFacts.appVersion, platform: DeviceFacts.platform,
-                locale: Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
+            let ai = AccountConfiguration.aiServiceURL.flatMap {
+                AccountAPIClient(baseURL: $0, transport: URLSessionAccountTransport(), clientName: AccountConfiguration.clientName)
+            }
+            service = PlatformAccountService(
+                api: api, ai: ai, product: AccountConfiguration.platformProduct,
+                store: KeychainCredentialStore(), installation: KeychainInstallationIdentity()
             )
         }
         return AccountEnvironment(
@@ -63,6 +70,27 @@ struct AccountEnvironment {
     }
 
     /// No account service at all, as in a copy shipped before the service exists.
+    /// The Sasan Platform, held in memory: the account service this app really uses.
+    static func platform(
+        _ server: ReferencePlatformServer,
+        device: DeviceDescriptor,
+        store: MemoryCredentialStore = MemoryCredentialStore(),
+        installation: MemoryInstallationIdentity = MemoryInstallationIdentity(),
+        purchase: PurchaseResult = PurchaseResult(status: .notFromAppStore),
+        withAI: Bool = true
+    ) -> AccountEnvironment {
+        let api = AccountAPIClient(baseURL: URL(string: "https://accounts.invalid")!, transport: server, clientName: "Penlift/fixture")
+        let ai = withAI
+            ? AccountAPIClient(baseURL: URL(string: "https://ai.invalid")!, transport: server, clientName: "Penlift/fixture")
+            : nil
+        let service = api.map {
+            PlatformAccountService(api: $0, ai: ai, store: store, installation: installation, now: { server.now })
+        }
+        return AccountEnvironment(
+            service: service, apple: nil, purchases: ScriptedPurchaseCheck(result: purchase), device: device
+        )
+    }
+
     static func unavailable(device: DeviceDescriptor) -> AccountEnvironment {
         AccountEnvironment(
             service: nil, apple: nil, purchases: ScriptedPurchaseCheck(result: PurchaseResult(status: .notFromAppStore)),
@@ -82,6 +110,14 @@ final class AccountModel: ObservableObject {
         case start
         /// A code was sent to `email`.
         case code(EmailChallenge, email: String)
+        /// Making an account with a name, an address and a password.
+        case create
+        /// The account is made; its address waits to be confirmed by the emailed link.
+        case confirmEmail(String)
+        /// Asking for a code to reset a forgotten password.
+        case forgot
+        /// Entering the emailed code and a new password.
+        case reset(String)
     }
 
     /// Whether an account service is set up for this copy of the app.
@@ -116,6 +152,12 @@ final class AccountModel: ObservableObject {
     @Published private(set) var signInStep: SignInStep = .start
     @Published var email = ""
     @Published var code = ""
+    @Published var name = ""
+    @Published var password = ""
+    /// What the service has switched on, once asked. Nil until then.
+    @Published private(set) var availability: AccountAvailability?
+    /// What this copy's account service offers.
+    @Published private(set) var capabilities = AccountCapabilities(signInMethod: .password)
     /// Getting back into an account, as opposed to an ordinary sign-in.
     @Published var isRecovering = false
     @Published var recoverySignsOutOthers = true
@@ -134,6 +176,10 @@ final class AccountModel: ObservableObject {
     var thisDevice: RegisteredDevice? { devices.first(where: \.isCurrent) }
     var otherDevices: [RegisteredDevice] { devices.filter { !$0.isCurrent } }
     var hasOtherSessions: Bool { sessions.contains { !$0.isCurrent } }
+    /// The Settings sections this account service has something to show in.
+    var sections: [SettingsSection] {
+        SettingsSection.allCases.filter { $0 != .plotters || capabilities.plotters }
+    }
     var canLinkPurchase: Bool { signedTransaction != nil && isSignedIn }
 
     // MARK: Starting up
@@ -150,6 +196,10 @@ final class AccountModel: ObservableObject {
         self.environment = environment
         device = environment.device
         isAvailable = environment.service != nil
+        capabilities = environment.service?.capabilities ?? AccountCapabilities(signInMethod: .password)
+        availability = nil
+        name = ""
+        password = ""
         clearLists()
         signInStep = .start
         failure = nil
@@ -199,14 +249,15 @@ final class AccountModel: ObservableObject {
         isLoading = true
         defer { isLoading = false }
         do {
+            let offers = service.capabilities
             customer = try await service.refreshCustomer()
             devices = try await service.devices()
-            sessions = try await service.sessions()
-            plotters = try await service.plotters()
+            sessions = offers.sessions ? try await service.sessions() : []
+            plotters = offers.plotters ? try await service.plotters() : []
             entitlements = try await service.entitlements()
-            events = try await service.securityEvents()
-            consents = try await service.consents()
-            await loadPicture(service)
+            events = offers.activityLog ? try await service.securityEvents() : []
+            consents = offers.consents ? try await service.consents() : []
+            if offers.profilePicture { await loadPicture(service) }
             hasLoaded = true
             isOffline = false
         } catch let error as AccountError {
@@ -216,7 +267,7 @@ final class AccountModel: ObservableObject {
         }
     }
 
-    private func loadPicture(_ service: AccountService) async {
+    private func loadPicture(_ service: any AccountBackend) async {
         let version = customer?.profile.imageVersion
         guard version != pictureVersion else { return }
         pictureVersion = version
@@ -225,7 +276,7 @@ final class AccountModel: ObservableObject {
 
     /// Runs one thing the person asked for, naming it while it runs.
     @discardableResult
-    private func run(_ what: String, _ work: (AccountService) async throws -> Void) async -> Bool {
+    private func run(_ what: String, _ work: (any AccountBackend) async throws -> Void) async -> Bool {
         guard let service = environment?.service else {
             failure = AccountError.unavailable.message
             return false
@@ -280,7 +331,9 @@ final class AccountModel: ObservableObject {
         guard case .code(let challenge, _) = signInStep else { return }
         let revokeOthers = isRecovering && recoverySignsOutOthers
         let signedIn = await run("Signing in") { service in
-            let result = try await service.verifyEmail(challenge, code: self.code, revokeOtherSessions: revokeOthers)
+            let result = try await service.verifyEmail(
+                challenge, code: self.code, policies: .current, revokeOtherSessions: revokeOthers
+            )
             self.notice = result.isNewAccount ? "Your Penlift account is ready." : nil
         }
         if signedIn { await finishSignIn() }
@@ -311,16 +364,143 @@ final class AccountModel: ObservableObject {
             return
         }
         let signedIn = await run("Signing in with Apple") { service in
-            let result = try await service.signInWithApple(credential)
+            let result = try await service.signInWithApple(credential, policies: .current)
             self.notice = result.isNewAccount ? "Your Penlift account is ready." : nil
         }
         if signedIn { await finishSignIn() }
+    }
+
+    // MARK: Signing in with a password
+
+    /// Asks the service what it has switched on. Called when the sign-in form is shown.
+    func loadAvailability() async {
+        guard let service = environment?.service, capabilities.signInMethod == .password, !isSignedIn else { return }
+        do {
+            availability = try await service.availability()
+            isOffline = false
+        } catch AccountError.offline {
+            isOffline = true
+        } catch {
+            availability = AccountAvailability(signIn: false, signUp: false, passwordRecovery: false)
+        }
+    }
+
+    /// Moves between the sign-in forms. The address typed so far is kept; the rest is cleared.
+    func show(_ step: SignInStep) {
+        signInStep = step
+        password = ""
+        code = ""
+        failure = nil
+        notice = nil
+    }
+
+    func signInWithPassword() async {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let word = password
+        guard let service = environment?.service, busy == nil else { return }
+        busy = "Signing in"
+        failure = nil
+        notice = nil
+        do {
+            _ = try await service.signIn(email: address, password: word, device: device)
+            busy = nil
+            isOffline = false
+            await finishSignIn()
+        } catch AccountError.emailNotConfirmed {
+            // The account exists; its address only needs confirming.
+            busy = nil
+            password = ""
+            signInStep = .confirmEmail(address)
+        } catch let error as AccountError {
+            busy = nil
+            await handle(error, quietlyOffline: false)
+        } catch {
+            busy = nil
+            failure = AccountError.server(status: 0, code: nil).message
+        }
+    }
+
+    func createAccount() async {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = name
+        let word = password
+        let made = await run("Making your account") { service in
+            try await service.signUp(name: shown, email: address, password: word)
+        }
+        if made {
+            password = ""
+            signInStep = .confirmEmail(address)
+        }
+    }
+
+    func resendConfirmation() async {
+        guard case .confirmEmail(let address) = signInStep else { return }
+        await run("Sending the link again") { service in
+            try await service.resendConfirmation(email: address)
+            self.notice = "We sent the link again."
+        }
+    }
+
+    /// A demonstration service is in use: no email is sent and nothing leaves the device.
+    var isDemonstration: Bool { environment?.demoPlatform != nil }
+
+    /// After opening the link in the email: back to the sign-in form.
+    func confirmedEmail() {
+        if case .confirmEmail(let address) = signInStep {
+            // A demonstration has no email to open a link from.
+            try? environment?.demoPlatform?.openConfirmationLink(for: address)
+        }
+        signInStep = .start
+        failure = nil
+        notice = nil
+    }
+
+    func askForPasswordReset() async {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sent = await run("Sending a reset code") { service in
+            try await service.requestPasswordReset(email: address)
+        }
+        if sent {
+            code = ""
+            password = ""
+            demoCode = environment?.demoPlatform?.latestMail(to: address.lowercased())?.code
+            signInStep = .reset(address)
+        }
+    }
+
+    func resetPassword() async {
+        let pasted = code
+        let word = password
+        let done = await run("Setting your new password") { service in
+            try await service.resetPassword(code: pasted, newPassword: word)
+        }
+        if done {
+            code = ""
+            password = ""
+            signInStep = .start
+            notice = "Your password is changed. Sign in with the new one."
+        }
+    }
+
+    @discardableResult
+    func changePassword(current: String, new: String, signOutOthers: Bool) async -> Bool {
+        let described = device
+        let changed = await run("Changing your password") { service in
+            try await service.changePassword(current: current, new: new, signOutOthers: signOutOthers, device: described)
+            self.notice = signOutOthers
+                ? "Your password is changed, and every other device is signed out."
+                : "Your password is changed."
+        }
+        if changed, signOutOthers { await reloadDevices() }
+        return changed
     }
 
     private func finishSignIn() async {
         signInStep = .start
         email = ""
         code = ""
+        name = ""
+        password = ""
         demoCode = nil
         isRecovering = false
         await syncState()
@@ -432,8 +612,8 @@ final class AccountModel: ObservableObject {
         guard let service = environment?.service, isSignedIn else { return }
         do {
             devices = try await service.devices()
-            sessions = try await service.sessions()
-            events = try await service.securityEvents()
+            if service.capabilities.sessions { sessions = try await service.sessions() }
+            if service.capabilities.activityLog { events = try await service.securityEvents() }
         } catch let error as AccountError {
             await handle(error, quietlyOffline: true)
         } catch {}
@@ -515,7 +695,7 @@ final class AccountModel: ObservableObject {
 // MARK: - Penlift's AI
 
 extension AccountModel: PenliftAISource {
-    var canAskPenliftAI: Bool { isAvailable && isSignedIn }
+    var canAskPenliftAI: Bool { isAvailable && isSignedIn && capabilities.penliftAI }
 
     func penliftAICall(kind: AIKind, turns: [ClaudeTurn]) async throws -> AccountHTTPRequest {
         guard let service = environment?.service else { throw AccountError.signedOut }
