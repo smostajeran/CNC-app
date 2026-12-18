@@ -273,6 +273,46 @@ a device or ending a session.
 No Penlift feature is gated on an entitlement. The App Store, not this service, decides
 whether a copy of the app may run.
 
+### Penlift's AI
+
+A signed-in customer can ask Penlift's AI for a drawing or a summary without a Claude key
+of their own. The service holds the key and writes the instructions; the app sends only
+the conversation.
+
+| Call | What it does | Success |
+|---|---|---|
+| `GET /me/ai` (auth) | Whether this account can ask now, and what it has used. | 200 `AIAllowance` |
+| `POST /me/ai/messages` (auth) | Asks Claude. Body: `{ "kind": "drawing" \| "summary", "turns": [{ "role": "user" \| "assistant", "text": "…" }] }`. | 200 `text/event-stream` |
+
+`AIAllowance` is `{ available, reason?, daily_limit, daily_used, monthly_limit, monthly_used, resets_at? }`,
+with `reason` one of `allowance_used`, `paused` or `not_configured`. Days and months are counted in UTC.
+
+Rules for `POST /me/ai/messages`:
+
+- The turns start with the customer, alternate, and end with the customer. At most 9 turns;
+  at most 40,000 characters for a drawing and 120,000 for a summary.
+- The service sets the model, the system prompt for the kind, and every other setting.
+  Nothing in the body can change them.
+- The answer is Claude's Messages API event stream, passed through unchanged, so the app
+  reads it exactly as it reads Claude directly.
+- A request counts against the allowance when it is accepted. If Claude returns nothing,
+  it is given back.
+- The service adds what each request cost to the month's spend. At the ceiling the AI
+  pauses for every account until the next month.
+- The service keeps who asked, when, and how many tokens. It does not keep the turns or the answer.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 409 | `ai_allowance_used` | This account's day or month is used up. `message` says which; `retry_after` says when it returns. |
+| 413 | `too_large` | The turns are too long. |
+| 422 | `validation_failed` | The turns are empty, out of order or too many. |
+| 503 | `ai_paused` | The service reached its monthly ceiling. |
+| 503 | `ai_not_configured` | The service has no key for Claude. |
+| 503 | `ai_unavailable` | Claude did not answer. The request was not counted. |
+
+In code: `AccountAI.swift` for the types and checks, and `beginAI` / `finishAI` on the
+reference server for a service that streams the answer.
+
 ### Consents and security events
 
 - `GET /me/consents` → list of `{ id, kind, granted, policy_version?, recorded_at }`.

@@ -381,7 +381,7 @@ enum WorkspaceFixtures {
             formStudio { model in
                 model.formOpen(pdf: FormSample.pdf(), name: FormSample.name)
                 guard let fields = model.page.form?.fields, fields.count == 3 else { return }
-                model.formFill(fields[0], with: "Sasan Mostajeran")
+                model.formFill(fields[0], with: "Mina Okafor")
                 model.formFill(fields[1], with: "Mornings suit me best, and I can bring my own pens.")
                 model.formMark(fields[2], true)
                 model.formWords = "18 December"
@@ -392,7 +392,7 @@ enum WorkspaceFixtures {
             let model = formStudio { model in
                 model.formOpen(pdf: FormSample.pdf(), name: FormSample.name)
                 guard let fields = model.page.form?.fields, fields.count == 3 else { return }
-                model.formFill(fields[0], with: "Sasan Mostajeran")
+                model.formFill(fields[0], with: "Mina Okafor")
                 model.formMark(fields[2], true)
             }
             model.useStudioDesign()

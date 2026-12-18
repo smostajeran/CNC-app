@@ -8,25 +8,42 @@ import UniformTypeIdentifiers
 /// steps: say who you are, then prove it with a code or with Apple.
 struct SignInCard: View {
     @ObservedObject var account: AccountModel
-    @Environment(\.workspaceCompact) private var compact
+    /// Set where the card sits in a narrow column, whatever the window's size.
+    var narrow = false
+    @Environment(\.workspaceCompact) private var wide
+    private var compact: Bool { wide || narrow }
 
     var body: some View {
         WorkspaceCard {
             VStack(alignment: .leading, spacing: 14) {
                 InspectorHeader(
                     eyebrow: account.isRecovering ? "ACCOUNT RECOVERY" : "OPTIONAL",
-                    title: account.isRecovering ? "Get back into your account" : "Sign in to Penlift"
+                    title: title
                 )
                 if let callout = signedOutCallout {
                     CalloutView(callout: callout)
                 }
-                switch account.signInStep {
-                case .start:
-                    start
-                case .code(_, let email):
-                    codeStep(email)
+                if account.capabilities.signInMethod == .password {
+                    PasswordSignIn(account: account, compact: compact)
+                } else {
+                    switch account.signInStep {
+                    case .code(_, let email):
+                        codeStep(email)
+                    default:
+                        start
+                    }
                 }
             }
+        }
+    }
+
+    private var title: String {
+        if account.isRecovering { return "Get back into your account" }
+        switch account.signInStep {
+        case .create: return "Create your Penlift account"
+        case .confirmEmail: return "Confirm your email"
+        case .forgot, .reset: return "Reset your password"
+        case .start, .code: return "Sign in to Penlift"
         }
     }
 

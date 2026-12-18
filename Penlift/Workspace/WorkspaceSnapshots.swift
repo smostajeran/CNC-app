@@ -128,6 +128,21 @@ enum WorkspaceSnapshots {
             ok = false
         }
         if account.isEmpty { print("account rehearsal passed") }
+        let platformAccount = await PlatformAccountRehearsal.run()
+        for failure in platformAccount {
+            FileHandle.standardError.write(Data("Platform account rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if platformAccount.isEmpty { print("platform account rehearsal passed") }
+        let penliftAI = await PenliftAIRehearsal.run()
+        for failure in penliftAI {
+            FileHandle.standardError.write(Data("Penlift AI rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if penliftAI.isEmpty { print("penlift ai rehearsal passed") }
+        for scene in await PenliftAIRehearsal.scenes() {
+            ok = await write(scene.model, "\(scene.name)-1100x772", reference, directory) && ok
+        }
         for scene in await AccountFixtures.scenes(for: .mac) {
             // The list of sections is always beside the pane in a Mac window.
             guard let section = scene.section else { continue }

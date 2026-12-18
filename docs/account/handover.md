@@ -1,5 +1,11 @@
 # Accounts in Penlift: handover for the Software Business OS developer
 
+> **Superseded in part.** On 18 December 2026 the owner decided Penlift accounts live
+> on the Sasan Platform. Read [platform.md](platform.md) first: it says how the app is
+> connected now and what is still missing. This page still holds for Sign in with Apple,
+> purchases and the release checklist, and describes the version 1 contract, which no
+> longer ships.
+
 Penlift (macOS, iPadOS, iOS) now has an optional customer account: sign-in, a profile, a
 list of the customer's devices, a list of their plotters, purchase information, and
 privacy controls. The app side is finished and tested. **The account service does not
@@ -151,8 +157,8 @@ Nothing below can be closed from the app repository.
 
 | # | Dependency | Owner | Blocks |
 |---|---|---|---|
-| 1 | The account service itself, with its database, at an HTTPS address | Software Business OS | Everything online |
-| 2 | Transactional email for sign-in codes (sender domain, SPF/DKIM) | Software Business OS | Email sign-in |
+| 1 | The account service itself, with its database, at an HTTPS address. On 18 December 2026 the owner decided accounts live on the Sasan Platform; see [platform.md](platform.md) for what that still needs | Owner / Software Business OS | Everything online |
+| 2 | Transactional email on the platform, for the confirmation link and the reset code (an email provider account, sender domain, SPF/DKIM) | Owner / Software Business OS | Creating an account |
 | 3 | Apple: enable Sign in with Apple for `ae.one52.penlift`, a Services key for token exchange and revocation, new provisioning profiles | Owner (Apple Developer account) | Sign in with Apple |
 | 4 | App: add the `com.apple.developer.applesignin` entitlement (value `Default`) to both targets and set `PenliftAppleSignInEnabled` to true. Left off on purpose: with the entitlement and no capability on the App ID, signing fails | App developer, after 3 | Sign in with Apple |
 | 5 | App Store Server verification of `AppTransaction` (Apple root certificates, bundle ID check) | Software Business OS | Linked purchases |
@@ -162,6 +168,8 @@ Nothing below can be closed from the app repository.
 | 9 | Policy version strings. The app sends `2026-12` for both; they should come from the published policies | Owner | Release |
 | 10 | A privacy manifest for the Mac target if the Mac app goes to the Mac App Store (the iOS one is updated) | App developer | Mac App Store |
 | 11 | Decision: may one App Store purchase be linked to more than one account? The reference server allows it | Owner | Linked purchases |
+| 13 | An Anthropic API key for Penlift's AI, entered by the owner into the AI relay's settings and never into this repository | Owner | Penlift's AI |
+| 14 | Penlift's AI limits. The rules default to 5 requests a day and 30 a month per account and a $50 monthly budget for everyone; the cost of a real request has not been measured | Owner | Penlift's AI |
 | 12 | penlifts.com sign-in for the same accounts. The contract is client-neutral, but a web client needs its own session rules (cookies, CSRF) | Software Business OS | Web |
 
 ## Known limits

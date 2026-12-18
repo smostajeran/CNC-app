@@ -38,8 +38,39 @@ struct NetworkTransport: GenerateTransport {
 
 /// One Generate conversation: an idea, the drawing Claude made of it, and any changes
 /// asked for since. It holds the drawing until it is placed on the page.
+/// Penlift's own AI, reached through the customer's Penlift account. No Claude key is
+/// needed: the account service holds one and keeps each account to an allowance.
+@MainActor
+protocol PenliftAISource: AnyObject {
+    /// Signed in to an account whose service is set up.
+    var canAskPenliftAI: Bool { get }
+    func penliftAICall(kind: AIKind, turns: [ClaudeTurn]) async throws -> AccountHTTPRequest
+    /// A request was answered or refused: what is left of the allowance has changed.
+    func penliftAIAnswered()
+}
+
+/// A request ready to send, and how it is paid for.
+struct PreparedAICall {
+    var request: URLRequest
+    /// Kept out of any message shown.
+    var secret: String
+    /// Paid by a Claude Console sign-in.
+    var signedIn: Bool
+    /// Asked through the Penlift account.
+    var viaPenlift: Bool
+
+    func failure(status: Int, body: Data) -> ClaudeFailure {
+        viaPenlift
+            ? AIRefusal.failure(status: status, body: body)
+            : ClaudeFailure(status: status, body: body, redacting: secret)
+    }
+}
+
 @MainActor
 final class GenerateSession: ObservableObject {
+    /// Used when no key is saved and no Claude sign-in is chosen.
+    weak var penlift: PenliftAISource?
+
     enum State: Equatable {
         /// Nothing to pay for a drawing with yet: no sign-in and no stored key.
         case needsKey
@@ -177,7 +208,7 @@ final class GenerateSession: ObservableObject {
     /// Called when the panel opens, so the keychain is not touched until Generate is
     /// used, and not at all with a sign-in.
     func checkKey() {
-        let ready = usesAccount || store.read() != nil
+        let ready = usesAccount || store.read() != nil || usesPenlift
         if !ready, !isWorking {
             state = .needsKey
             lookForSignInTool()
@@ -191,15 +222,49 @@ final class GenerateSession: ObservableObject {
     /// How requests are sent, so Write shares this connection and its stand-ins.
     var requestTransport: GenerateTransport { transport }
 
-    /// What a request is paid with right now: the sign-in if that was chosen, else the
-    /// stored key. Nil when neither is set up or the sign-in has run out.
-    func credential() async -> (credential: ClaudeCredential, signedIn: Bool)? {
+    /// Requests go through the Penlift account: there is no key and no Claude sign-in,
+    /// and the customer is signed in to Penlift.
+    var usesPenlift: Bool {
+        !usesAccount && store.read() == nil && penlift?.canAskPenliftAI == true
+    }
+
+    /// The request for these turns, paid for by whichever way is set up: the Claude
+    /// sign-in if chosen, else the saved key, else the Penlift account. Nil when none is.
+    func prepare(kind: AIKind, turns: [ClaudeTurn]) async throws -> PreparedAICall? {
+        var call = URLRequest(url: ClaudeMessages.endpoint)
+        call.httpMethod = "POST"
+        // Quiet stretches while the model thinks are long; the stream's pings break them up.
+        call.timeoutInterval = 600
+        let credential: ClaudeCredential
         if usesAccount {
-            guard let token = try? await account?.token() else { return nil }
-            return (.accessToken(token), true)
+            // A sign-in that has run out or gone is treated like a rejected key.
+            guard let token = try? await account?.token() else { throw ClaudeFailure.badKey }
+            credential = .accessToken(token)
+        } else if let key = store.read() {
+            credential = .apiKey(key)
+        } else if let penlift, penlift.canAskPenliftAI {
+            let asked: AccountHTTPRequest
+            do {
+                asked = try await penlift.penliftAICall(kind: kind, turns: turns)
+            } catch AccountError.offline {
+                throw ClaudeFailure.offline
+            } catch {
+                throw ClaudeFailure.other("Your Penlift sign-in has ended. Sign in again to use Penlift's AI.")
+            }
+            call.url = asked.url
+            call.httpMethod = asked.method
+            for (name, value) in asked.headers { call.setValue(value, forHTTPHeaderField: name) }
+            call.httpBody = asked.body
+            let bearer = asked.headers["Authorization"].map { String($0.dropFirst("Bearer ".count)) } ?? ""
+            return PreparedAICall(request: call, secret: bearer, signedIn: false, viaPenlift: true)
+        } else {
+            return nil
         }
-        guard let key = store.read() else { return nil }
-        return (.apiKey(key), false)
+        for (name, value) in ClaudeMessages.headers(credential) {
+            call.setValue(value, forHTTPHeaderField: name)
+        }
+        call.httpBody = try ClaudeMessages.body(system: kind.system, turns: turns)
+        return PreparedAICall(request: call, secret: credential.secret, signedIn: usesAccount, viaPenlift: false)
     }
 
     /// Finds out whether the sign-in tool is installed, to offer the button or the
@@ -350,9 +415,7 @@ final class GenerateSession: ObservableObject {
 
     private func send(restoring shown: GeneratedDesign?, turns before: [ClaudeTurn]) {
         let signedIn = usesAccount
-        let account = self.account
-        let key = signedIn ? nil : store.read()
-        guard signedIn || key != nil else {
+        guard signedIn || store.read() != nil || usesPenlift else {
             turns = before
             state = .needsKey
             return
@@ -374,31 +437,18 @@ final class GenerateSession: ObservableObject {
             var failure: ClaudeFailure?
             var cancelled = false
             do {
-                let credential: ClaudeCredential
-                if signedIn {
-                    // A sign-in that has run out or gone is treated like a rejected key.
-                    guard let token = try? await account?.token() else { throw ClaudeFailure.badKey }
-                    credential = .accessToken(token)
-                    try Task.checkCancellation()
-                } else {
-                    credential = .apiKey(key ?? "")
+                guard let prepared = try await self?.prepare(kind: .drawing, turns: asked) else {
+                    throw ClaudeFailure.badKey
                 }
-                var call = URLRequest(url: ClaudeMessages.endpoint)
-                call.httpMethod = "POST"
-                // Quiet stretches while the model thinks are long; the stream's pings break them up.
-                call.timeoutInterval = 600
-                for (name, value) in ClaudeMessages.headers(credential) {
-                    call.setValue(value, forHTTPHeaderField: name)
-                }
-                call.httpBody = try ClaudeMessages.body(system: GeneratePrompt.system, turns: asked)
-
-                let reply = try await transport.open(call)
+                try Task.checkCancellation()
+                defer { if prepared.viaPenlift { self?.penlift?.penliftAIAnswered() } }
+                let reply = try await transport.open(prepared.request)
                 guard reply.status == 200 else {
                     var body = Data()
                     for try await line in reply.lines where body.count < 20_000 {
                         body.append(Data(line.utf8))
                     }
-                    throw ClaudeFailure(status: reply.status, body: body, redacting: credential.secret)
+                    throw prepared.failure(status: reply.status, body: body)
                 }
                 var reported = 0
                 var sketched = 0

@@ -25,6 +25,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 | Path | Role |
 |------|------|
 | `CNCCore/` | Swift package — GRBL, serial, streaming, SVG→G-code, text, design templates and graphics, picture tracing, normalizer |
+| `PenliftAIRelay/` | Swift package — the web service that lets a signed-in customer use Generate and Write's summary without an Anthropic key; see [the relay](docs/account/relay.md) |
 | `Penlift/` | SwiftUI app sources, shared by the Mac and the iPhone/iPad targets (**main product**) |
 | `PenliftMobile/` | iPhone and iPad only: app entry, top bar, lifecycle, icon, `Info.plist` |
 | `project.yml` | XcodeGen spec → `Penlift.xcodeproj` |
@@ -80,7 +81,7 @@ For making something to plot without a drawing program or an SVG file. **Prepare
 | Panel | What it adds |
 |---|---|
 | **Templates** | Thank-you card, birthday card, invitation, save the date, envelope, place card, gift tag, sign, note, certificate and menu. Each sets the paper size and lays out text and graphics to edit. |
-| **Generate** | Describe a drawing and Claude draws it in pen lines: blueprint, patent drawing, floor plan or line art, split across the page's pens. Uses your own Claude Console account, by sign-in or API key, and is charged to it. See [Pens and Generate](docs/pens-and-generate.md). |
+| **Generate** | Describe a drawing and Claude draws it in pen lines: blueprint, patent drawing, floor plan or line art, split across the page's pens. Where Penlift accounts are switched on, signing in to Penlift is all it needs and no key is shown; your own Anthropic API key, or on the Mac a Claude Console sign-in, is there for those who choose it and is charged to that account. See [Pens and Generate](docs/pens-and-generate.md). |
 | **Write** | Words written out by hand: typed or pasted text, a web page or a PDF, as they are or summarised first by Claude to a note, half a sheet or a full sheet. Runs on to further sheets when one is not enough. See [Write](docs/write.md). |
 | **Form** | Fill in a printed form: its PDF or a photo of it shows behind the page, and the pen writes only your answers, ticks and signature. Reads the fields of a fillable PDF and saves a filled copy. See [Filling in a printed form](docs/form-filler.md). |
 | **Text** | A heading, a line of text or handwriting, in 32 single-line letterings in four groups: 10 handwriting, 9 script, 4 print and 9 classic. Change the words, the lettering, the letter height and the alignment. |

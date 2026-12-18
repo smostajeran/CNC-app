@@ -323,6 +323,8 @@ final class AppModel: ObservableObject {
         coordinator = CommandCoordinator(client: client)
         linkMedium = Platform.linkMedium
         hostDevice = Platform.host
+        // With no Claude key, Generate and Write ask through the Penlift account.
+        generate.penlift = account
 
         if let saved = MachineProfile.loadFromDefaults() {
             machine = saved

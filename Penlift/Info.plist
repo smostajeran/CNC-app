@@ -22,6 +22,8 @@
 	<string>1.3</string>
 	<key>PenliftAccountServiceURL</key>
 	<string></string>
+	<key>PenliftAIServiceURL</key>
+	<string></string>
 	<key>PenliftAppleSignInEnabled</key>
 	<false/>
 	<key>CFBundleVersion</key>

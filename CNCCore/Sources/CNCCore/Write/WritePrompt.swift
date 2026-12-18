@@ -67,6 +67,10 @@ public enum WritePrompt {
     /// than this costs more than a one-sheet summary is worth.
     public static let longestSource = 400_000
 
+    /// The most of a source that Penlift's own AI takes: its service caps a request
+    /// lower than Anthropic does, to keep one account's summary affordable.
+    public static let longestHostedSource = 100_000
+
     public static let system = """
     You write short summaries that a pen plotter will write out by hand on a sheet of paper.
 
@@ -89,15 +93,15 @@ public enum WritePrompt {
     }
 
     /// The source, cut at a word if it is longer than is sent.
-    public static func clip(_ source: String) -> Clipped {
-        guard source.count > longestSource else { return Clipped(text: source, wasCut: false) }
-        var kept = source.prefix(longestSource)
+    public static func clip(_ source: String, to longest: Int = longestSource) -> Clipped {
+        guard source.count > longest else { return Clipped(text: source, wasCut: false) }
+        var kept = source.prefix(longest)
         if let space = kept.lastIndex(where: \.isWhitespace) { kept = kept[..<space] }
         return Clipped(text: String(kept), wasCut: true)
     }
 
-    public static func user(_ request: WriteRequest) -> String {
-        let source = clip(request.source)
+    public static func user(_ request: WriteRequest, longestSource: Int = longestSource) -> String {
+        let source = clip(request.source, to: longestSource)
         var lines: [String] = []
         switch request.form {
         case .paragraphs:

@@ -25,6 +25,8 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         public var deletionNeedsSignInWithin: TimeInterval?
         public var maxPlotters = 20
         public var maxDevices = 50
+        /// The limits on Penlift's own AI.
+        public var ai = AISettings()
 
         public init() {}
     }
@@ -61,13 +63,18 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         }
     }
 
-    private struct CustomerRecord {
-        var customer: Customer
-        var appleSubject: String?
-        var image: (data: Data, contentType: String)?
+    private struct StoredImage: Codable {
+        var data: Data
+        var contentType: String
     }
 
-    private struct ChallengeRecord {
+    private struct CustomerRecord: Codable {
+        var customer: Customer
+        var appleSubject: String?
+        var image: StoredImage?
+    }
+
+    private struct ChallengeRecord: Codable {
         var id: String
         var email: String
         var code: String
@@ -78,7 +85,7 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         var used = false
     }
 
-    private struct SessionRecord {
+    private struct SessionRecord: Codable {
         var id: String
         var customerId: String
         var provider: IdentityProvider
@@ -91,11 +98,12 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         var accessExpiresAt: Date
         var refreshToken: String
         var refreshExpiresAt: Date
-        var spentRefreshTokens: Set<String> = []
+        /// In the order they were spent, so the saved state reads the same each time.
+        var spentRefreshTokens: [String] = []
         var ended: SessionStatus?
     }
 
-    private struct DeviceRecord {
+    private struct DeviceRecord: Codable {
         var id: String
         var customerId: String
         var installationId: String
@@ -108,9 +116,42 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         var lastAuthenticatedAt: Date?
     }
 
-    private struct Owned<Record> {
+    private struct Owned<Record: Codable>: Codable {
         var customerId: String
         var record: Record
+    }
+
+    /// What one account has asked of the AI, in the day and the month named.
+    private struct AIMeter: Codable {
+        var day: String
+        var dayCount: Int
+        var month: String
+        var monthCount: Int
+    }
+
+    /// A request to Claude that is under way.
+    private struct AIGrantRecord: Codable {
+        var customerId: String
+        var day: String
+        var month: String
+        var startedAt: Date
+    }
+
+    /// Everything the service must keep between one start and the next.
+    private struct Saved: Codable {
+        var version: Int
+        var customers: [String: CustomerRecord]
+        var challenges: [String: ChallengeRecord]
+        var sessions: [String: SessionRecord]
+        var devices: [String: DeviceRecord]
+        var plotters: [Owned<PlotterProfileRecord>]
+        var entitlements: [Owned<PurchaseEntitlement>]
+        var consents: [Owned<ConsentRecord>]
+        var events: [Owned<SecurityAuditEvent>]
+        var counter: Int
+        var aiMeters: [String: AIMeter]
+        var aiSpend: [String: Double]
+        var aiGrants: [String: AIGrantRecord]
     }
 
     private struct Failure: Error {
@@ -134,6 +175,13 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
     private var received: [AccountHTTPRequest] = []
     private var clock: Date
     private var counter = 0
+    private var aiMeters: [String: AIMeter] = [:]
+    /// Dollars spent on Claude, by month.
+    private var aiSpend: [String: Double] = [:]
+    private var aiGrants: [String: AIGrantRecord] = [:]
+    private var _aiUpstream: (@Sendable (Data) -> AIUpstreamReply)?
+    private var _aiConfigured = false
+    private var _keepsRequests = true
 
     private var _settings = Settings()
     private var _reachable = true
@@ -150,6 +198,41 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
 
     public init(startingAt date: Date = Date(timeIntervalSince1970: 1_797_000_000)) {
         clock = date
+    }
+
+    /// A service picking up where one that called `savedState()` left off.
+    public convenience init(restoring data: Data, startingAt date: Date = Date()) throws {
+        let saved = try JSONDecoder().decode(Saved.self, from: data)
+        guard saved.version == 1 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Unknown saved state version \(saved.version)."))
+        }
+        self.init(startingAt: date)
+        customers = saved.customers
+        challenges = saved.challenges
+        sessions = saved.sessions
+        devices = saved.devices
+        plotters = saved.plotters
+        entitlements = saved.entitlements
+        consents = saved.consents
+        events = saved.events
+        counter = saved.counter
+        aiMeters = saved.aiMeters
+        aiSpend = saved.aiSpend
+        aiGrants = saved.aiGrants
+    }
+
+    /// Every record, as one document that reads the same for the same records. Mail not
+    /// yet handed over and the test controls are not part of it.
+    public func savedState() throws -> Data {
+        try lock.withLock {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return try encoder.encode(Saved(
+                version: 1, customers: customers, challenges: challenges, sessions: sessions, devices: devices,
+                plotters: plotters, entitlements: entitlements, consents: consents, events: events,
+                counter: counter, aiMeters: aiMeters, aiSpend: aiSpend, aiGrants: aiGrants
+            ))
+        }
     }
 
     // MARK: Controls for tests and fixtures
@@ -182,7 +265,45 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         set { lock.withLock { _codeGenerator = newValue } }
     }
 
+    /// Asks Claude and returns the whole answer. A service that streams the answer leaves
+    /// this unset, sets `aiConfigured`, and uses `beginAI` and `finishAI` itself.
+    public var aiUpstream: (@Sendable (Data) -> AIUpstreamReply)? {
+        get { lock.withLock { _aiUpstream } }
+        set { lock.withLock { _aiUpstream = newValue } }
+    }
+
+    /// The service has a key for Claude.
+    public var aiConfigured: Bool {
+        get { lock.withLock { _aiConfigured || _aiUpstream != nil } }
+        set { lock.withLock { _aiConfigured = newValue } }
+    }
+
+    /// False stops the list of requests received from growing, as a running service needs.
+    public var keepsRequests: Bool {
+        get { lock.withLock { _keepsRequests } }
+        set { lock.withLock { _keepsRequests = newValue; if !newValue { received = [] } } }
+    }
+
+    /// What has been spent on Claude this month, in dollars.
+    public var aiSpendThisMonthUSD: Double {
+        lock.withLock { aiSpend[AICalendar.month(clock)] ?? 0 }
+    }
+
     public var now: Date { lock.withLock { clock } }
+
+    /// Sets the clock, for a service that runs on real time.
+    public func sync(to date: Date) {
+        lock.withLock { clock = date }
+    }
+
+    /// The mail waiting to be sent, which is then forgotten here.
+    public func takeOutbox() -> [Mail] {
+        lock.withLock {
+            let waiting = mail
+            mail = []
+            return waiting
+        }
+    }
 
     public func advance(by seconds: TimeInterval) {
         lock.withLock { clock = clock.addingTimeInterval(seconds) }
@@ -204,13 +325,17 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
     /// How many records of any kind still name this customer.
     public func recordCount(ofCustomer id: String) -> Int {
         lock.withLock {
-            (customers[id] == nil ? 0 : 1)
-                + sessions.values.filter { $0.customerId == id }.count
-                + devices.values.filter { $0.customerId == id }.count
-                + plotters.filter { $0.customerId == id }.count
-                + entitlements.filter { $0.customerId == id }.count
-                + consents.filter { $0.customerId == id }.count
-                + events.filter { $0.customerId == id }.count
+            // Added a line at a time: as one sum, the Linux compiler gives up on it.
+            var count = customers[id] == nil ? 0 : 1
+            count += sessions.values.filter { $0.customerId == id }.count
+            count += devices.values.filter { $0.customerId == id }.count
+            count += plotters.filter { $0.customerId == id }.count
+            count += entitlements.filter { $0.customerId == id }.count
+            count += consents.filter { $0.customerId == id }.count
+            count += events.filter { $0.customerId == id }.count
+            count += aiMeters[id] == nil ? 0 : 1
+            count += aiGrants.values.filter { $0.customerId == id }.count
+            return count
         }
     }
 
@@ -225,17 +350,21 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
     public func send(_ request: AccountHTTPRequest) async throws -> AccountHTTPResponse {
         try lock.withLock {
             guard _reachable else { throw AccountError.offline }
-            received.append(request)
+            if _keepsRequests { received.append(request) }
             do {
                 return try route(request)
             } catch let failure as Failure {
-                let envelope = AccountErrorEnvelope(error: .init(
-                    code: failure.code, message: failure.message, retryAfter: failure.retryAfter
-                ))
-                let body = (try? AccountJSON.encoder().encode(envelope)) ?? Data()
-                return AccountHTTPResponse(status: failure.status, headers: ["Content-Type": "application/json"], body: body)
+                return answer(failure)
             }
         }
+    }
+
+    private func answer(_ failure: Failure) -> AccountHTTPResponse {
+        let envelope = AccountErrorEnvelope(error: .init(
+            code: failure.code, message: failure.message, retryAfter: failure.retryAfter
+        ))
+        let body = (try? AccountJSON.encoder().encode(envelope)) ?? Data()
+        return AccountHTTPResponse(status: failure.status, headers: ["Content-Type": "application/json"], body: body)
     }
 
     private func route(_ request: AccountHTTPRequest) throws -> AccountHTTPResponse {
@@ -338,6 +467,10 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
             return try verifyPurchase(request, session)
         case ("GET", "consents", 1):
             return try json(ItemList(items: consents.filter { $0.customerId == id }.map(\.record)))
+        case ("GET", "ai", 1):
+            return try json(allowance(of: id))
+        case ("POST", "ai", 2) where path[1] == "messages":
+            return try askAI(request, session)
         case ("GET", "security-events", 1):
             let own = events.filter { $0.customerId == id }.map(\.record)
             return try json(ItemList(items: Array(own.reversed().prefix(50))))
@@ -468,7 +601,7 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         case .active:
             break
         }
-        session.spentRefreshTokens.insert(session.refreshToken)
+        session.spentRefreshTokens.append(session.refreshToken)
         session.accessToken = newToken("at")
         session.refreshToken = newToken("rt")
         session.accessExpiresAt = clock.addingTimeInterval(_settings.accessTokenLifetime)
@@ -590,7 +723,7 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
             guard let data = request.body, !data.isEmpty, data.count <= AccountAPI.maxProfileImageBytes else {
                 throw Failure(status: 413, code: "too_large", message: "That picture is too large. Choose one under 1 MB.")
             }
-            customers[id]?.image = (data, type)
+            customers[id]?.image = StoredImage(data: data, contentType: type)
             customers[id]?.customer.profile.imageVersion = newID("img")
             return try json(customer(id))
         case "DELETE":
@@ -632,6 +765,9 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         entitlements.removeAll { $0.customerId == id }
         consents.removeAll { $0.customerId == id }
         events.removeAll { $0.customerId == id }
+        // What the account asked of the AI goes too. The month's spend is the service's own.
+        aiMeters[id] = nil
+        aiGrants = aiGrants.filter { $0.value.customerId != id }
         customers[id] = nil
         // Kept: that an account was deleted, and when. Nothing that says whose.
         events.append(Owned(
@@ -817,6 +953,138 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
         entitlements.append(Owned(customerId: id, record: entitlement))
         log("purchase_verified", for: id, session: session.id)
         return try json(entitlement, status: 201)
+    }
+
+    // MARK: Penlift's AI
+
+    private func meter(of customerId: String) -> AIMeter {
+        let day = AICalendar.day(clock), month = AICalendar.month(clock)
+        var meter = aiMeters[customerId] ?? AIMeter(day: day, dayCount: 0, month: month, monthCount: 0)
+        if meter.day != day { meter.day = day; meter.dayCount = 0 }
+        if meter.month != month { meter.month = month; meter.monthCount = 0 }
+        return meter
+    }
+
+    private func allowance(of customerId: String) -> AIAllowance {
+        let limits = _settings.ai
+        let used = meter(of: customerId)
+        var answer = AIAllowance(
+            available: true, dailyLimit: limits.dailyRequests, dailyUsed: used.dayCount,
+            monthlyLimit: limits.monthlyRequests, monthlyUsed: used.monthCount
+        )
+        if !(_aiConfigured || _aiUpstream != nil) {
+            answer.available = false
+            answer.reason = "not_configured"
+        } else if (aiSpend[used.month] ?? 0) >= limits.monthlyCeilingUSD {
+            answer.available = false
+            answer.reason = "paused"
+            answer.resetsAt = AICalendar.nextMonth(after: clock)
+        } else if used.monthCount >= limits.monthlyRequests {
+            answer.available = false
+            answer.reason = "allowance_used"
+            answer.resetsAt = AICalendar.nextMonth(after: clock)
+        } else if used.dayCount >= limits.dailyRequests {
+            answer.available = false
+            answer.reason = "allowance_used"
+            answer.resetsAt = AICalendar.nextDay(after: clock)
+        }
+        return answer
+    }
+
+    /// Checks a request and counts it against the account. Throws what to answer instead.
+    private func grantAI(_ request: AccountHTTPRequest, _ session: SessionRecord) throws -> AIGrant {
+        let asked: AIMessagesRequest = try decode(request)
+        switch AIRules.check(asked, settings: _settings.ai) {
+        case .invalid(let message):
+            throw Failure(status: 422, code: "validation_failed", message: message)
+        case .tooLarge(let message):
+            throw Failure(status: 413, code: "too_large", message: message)
+        case nil:
+            break
+        }
+        let id = session.customerId
+        let state = allowance(of: id)
+        if !state.available {
+            let wait = state.resetsAt.map { max(Int($0.timeIntervalSince(clock).rounded(.up)), 1) }
+            switch state.reason {
+            case "not_configured":
+                throw Failure(status: 503, code: "ai_not_configured", message: "Penlift's AI is not set up yet. Use your own key for now.")
+            case "paused":
+                throw Failure(
+                    status: 503, code: "ai_paused",
+                    message: "Penlift's AI is resting until next month. Use your own key until then.", retryAfter: wait
+                )
+            default:
+                let whole = state.monthlyUsed >= state.monthlyLimit
+                throw Failure(
+                    status: 409, code: "ai_allowance_used",
+                    message: whole
+                        ? "You have used this month's \(state.monthlyLimit) AI requests. They come back next month."
+                        : "You have used today's \(state.dailyLimit) AI requests. They come back tomorrow.",
+                    retryAfter: wait
+                )
+            }
+        }
+        guard let body = try? AIRules.upstreamBody(for: asked) else {
+            throw Failure(status: 500, code: "server_error", message: "The request could not be written.")
+        }
+        var used = meter(of: id)
+        used.dayCount += 1
+        used.monthCount += 1
+        aiMeters[id] = used
+        // A request that was never closed, because the service stopped, is forgotten after an hour.
+        aiGrants = aiGrants.filter { $0.value.startedAt > clock.addingTimeInterval(-3600) }
+        let grant = AIGrant(id: newID("aig"), upstreamBody: body)
+        aiGrants[grant.id] = AIGrantRecord(customerId: id, day: used.day, month: used.month, startedAt: clock)
+        return grant
+    }
+
+    /// For a service that streams Claude's answer: checks the sign-in and the request,
+    /// counts it, and hands back what to send to Claude. Close it with `finishAI`.
+    public func beginAI(_ request: AccountHTTPRequest) -> AIBegin {
+        lock.withLock {
+            do {
+                return .granted(try grantAI(request, try authenticate(request)))
+            } catch let failure as Failure {
+                return .refused(answer(failure))
+            } catch {
+                return .refused(answer(Failure(status: 500, code: "server_error", message: "The request could not be handled.")))
+            }
+        }
+    }
+
+    /// Closes a request with what it used. With no usage, nothing came back from Claude
+    /// and the request is given back to the account.
+    public func finishAI(_ grant: AIGrant, usage: AIUsage?) {
+        lock.withLock {
+            guard let record = aiGrants.removeValue(forKey: grant.id) else { return }
+            if let usage {
+                aiSpend[record.month, default: 0] += usage.costUSD(_settings.ai)
+            } else if var used = aiMeters[record.customerId] {
+                if used.day == record.day { used.dayCount = max(used.dayCount - 1, 0) }
+                if used.month == record.month { used.monthCount = max(used.monthCount - 1, 0) }
+                aiMeters[record.customerId] = used
+            }
+        }
+    }
+
+    private func askAI(_ request: AccountHTTPRequest, _ session: SessionRecord) throws -> AccountHTTPResponse {
+        let grant = try grantAI(request, session)
+        guard let upstream = _aiUpstream else {
+            finishAI(grant, usage: nil)
+            throw Failure(status: 503, code: "ai_unavailable", message: "Penlift's AI is busy. Try again in a moment.")
+        }
+        let reply = upstream(grant.upstreamBody)
+        guard reply.status == 200 else {
+            finishAI(grant, usage: nil)
+            throw Failure(status: 503, code: "ai_unavailable", message: "Penlift's AI is busy. Try again in a moment.")
+        }
+        var meter = AIUsageMeter()
+        for line in String(decoding: reply.body, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            meter.read(line: String(line))
+        }
+        finishAI(grant, usage: meter.usage ?? AIUsage(inputTokens: 0, outputTokens: 0))
+        return AccountHTTPResponse(status: 200, headers: ["Content-Type": "text/event-stream"], body: reply.body)
     }
 
     // MARK: Small parts

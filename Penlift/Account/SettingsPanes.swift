@@ -24,8 +24,13 @@ struct ProfilePane: View {
             }
         } else if let customer = account.customer {
             ProfileSummary(account: account, customer: customer)
-            ProfileForm(account: account, profile: customer.profile)
-            AccountFacts(customer: customer)
+            if account.capabilities.editsProfile {
+                ProfileForm(account: account, profile: customer.profile)
+            }
+            if account.capabilities.changesPassword {
+                PasswordCard(account: account)
+            }
+            AccountFacts(customer: customer, usesPassword: account.capabilities.signInMethod == .password)
         } else {
             SignInCard(account: account)
         }
@@ -69,14 +74,16 @@ private struct ProfileSummary: View {
                     Spacer(minLength: 0)
                 }
                 .accessibilityElement(children: .combine)
-                WrappingRow(spacing: 9) {
-                    choosePicture
-                    if account.picture != nil {
-                        Button("Remove Picture") {
-                            Task { await account.removePicture() }
+                if account.capabilities.profilePicture {
+                    WrappingRow(spacing: 9) {
+                        choosePicture
+                        if account.picture != nil {
+                            Button("Remove Picture") {
+                                Task { await account.removePicture() }
+                            }
+                            .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 32))
+                            .disabled(account.busy != nil)
                         }
-                        .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 32))
-                        .disabled(account.busy != nil)
                     }
                 }
             }
@@ -283,6 +290,7 @@ enum Regions {
 /// What the account is, apart from what its owner types: its number, age, ways in and products.
 private struct AccountFacts: View {
     let customer: Customer
+    var usesPassword = false
 
     var body: some View {
         WorkspaceCard {
@@ -305,7 +313,9 @@ private struct AccountFacts: View {
                 InfoRowView(label: "Member since", value: SettingsText.day(customer.createdAt))
                 ForEach(customer.identities) { identity in
                     InfoRowView(
-                        label: identity.provider == .apple ? "Signs in with Apple" : "Signs in with an email code",
+                        label: identity.provider == .apple
+                            ? "Signs in with Apple"
+                            : usesPassword ? "Signs in with email and a password" : "Signs in with an email code",
                         value: identity.label
                     )
                 }
@@ -426,12 +436,17 @@ struct DevicesPane: View {
                     InspectorHeader(eyebrow: "THIS \(platform.uppercased())", title: device.name)
                     DeviceRow(device: device, showsName: false)
                     WrappingRow(spacing: 9) {
-                        Button("Rename…") { startRenaming(device) }
-                            .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 32))
+                        if account.capabilities.renamesDevices {
+                            Button("Rename…") { startRenaming(device) }
+                                .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 32))
+                        }
                         Button("Remove from Account…") { removing = device }
                             .buttonStyle(WorkspaceButtonStyle(kind: .destructive, height: 32))
                     }
                     .disabled(account.busy != nil)
+                } else if !account.capabilities.registersDevicesByHand {
+                    InspectorHeader(eyebrow: "THIS \(platform.uppercased())", title: account.device.name)
+                    SettingsNote("This \(platform) is listed on your account when it signs in. Sign out and in again if it is missing here.")
                 } else {
                     InspectorHeader(eyebrow: "THIS \(platform.uppercased())", title: "Not on your account")
                     SettingsNote("Register this \(platform) to list it here under a name you choose. Penlift sends the name and what is shown below, with an identifier the app made for itself. It does not read serial numbers or hardware addresses.")
@@ -454,16 +469,20 @@ struct DevicesPane: View {
                 if account.otherDevices.isEmpty {
                     SettingsEmpty(
                         symbol: "laptopcomputer.and.iphone", title: "No other devices",
-                        detail: "Sign in to Penlift on another Mac, iPad or iPhone and register it there to see it here."
+                        detail: account.capabilities.registersDevicesByHand
+                            ? "Sign in to Penlift on another Mac, iPad or iPhone and register it there to see it here."
+                            : "Sign in to Penlift on another Mac, iPad or iPhone to see it here."
                     )
                 } else {
                     ForEach(account.otherDevices) { device in
                         VStack(alignment: .leading, spacing: 10) {
                             DeviceRow(device: device, showsName: true)
                             WrappingRow(spacing: 9) {
-                                Button("Rename…") { startRenaming(device) }
-                                    .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 30, fontSize: 12))
-                                if device.sessionStatus == .active {
+                                if account.capabilities.renamesDevices {
+                                    Button("Rename…") { startRenaming(device) }
+                                        .buttonStyle(WorkspaceButtonStyle(kind: .secondary, height: 30, fontSize: 12))
+                                }
+                                if account.capabilities.signsDevicesOut, device.sessionStatus == .active {
                                     Button("Sign Out") {
                                         Task { await account.signOutRemotely(device) }
                                     }
@@ -567,7 +586,9 @@ private struct DeviceRow: View {
                     BadgeView(badge: device.sessionStatus.badge)
                 }
                 InfoRowView(label: "Kind", value: [device.platform.title, device.model].compactMap { $0 }.joined(separator: " · "))
-                InfoRowView(label: "System", value: device.osVersion)
+                if !device.osVersion.isEmpty {
+                    InfoRowView(label: "System", value: device.osVersion)
+                }
                 InfoRowView(label: "Penlift", value: device.appVersion)
                 InfoRowView(label: "Registered", value: SettingsText.day(device.registeredAt))
                 InfoRowView(
@@ -821,7 +842,7 @@ struct PurchasePane: View {
                             }
                         }
                     }
-                    if account.canLinkPurchase, !linked {
+                    if account.capabilities.linksPurchase, account.canLinkPurchase, !linked {
                         Button("Link This Purchase to My Account") {
                             Task { await account.linkPurchase() }
                         }
@@ -856,15 +877,22 @@ struct PrivacyPane: View {
     let showProfile: () -> Void
 
     @State private var confirmsDeletion = false
+    @State private var deletionPassword = ""
 
     var body: some View {
         Group {
             whatIsSent
             if let customer = account.customer {
-                communication(customer.profile.communication)
+                if account.capabilities.consents {
+                    communication(customer.profile.communication)
+                }
                 if !agreements.isEmpty { agreed }
                 if !account.events.isEmpty { activity }
-                yourData
+                if account.capabilities.exportsData || account.capabilities.deletesAccount {
+                    yourData
+                } else {
+                    yourDataByAsking
+                }
             } else {
                 SignInPrompt(
                     account: account,
@@ -891,9 +919,13 @@ struct PrivacyPane: View {
                     title: account.isSignedIn ? "Only your account details" : "Nothing, until you sign in"
                 )
                 fact("person.crop.circle", "When you sign in",
-                     "Your email address or Apple sign-in, the kind of device, and the app’s version.")
+                     account.capabilities.signInMethod == .password
+                        ? "Your email address and password, this device’s name and kind, and the app’s version."
+                        : "Your email address or Apple sign-in, the kind of device, and the app’s version.")
                 fact("hand.tap", "When you choose",
-                     "Profile details you type, devices you register, plotters you add, and Apple’s purchase record if you link it.")
+                     account.capabilities.penliftAI
+                        ? "What you type for a drawing, or the words you ask to have summarised, when you use Penlift’s AI. They are passed to Anthropic and not kept."
+                        : "Profile details you type, devices you register, plotters you add, and Apple’s purchase record if you link it.")
                 fact("lock", "Never",
                      "Your artwork and projects, how Penlift reaches your plotter, its calibration, and your Claude API key.")
                 fact("eye.slash", "No tracking",
@@ -1030,19 +1062,102 @@ struct PrivacyPane: View {
         }
     }
 
-    private var yourData: some View {
+    /// For a service that cannot yet export or delete from the app.
+    private var yourDataByAsking: some View {
         WorkspaceCard {
             VStack(alignment: .leading, spacing: 12) {
-                InspectorHeader(eyebrow: "YOUR DATA", title: "Export or delete")
-                SettingsNote("Export saves everything the account service holds about you as one file. Deleting removes it all, for good.")
-                WrappingRow(spacing: 9) {
-                    Button("Export My Data…", action: export)
-                        .buttonStyle(WorkspaceButtonStyle(kind: .secondary))
-                    Button("Delete Account…") { confirmsDeletion = true }
-                        .buttonStyle(WorkspaceButtonStyle(kind: .destructive))
+                InspectorHeader(eyebrow: "YOUR DATA", title: "A copy, or deletion")
+                SettingsNote("To get a copy of what your account holds, or to have the account deleted, write to us. Your projects and plotter settings are on your devices, not in the account.")
+                Link("Contact Support", destination: AccountConfiguration.supportURL)
+                    .buttonStyle(SettingsLinkStyle())
+            }
+        }
+    }
+
+    private var yourData: some View {
+        let abilities = account.capabilities
+        return WorkspaceCard {
+            VStack(alignment: .leading, spacing: 12) {
+                InspectorHeader(
+                    eyebrow: "YOUR DATA",
+                    title: abilities.exportsData && abilities.deletesAccount ? "Export or delete"
+                        : abilities.exportsData ? "Export" : "Delete your account"
+                )
+                if abilities.exportsData {
+                    SettingsNote(abilities.deletesAccount
+                        ? "Export saves everything the account service holds about you as one file. Deleting removes it all, for good."
+                        : "Export saves everything the account service holds about you as one file.")
+                } else {
+                    SettingsNote("Deleting removes your account and everything the account service holds about you, for good. For a copy of what it holds, write to us.")
                 }
+                if account.isConfirmingDeletion {
+                    confirmDeletion
+                } else {
+                    WrappingRow(spacing: 9) {
+                        if abilities.exportsData {
+                            Button("Export My Data…", action: export)
+                                .buttonStyle(WorkspaceButtonStyle(kind: .secondary))
+                        } else {
+                            Link("Contact Support", destination: AccountConfiguration.supportURL)
+                                .buttonStyle(SettingsLinkStyle())
+                        }
+                        if abilities.deletesAccount {
+                            Button("Delete Account…") {
+                                if abilities.deletionAsksForPassword {
+                                    deletionPassword = ""
+                                    account.failure = nil
+                                    account.isConfirmingDeletion = true
+                                } else {
+                                    confirmsDeletion = true
+                                }
+                            }
+                            .buttonStyle(WorkspaceButtonStyle(kind: .destructive))
+                        }
+                    }
+                    .disabled(account.busy != nil)
+                }
+            }
+        }
+    }
+
+    /// For a service that asks for the password again: the password is the confirmation.
+    private var confirmDeletion: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CalloutView(callout: Callout(
+                .warning, "This cannot be undone",
+                "Your account, every sign-in, your device list and your purchase record are deleted from the account service now. Projects and plotter settings on your devices stay, and so does your App Store purchase."
+            ))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Password")
+                    .font(WS.font(11, .medium))
+                    .foregroundColor(WS.steel)
+                SecureField("", text: $deletionPassword)
+                    .textFieldStyle(.roundedBorder)
+                    .font(WS.font(13))
+                    .passwordEntry(new: false)
+                    .accessibilityLabel("Password")
+                    .onSubmit(delete)
+            }
+            WrappingRow(spacing: 9) {
+                Button("Delete Account", action: delete)
+                    .buttonStyle(WorkspaceButtonStyle(kind: .destructive))
+                    .disabled(account.busy != nil || deletionPassword.isEmpty)
+                Button("Cancel") {
+                    deletionPassword = ""
+                    account.failure = nil
+                    account.isConfirmingDeletion = false
+                }
+                .buttonStyle(WorkspaceButtonStyle(kind: .secondary))
                 .disabled(account.busy != nil)
             }
+        }
+    }
+
+    private func delete() {
+        guard !deletionPassword.isEmpty, account.busy == nil else { return }
+        let typed = deletionPassword
+        Task {
+            if await account.deleteAccount(password: typed) { deletionPassword = "" }
         }
     }
 

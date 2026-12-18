@@ -48,6 +48,10 @@ public enum AccountError: Error, Equatable, Sendable {
     case codeInvalid
     /// The code ran out, or was tried too often. Ask for a new one.
     case codeExpired
+    /// The email address and password do not go together.
+    case wrongPassword
+    /// The address has not been confirmed with the link that was emailed.
+    case emailNotConfirmed
     /// Asked too often. Wait before asking again.
     case rateLimited(retryAfter: Int?)
     /// The record does not exist, or is not this customer's.
@@ -74,6 +78,10 @@ public enum AccountError: Error, Equatable, Sendable {
             return "This device was signed out of your account. Your projects and plotter settings on this device are unchanged."
         case .codeInvalid:
             return "That code is not right. Check the email and try again."
+        case .wrongPassword:
+            return "That email address and password do not match. Check both and try again."
+        case .emailNotConfirmed:
+            return "Confirm your email address first: open the link we emailed you, then sign in."
         case .codeExpired:
             return "That code can no longer be used. Ask for a new one."
         case .rateLimited(let seconds):
@@ -183,6 +191,14 @@ public enum AccountAPI {
     }
 
     public static var signOut: AccountEndpoint { AccountEndpoint("POST", "/auth/sign-out") }
+
+    /// Whether this account can ask Penlift's AI now, and what it has used.
+    public static var aiAllowance: AccountEndpoint { AccountEndpoint("GET", "/me/ai") }
+
+    /// Asks Penlift's AI. The answer is an event stream, so the app opens this call itself.
+    public static func aiMessages(_ request: AIMessagesRequest) -> AccountEndpoint {
+        .json("POST", "/me/ai/messages", request)
+    }
 
     // MARK: The customer
 
@@ -347,6 +363,18 @@ public struct AccountAPIClient: Sendable {
     }
 
     /// For calls whose answer carries nothing.
+    /// The answer whatever its status, for a service whose errors are read another way.
+    public func answer(_ endpoint: AccountEndpoint, token: String? = nil) async throws -> AccountHTTPResponse {
+        let request = try request(endpoint, token: token)
+        do {
+            return try await transport.send(request)
+        } catch let error as AccountError {
+            throw error
+        } catch {
+            throw AccountError.offline
+        }
+    }
+
     public func perform(_ endpoint: AccountEndpoint, token: String? = nil) async throws {
         _ = try await data(endpoint, token: token)
     }

@@ -2,7 +2,7 @@ import Foundation
 
 /// One turn of the conversation with the model.
 public struct ClaudeTurn: Equatable, Sendable {
-    public enum Role: String, Sendable {
+    public enum Role: String, Codable, Sendable {
         case user
         case assistant
     }
