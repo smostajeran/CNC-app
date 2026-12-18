@@ -112,6 +112,42 @@ enum WorkspaceFixtures {
             model.runSeatsPenAtChanges = true
             return model
         },
+        // Penlift with no plotter: the simulated one, offline and part-way through a plot.
+        Fixture(name: "n1-simulated-connect", small: true) {
+            let model = base()
+            model.realPlotterSetup = model.machine
+            model.linkMedium = .simulated
+            model.machine = .simulatedBachin3CTA4
+            model.recomposePage()
+            return model
+        },
+        Fixture(name: "n2-simulated-plotting", small: true) {
+            let model = plotting(progress: 0.42)
+            model.linkMedium = .simulated
+            model.simulationSpeed = 4
+            // The sheet holds what the pen has drawn so far: a little less than the plan
+            // has sent, since the plotter reads ahead of its pen.
+            if let job = model.runPreviewJob {
+                var strokes: [[PlotPoint]] = []
+                var at: PlotPoint?
+                var open = false
+                for command in job.split(atFraction: 0.36).0.commands {
+                    switch command {
+                    case .move(let point):
+                        at = point
+                        open = false
+                    case .line(let point):
+                        if open { strokes[strokes.count - 1].append(point) } else { strokes.append([at ?? point, point]) }
+                        at = point
+                        open = true
+                    case .penChange:
+                        open = false
+                    }
+                }
+                model.simulatedInk = strokes
+            }
+            return model
+        },
         Fixture(name: "m06-in-progress", small: true) { plotting(progress: 0.42) },
         Fixture(name: "m07-paused") { paused() },
         Fixture(name: "m09-pen-change") {

@@ -259,6 +259,10 @@ extension AppModel {
 
     func perform(_ action: WorkspaceAction) {
         switch action {
+        case .useSimulatedPlotter:
+            useSimulatedPlotter()
+        case .useRealPlotter:
+            useRealPlotter()
         case .refreshCables:
             refreshPorts()
         case .connect:

@@ -22,7 +22,12 @@ public enum WorkspaceStage: Int, CaseIterable, Equatable, Sendable, Identifiable
 
     public func subtitle(over medium: LinkMedium) -> String {
         switch self {
-        case .connect: return medium == .usb ? "USB & motor power" : "Network & motor power"
+        case .connect:
+            switch medium {
+            case .usb: return "USB & motor power"
+            case .network: return "Network & motor power"
+            case .simulated: return "Simulated plotter"
+            }
         case .prepare: return "Artwork & paper"
         case .check: return "Preflight & frame"
         case .plot: return "Monitor plot"
@@ -50,6 +55,8 @@ public enum LinkMedium: String, Equatable, Sendable {
     case usb
     /// A serial bridge on the local network. Phones and tablets have no serial port of their own.
     case network
+    /// No plotter at all: the simulated one inside Penlift, for trying it without a plotter.
+    case simulated
 }
 
 /// The device Penlift runs on, as the copy names it.
@@ -221,6 +228,8 @@ public enum ResumeOffer: Equatable, Sendable {
 
 public enum WorkspaceAction: String, Equatable, Sendable {
     case refreshCables, connect, checkMachine, confirmMotorPower, unlock
+    /// Switch to the simulated plotter, and back to a real one.
+    case useSimulatedPlotter, useRealPlotter
     case openArtwork, checkMovement
     case chooseFile, replaceArtwork, removeArtwork, runPreflight, adjustPlacement, penSettings, backToPlacement
     case homeXY, setPaperOrigin

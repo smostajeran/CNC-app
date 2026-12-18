@@ -21,9 +21,11 @@ struct MoveView: View {
                 if !model.isConnected {
                     HelpCard(
                         title: "Connect first",
-                        message: model.linkMedium == .usb
-                            ? "Go back to Setup, choose the USB cable, and tap Connect."
-                            : "Go back to Connect, enter the bridge address, and tap Connect.",
+                        message: model.isSimulated
+                            ? "Go back to Connect and tap Connect."
+                            : (model.linkMedium == .usb
+                                ? "Go back to Setup, choose the USB cable, and tap Connect."
+                                : "Go back to Connect, enter the bridge address, and tap Connect."),
                         tone: .caution
                     )
                 } else if model.isAlarm {

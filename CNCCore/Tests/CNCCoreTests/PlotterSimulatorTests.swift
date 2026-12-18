@@ -196,6 +196,16 @@ final class PlotterSimulatorTests: XCTestCase {
         XCTAssertEqual(try state(sim), "Alarm")
     }
 
+    func testAnAlarmStopsTheHeadWhereItIs() throws {
+        let sim = try plotter()
+        try send(sim, "G1 X60 F3000")
+        sim.skip(0.3)
+        sim.putInAlarm()
+        sim.skip(5)
+        XCTAssertEqual(sim.headPosition.x, 15, accuracy: 1)
+        XCTAssertEqual(try state(sim), "Alarm")
+    }
+
     func testItReadsOnlyAsFarAheadAsItsPlannerHolds() throws {
         let sim = try plotter()
         for step in 1...60 { try send(sim, "G1 X\(step) F600") }

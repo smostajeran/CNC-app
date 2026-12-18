@@ -90,6 +90,14 @@ enum WorkspaceSnapshots {
         if !calibration.contains(where: { $0.hasPrefix("stop: ") }) { print("stop rehearsal passed") }
         if !calibration.contains(where: { $0.hasPrefix("pen: ") }) { print("pen seating rehearsal passed") }
 
+        // Penlift with no plotter: the app against its own simulated plotter.
+        let simulator = await SimulatorRehearsal.run()
+        for failure in simulator {
+            FileHandle.standardError.write(Data("Simulator rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if simulator.isEmpty { print("simulator rehearsal passed") }
+
         // The optional account: its rehearsal, then Settings in each of its states. Both
         // run against the reference service in memory; no keychain item is read.
         let account = await AccountRehearsal.run()
@@ -165,6 +173,7 @@ private struct SnapshotFrame: View {
                     .font(WS.font(15, .semibold))
                     .foregroundColor(WS.ink)
                 Spacer()
+                SimulatorMenu(model: model)
                 ConnectionChip(badge: chrome.connection)
                 WorkspaceEmergencyStop(enabled: chrome.emergencyStopEnabled) {}
             }

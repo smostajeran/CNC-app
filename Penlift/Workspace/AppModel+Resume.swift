@@ -155,6 +155,8 @@ extension AppModel {
         case .usb:
             refreshPorts()
             guard let selectedPort, ports.contains(where: { $0.path == selectedPort }) else { return }
+        case .simulated:
+            break
         }
         connect()
         // Trying again is not something the user asked for; a failed try is not an error.

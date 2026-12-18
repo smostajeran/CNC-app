@@ -198,7 +198,14 @@ public final class SimulatedPlotter: GRBLTransport, @unchecked Sendable {
     public func set(_ name: String, _ value: Double) { locked { _settings[name] = value } }
     /// Sets the stored work offset (G54), as other software may have left it.
     public func setWorkOffset(_ value: SIMD3<Double>) { locked { offset = value; wcoCounter = 0 } }
-    public func putInAlarm() { locked { state = .alarm } }
+    public func putInAlarm() {
+        locked {
+            // A head that was travelling stops where it is.
+            settle(at: motionClock())
+            heldAt = nil
+            state = .alarm
+        }
+    }
 
     /// Holds the plotter as a feed hold would.
     public func hold() { locked { feedHold() } }
