@@ -184,6 +184,13 @@ final class AppModel: ObservableObject {
     let generate = GenerateSession()
     /// Words to write out by hand: pasted, from a link or from a PDF.
     let write = WriteSession()
+    /// What a tap on a form does, the words waiting to be placed, and the form's own file.
+    @Published var formTool: FormTool = .write
+    @Published var formWords = ""
+    @Published var formNotice: String?
+    /// The PDF the form came from, kept while Penlift is open so its other pages can be shown
+    /// and a filled copy saved. It is not stored in the project.
+    var formSource: Data?
     /// The optional Penlift account, shown in Settings. Nothing that plots depends on it.
     let account = AccountModel()
     /// Settings is open as a sheet (iPhone and iPad; the Mac has a window for it).

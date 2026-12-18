@@ -374,6 +374,36 @@ enum WorkspaceFixtures {
                 session.show(WriteSession.needsClaude)
             }
         },
+        Fixture(name: "f1-form-choose") {
+            formStudio { _ in }
+        },
+        Fixture(name: "f2-form-filling") {
+            formStudio { model in
+                model.formOpen(pdf: FormSample.pdf(), name: FormSample.name)
+                guard let fields = model.page.form?.fields, fields.count == 3 else { return }
+                model.formFill(fields[0], with: "Sasan Mostajeran")
+                model.formFill(fields[1], with: "Mornings suit me best, and I can bring my own pens.")
+                model.formMark(fields[2], true)
+                model.formWords = "18 December"
+                model.studioSelect(nil)
+            }
+        },
+        Fixture(name: "f4-form-on-the-bed") {
+            let model = formStudio { model in
+                model.formOpen(pdf: FormSample.pdf(), name: FormSample.name)
+                guard let fields = model.page.form?.fields, fields.count == 3 else { return }
+                model.formFill(fields[0], with: "Sasan Mostajeran")
+                model.formMark(fields[2], true)
+            }
+            model.useStudioDesign()
+            return model
+        },
+        Fixture(name: "f3-form-picture") {
+            formStudio { model in
+                model.formOpen(picture: FormSample.picture(width: 500, height: 707), name: "Scan of a form")
+                model.formTool = .tick
+            }
+        },
         Fixture(name: "s06-studio-paper") {
             let model = studioDesign("place-card")
             model.studioShow(.page)
@@ -413,6 +443,14 @@ enum WorkspaceFixtures {
         model.openStudio(.generate)
         model.generate.use(store: MemoryKeyStore(key: key), transport: ScriptedTransport(), account: account)
         arrange(model, model.generate)
+        return model
+    }
+
+    /// The design studio on its Form panel.
+    static func formStudio(_ arrange: (AppModel) -> Void) -> AppModel {
+        let model = connected(base())
+        model.openStudio(.form)
+        arrange(model)
         return model
     }
 

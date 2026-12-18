@@ -6,7 +6,7 @@ import Foundation
 
 /// The design studio's panels.
 enum StudioPanel: String, CaseIterable, Identifiable {
-    case templates, generate, write, text, graphics, draw, picture, page
+    case templates, generate, write, form, text, graphics, draw, picture, page
 
     var id: String { rawValue }
 
@@ -15,6 +15,7 @@ enum StudioPanel: String, CaseIterable, Identifiable {
         case .templates: return "Templates"
         case .generate: return "Generate"
         case .write: return "Write"
+        case .form: return "Form"
         case .text: return "Text"
         case .graphics: return "Graphics"
         case .draw: return "Draw"
@@ -28,6 +29,7 @@ enum StudioPanel: String, CaseIterable, Identifiable {
         case .templates: return "rectangle.3.group"
         case .generate: return "sparkles"
         case .write: return "pencil.line"
+        case .form: return "doc.text"
         case .text: return "textformat"
         case .graphics: return "star"
         case .draw: return "scribble"
@@ -67,7 +69,7 @@ extension AppModel {
             }
     }
 
-    private var studioEditable: Bool {
+    var studioEditable: Bool {
         Workspace.lockedStage(workspaceInputs) == nil
     }
 
@@ -171,7 +173,7 @@ extension AppModel {
 
     // MARK: - Adding
 
-    private func studioInsert(_ element: PageElement) {
+    func studioInsert(_ element: PageElement) {
         guard studioEditable else { return }
         studioFlush()
         checkpointDocument()
@@ -182,7 +184,7 @@ extension AppModel {
     }
 
     /// A G-code file plots at its own coordinates and cannot share a page with a design.
-    private func studioReplaceFileArtwork() {
+    func studioReplaceFileArtwork() {
         guard fileArtwork != nil else { return }
         fileArtwork = nil
         jobURL = nil

@@ -22,6 +22,8 @@ struct BedPreviewContent {
     var originTarget: PlotPoint?
     /// The pen for each part of `path`, in plotting order. Empty when pens are not known.
     var pens: [PenPreset] = []
+    /// A printed form the plot is written on, shown as it lies on the bed.
+    var form: PageForm?
     /// What a simulated pen has drawn on the sheet. Empty with a real plotter.
     var ink: [[PlotPoint]] = []
 }
@@ -231,6 +233,24 @@ struct BedPreview: View {
     private func drawSheet(_ sheet: CGRect, in context: inout GraphicsContext) {
         let paper = Path(roundedRect: sheet, cornerRadius: 2)
         context.fill(paper, with: .color(.white))
+        if let form = content.form, let picture = FormPicture.image(for: form.image), content.sheet.widthMm > 0 {
+            // The form as it lies: a portrait one is turned, its top edge at the sheet's left.
+            let scale = sheet.width / CGFloat(content.sheet.widthMm)
+            let size = CGSize(width: CGFloat(form.widthMm) * scale, height: CGFloat(form.heightMm) * scale)
+            var lying = context
+            lying.clip(to: paper)
+            lying.opacity = 0.6
+            if form.turned {
+                lying.translateBy(x: sheet.minX, y: sheet.maxY)
+                lying.rotate(by: .radians(-.pi / 2))
+                lying.draw(Image(decorative: picture, scale: 1), in: CGRect(origin: .zero, size: size))
+            } else {
+                lying.draw(
+                    Image(decorative: picture, scale: 1),
+                    in: CGRect(origin: CGPoint(x: sheet.minX, y: sheet.maxY - size.height), size: size)
+                )
+            }
+        }
 
         var grid = Path()
         let columns = max(Int((content.sheet.widthMm / 25).rounded()), 1)

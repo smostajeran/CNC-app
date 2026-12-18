@@ -904,6 +904,7 @@ extension AppModel {
         )
         content.path = artworkPreview
         content.ink = isSimulated ? simulatedInk : []
+        content.form = isGCodeArtwork ? nil : page.form
         content.pens = isGCodeArtwork ? [] : plotLayers.map(\.pen)
         content.drawBounds = artworkDrawBounds
         if case .outsideSheet(let edges) = artworkFit {
