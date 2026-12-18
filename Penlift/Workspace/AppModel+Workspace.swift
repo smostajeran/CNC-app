@@ -146,6 +146,11 @@ extension AppModel {
         inputs.run = run
         inputs.pauseLabel = pauseLabel
         inputs.resume = resumeOffer
+        inputs.penSeat = penSeatPhase
+        inputs.penSeatingInUse = requiresPenSeating
+        inputs.penSeatNote = penSeating.note
+        inputs.seatingKnife = seatingKnife
+        inputs.pauseSeatsPen = runSeatsPenAtChanges
         return inputs
     }
 
@@ -291,6 +296,20 @@ extension AppModel {
             stopRun()
         case .startPlot:
             startPlot()
+        case .alignPen:
+            alignPen()
+        case .penAlreadySeated:
+            penAlreadySeated()
+        case .penIsSeated:
+            penIsSeated()
+        case .cancelPenSeating:
+            cancelPenSeating()
+        case .markTooFaint:
+            judgeSeatMark(.tooFaint)
+        case .markTooHeavy:
+            judgeSeatMark(.tooHeavy)
+        case .markLooksGood:
+            judgeSeatMark(.good)
         case .goToConnect:
             select(stage: .connect)
         case .requestStop:
@@ -736,6 +755,9 @@ extension AppModel {
             self.frameSignatureInFlight = nil
             self.runParse = parse
             self.runPreviewJob = parse.plotJob.simplified()
+            // A composed page waits at each pen change with the lift at the seating
+            // height; a G-code file leaves the pen wherever its own lines put it.
+            self.runSeatsPenAtChanges = self.pageHasVisiblePlotContent
             self.runGCode = gcode
             self.runLineCount = self.runner.streamer.lines.count
             self.beginRun(.plot, estimatedTotal: parse.estimatedSeconds > 1 ? parse.estimatedSeconds : nil,

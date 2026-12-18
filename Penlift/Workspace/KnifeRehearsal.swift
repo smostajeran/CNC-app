@@ -21,6 +21,7 @@ enum KnifeRehearsal {
         }
 
         let model = AppModel(workStore: nil)
+        model.requiresPenSeating = false
         model.machine = .ta4
         guard model.importArtwork(text: frameSVG, name: "Frame.svg", isSVG: true, url: nil),
               let layer = model.activePenLayer?.id else {

@@ -255,6 +255,18 @@ public final class CommandCoordinator: @unchecked Sendable {
         try client.drawRulerLines(machine: machine, length: length)
     }
 
+    /// Lowers the lift slowly over a place on the sheet and leaves it there for a pen to be seated.
+    public func holdPenForSeating(machine: MachineProfile, x: Double, y: Double, z: Double) throws {
+        try requireManual()
+        try client.holdPenForSeating(machine: machine, x: x, y: y, z: z)
+    }
+
+    /// Draws the short test mark of a pen that was just seated, and raises the pen.
+    public func drawSeatMark(machine: MachineProfile, from: SIMD2<Double>, to: SIMD2<Double>, z: Double) throws {
+        try requireManual()
+        try client.drawSeatMark(machine: machine, from: from, to: to, z: z)
+    }
+
     /// Moves the raised pen once around the edge of the saved bed size.
     public func traceBedEdge(machine: MachineProfile) throws {
         try requireManual()

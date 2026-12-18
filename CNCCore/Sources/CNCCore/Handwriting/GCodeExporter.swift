@@ -40,7 +40,7 @@ public enum GCodeExporter {
             if mp.penDown {
                 if !penDown {
                     lines.append("G0 X\(fmt(mp.x)) Y\(fmt(mp.y))")
-                    lines.append("G1 Z\(fmt(z)) F\(fmt(feed))")
+                    lines.append(contentsOf: profile.penLanding(to: z, drawFeed: feed))
                     penDown = true
                     lastPressure = pressure
                     continue

@@ -10,6 +10,8 @@ public enum Workspace {
     /// While a run owns the machine the workspace stays on the stage that controls it.
     public static func lockedStage(_ inputs: WorkspaceInputs) -> WorkspaceStage? {
         if inputs.preparingStream { return .check }
+        // The lift is down with a pen being seated: nothing else may move the plotter.
+        if inputs.penSeat.isActive, !(inputs.run?.isActive ?? false) { return .check }
         guard let run = inputs.run, run.isActive else { return nil }
         return run.kind == .frame ? .check : .plot
     }
@@ -517,7 +519,7 @@ public enum Workspace {
     // MARK: Check
 
     /// Framing moves the carriage, so it needs a ready machine and artwork that fits.
-    public static func canFrame(_ inputs: WorkspaceInputs) -> Bool {
+    private static func canMoveForJob(_ inputs: WorkspaceInputs) -> Bool {
         !inputs.preparingStream && inputs.artwork != nil
             && inputs.fit.allowsFraming
             && inputs.jobIssues.isEmpty
@@ -525,9 +527,21 @@ public enum Workspace {
             && !(inputs.run?.isActive ?? false)
     }
 
-    /// Start additionally needs the pen-raised frame pass to have finished for this exact job.
+    /// The frame pass runs with the pen raised, so not while the lift holds a pen down.
+    public static func canFrame(_ inputs: WorkspaceInputs) -> Bool {
+        canMoveForJob(inputs) && !inputs.penSeat.isActive
+    }
+
+    /// A pen that is seated can be aligned again: one swapped by hand for another of the
+    /// same kind looks the same to the app.
+    public static func canAlignPen(_ inputs: WorkspaceInputs) -> Bool {
+        canMoveForJob(inputs) && !inputs.penSeat.isActive
+    }
+
+    /// Start additionally needs the pen seated at its drawing height, and the pen-raised
+    /// frame pass to have finished for this exact job.
     public static func canStart(_ inputs: WorkspaceInputs) -> Bool {
-        canFrame(inputs) && inputs.framed
+        canFrame(inputs) && inputs.framed && inputs.penSeat == .seated
     }
 
     private struct MachineBlocker {
@@ -672,7 +686,7 @@ public enum Workspace {
         let machineRow = blocker?.row
             ?? .done("Connection and power", "TA-4 connected. Motor power confirmed.")
         var pathRow = ChecklistRow.done("Path within bed", "The drawing fits the selected paper and bed.")
-        let penRow = ChecklistRow.done("Pen and layer", penSummary(artwork))
+        var penRow = ChecklistRow.done("Pen and layer", penSummary(artwork))
         var frameRow = ChecklistRow("4", .warning, "Frame pass", "Frame the path with the pen raised.")
 
         var screen = WorkspaceScreen(
@@ -817,6 +831,8 @@ public enum Workspace {
                     [BarButton(.stopFramePass, "Stop frame pass", role: .destructive)]
                 )
             }
+        } else if inputs.penSeat != .seated {
+            penRow = seatPen(inputs, on: &screen)
         } else if inputs.framed {
             frameRow = .done("Frame pass", "Frame path was traced with the pen raised.")
             screen.id = "check.ready"
@@ -842,6 +858,16 @@ public enum Workspace {
             screen.callout = Callout(.warning, "Frame pass did not finish", note)
         }
 
+        // With the pen seated and the job waiting for its frame pass or its start, the
+        // pen can be aligned again.
+        if inputs.penSeatingInUse, inputs.penSeat == .seated,
+           screen.id == "check.frameRequired" || screen.id == "check.ready" {
+            let tool = inputs.seatingKnife ? "knife" : "pen"
+            penRow.detail += " Seated at its drawing height."
+            let at = screen.bar.buttons.firstIndex { $0.action == .framePlotArea } ?? 0
+            screen.bar.buttons.insert(BarButton(.alignPen, "Realign \(tool)"), at: at)
+        }
+
         screen.checklist = [machineRow, pathRow, penRow, frameRow]
 
         // The button states never depend on which branch built the bar.
@@ -850,11 +876,100 @@ public enum Workspace {
             switch button.action {
             case .framePlotArea: button.enabled = canFrame(inputs)
             case .startPlot: button.enabled = canStart(inputs)
+            case .alignPen: button.enabled = canAlignPen(inputs)
+            case .penAlreadySeated: button.enabled = canAlignPen(inputs) && inputs.penSeat == .needed
             default: break
             }
             return button
         }
         return screen
+    }
+
+    /// The Check screen while the pen in the clamp is not seated at its drawing height.
+    /// Returns the checklist's pen row.
+    private static func seatPen(_ inputs: WorkspaceInputs, on screen: inout WorkspaceScreen) -> ChecklistRow {
+        let tool = inputs.seatingKnife ? "knife" : "pen"
+        let tip = inputs.seatingKnife ? "blade" : "tip"
+        let sheet = inputs.seatingKnife ? "material" : "paper"
+        screen.legend = [LegendItem("Pen path", .penPath)]
+        screen.preview = .path
+        screen.callout = nil
+        switch inputs.penSeat {
+        case .needed, .seated:
+            screen.id = "check.alignPen"
+            screen.title = "Align the \(tool)"
+            screen.subtitle = "Preflight passed. Seat the \(tool) at its drawing height before the frame pass."
+            screen.badge = Badge("\(tool.capitalized) not aligned", .warning)
+            screen.callout = Callout(
+                .warning,
+                "Before the lift comes down",
+                "Loosen the clamp so the \(tool) can slide up, or take the \(tool) out. The lift lowers by a fixed "
+                    + "distance: a \(tool) clamped while it was raised is driven into the \(sheet) by that distance."
+            )
+            screen.bar = ActionBar(
+                "\(tool.capitalized) alignment required",
+                "Loosen the clamp first. The head then moves to the corner of the sheet and the lift comes down.",
+                [
+                    BarButton(.penAlreadySeated, "Already seated"),
+                    BarButton(.alignPen, "Align \(tool)", role: .primary),
+                ]
+            )
+            return ChecklistRow("3", .warning, "\(tool.capitalized) height", "Not set for the \(tool) in the clamp.")
+        case .lowering:
+            screen.id = "check.penLowering"
+            screen.title = "Lowering the lift"
+            screen.subtitle = "The head is moving to the corner of the sheet and the lift is coming down slowly. "
+                + "Keep clear of the carriage."
+            screen.badge = Badge("Aligning", .info)
+            screen.bar = ActionBar("Lift moving", "Use Emergency Stop if anything is in the way.", [])
+            return ChecklistRow("3", .info, "\(tool.capitalized) height", "Lowering to the seating height.")
+        case .holding:
+            screen.id = "check.seatPen"
+            screen.title = "Seat the \(tool)"
+            screen.subtitle = "The lift is holding at the height where this \(tool) touches the \(sheet)."
+            screen.badge = Badge("Seat the \(tool)", .warning)
+            let how = "Loosen the clamp, let the \(tip) rest on the \(sheet) under its own weight, then tighten "
+                + "the clamp. Do not press down."
+            screen.callout = Callout(.info, "At the plotter", [inputs.penSeatNote, how].compactMap { $0 }.joined(separator: " "))
+            screen.bar = ActionBar(
+                "Lift holding at the seating height",
+                "The \(tool) is raised again when you continue or cancel.",
+                [
+                    BarButton(.cancelPenSeating, "Cancel"),
+                    BarButton(.penIsSeated, "\(tool.capitalized) is seated", role: .primary),
+                ]
+            )
+            return ChecklistRow("3", .warning, "\(tool.capitalized) height", "Waiting for the \(tool) to be seated.")
+        case .marking:
+            screen.id = "check.penMarking"
+            screen.title = "Drawing a test mark"
+            screen.subtitle = "A 5 mm line is being drawn beside where the pen was seated. Keep clear of the carriage."
+            screen.badge = Badge("Aligning", .info)
+            screen.bar = ActionBar("Test mark", "The pen is raised again when the mark is drawn.", [])
+            return ChecklistRow("3", .info, "Pen height", "Drawing a test mark.")
+        case .judging:
+            screen.id = "check.judgeMark"
+            screen.title = "Check the test mark"
+            screen.subtitle = "A 5 mm line was drawn in the corner of the sheet, beside where the pen was seated. "
+                + "The pen is raised."
+            screen.badge = Badge("Check the mark", .warning)
+            screen.callout = Callout(
+                .info,
+                "What to look for",
+                "A solid, even line means the height is right. Too faint lowers the pen by 0.1 mm and draws another "
+                    + "mark; too heavy raises it. No mark at all counts as too faint."
+            )
+            screen.bar = ActionBar(
+                "How does the mark look?",
+                "Too faint and too heavy each draw another mark.",
+                [
+                    BarButton(.markTooFaint, "Too faint"),
+                    BarButton(.markTooHeavy, "Too heavy"),
+                    BarButton(.markLooksGood, "Looks good", role: .primary),
+                ]
+            )
+            return ChecklistRow("3", .warning, "Pen height", "Waiting for the test mark to be judged.")
+        }
     }
 
     private static func unfinishedFrameNote(_ phase: RunPhase) -> String? {
@@ -992,11 +1107,18 @@ public enum Workspace {
                 screen.title = "Load \(pen)"
                 screen.subtitle = "The plot is waiting for this pen. Fit it, then continue the plot."
                 screen.badge = Badge("Pen change", .warning)
-                screen.callout = Callout(
-                    .warning,
-                    "Plot is waiting for \(pen)",
-                    "Keep the sheet in place. Continue only when the new pen is secure and the plot area is clear."
-                )
+                screen.callout = inputs.pauseSeatsPen
+                    ? Callout(
+                        .warning,
+                        "Seat the new pen",
+                        "The lift is holding at the seating height over the corner of the sheet. Swap the pen, let "
+                            + "its tip rest on the paper, tighten the clamp, then continue."
+                    )
+                    : Callout(
+                        .warning,
+                        "Plot is waiting for \(pen)",
+                        "Keep the sheet in place. Continue only when the new pen is secure and the plot area is clear."
+                    )
                 panel.rows = [InfoRow("Pen to load", pen)] + pausedRows
             } else if label.lowercased().hasPrefix("pause ") {
                 screen.title = "Paused \(label.dropFirst("pause ".count))"

@@ -126,7 +126,7 @@ public enum SVGToGCode {
                 let feed = p.feedMmMin ?? profile.drawFeed
                 if !penDown {
                     let z = profile.z(forPressure: pressure ?? 0.5)
-                    lines.append("G1 Z\(fmt(z)) F\(fmt(feed))")
+                    lines.append(contentsOf: profile.penLanding(to: z, drawFeed: feed))
                     penDown = true
                     lastPressure = pressure ?? 0.5
                     lines.append("G1 X\(fmt(p.x)) Y\(fmt(p.y)) F\(fmt(feed))")

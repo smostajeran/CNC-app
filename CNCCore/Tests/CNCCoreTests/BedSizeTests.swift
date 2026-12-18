@@ -387,13 +387,14 @@ final class BedSizeTests: XCTestCase {
 
         try client.drawRulerLines(machine: machine, length: 100)
         let lines = Array(grbl.lines[sent...]).filter { $0.hasPrefix("$J=") }
-        XCTAssertEqual(lines.count, 6)
+        XCTAssertEqual(lines.count, 7)
         XCTAssertTrue(lines[0].contains("Z5.000"), "pen up first")
         XCTAssertTrue(lines[1].contains("G90") && lines[1].contains("X10.000 Y10.000"))
-        XCTAssertTrue(lines[2].contains("Z0.000"), "pen down")
-        XCTAssertTrue(lines[3].contains("G91") && lines[3].contains("X100.000"))
-        XCTAssertTrue(lines[4].contains("G91") && lines[4].contains("Y100.000"))
-        XCTAssertTrue(lines[5].contains("Z5.000"), "pen up at the end")
+        XCTAssertTrue(lines[2].contains("Z1.250"), "pen down fast to a millimetre above")
+        XCTAssertTrue(lines[3].contains("Z0.250") && lines[3].contains("F300.000"), "then slowly")
+        XCTAssertTrue(lines[4].contains("G91") && lines[4].contains("X100.000"))
+        XCTAssertTrue(lines[5].contains("G91") && lines[5].contains("Y100.000"))
+        XCTAssertTrue(lines[6].contains("Z5.000"), "pen up at the end")
 
         let work = grbl.machinePosition - grbl.workOffset
         XCTAssertEqual(work.x, 110, accuracy: 0.001)

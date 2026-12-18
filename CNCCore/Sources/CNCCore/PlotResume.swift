@@ -56,10 +56,22 @@ public struct PlotResumePoint: Equatable, Sendable {
             )
         }
 
+        // A move of the pen lift alone, as before and after a pen is seated at a pen change.
+        func liftOnly(_ segment: GCodeSegment) -> Bool {
+            let words = segment.raw.uppercased()
+            return segment.kind != .penChange && !words.contains("X") && !words.contains("Y")
+        }
         // The plotter is waiting at a pen change, or was about to be sent one.
         if pauses.contains(confirmed) {
-            guard let next = parse.segments.first(where: { $0.lineIndex > confirmed && $0.kind != .penChange }),
+            guard let next = parse.segments.first(where: { $0.lineIndex > confirmed && !liftOnly($0) }),
                   travel(next) else { return nil }
+            // A pen change that waits with the lift at the seating height got there by a
+            // travel move to the sheet's margin: starting again from that move brings the
+            // lift down again, so the pen can still be seated.
+            let before = parse.segments.last { $0.lineIndex < confirmed && !liftOnly($0) }
+            if let before, travel(before) {
+                return point(at: before.lineIndex, isPause: true)
+            }
             return point(at: confirmed, isPause: true)
         }
         for segment in parse.segments.reversed() where segment.lineIndex <= min(confirmed, lastLine) {

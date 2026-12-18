@@ -89,6 +89,29 @@ enum WorkspaceFixtures {
             model.frameGate.framePassCompleted(for: model.plotSignature)
             return model
         },
+        Fixture(name: "k1-align-pen", small: true) { seatingPen { _ in } },
+        Fixture(name: "k2-seat-pen") {
+            seatingPen {
+                $0.begin()
+                $0.lowered()
+            }
+        },
+        Fixture(name: "k3-judge-mark", small: true) {
+            seatingPen {
+                $0.begin()
+                $0.lowered()
+                _ = $0.confirmSeated(ticksAvailable: PenSeatSpot.maxTicks)
+                $0.marked()
+            }
+        },
+        Fixture(name: "k4-pen-change-seat") {
+            let model = plotting(progress: 0.42)
+            mutateRun(model) { $0.streamerReported(.waitingForPenChange, progress: 0.42, now: AppModel.now()) }
+            model.status.state = "Hold:0"
+            model.pauseLabel = "Fineliner 0.3 mm, blue"
+            model.runSeatsPenAtChanges = true
+            return model
+        },
         Fixture(name: "m06-in-progress", small: true) { plotting(progress: 0.42) },
         Fixture(name: "m07-paused") { paused() },
         Fixture(name: "m09-pen-change") {
@@ -351,6 +374,8 @@ enum WorkspaceFixtures {
     private static func base() -> AppModel {
         // No work store: a fixture never autosaves over, reopens or remembers real projects.
         let model = AppModel(workStore: nil)
+        // Screens that are about the pen's height switch this back on.
+        model.requiresPenSeating = false
         model.machine = .ta4
         // The fixture plotter homes every axis to its low end and makes that corner
         // machine zero, so its machine positions are bed millimetres.
@@ -488,6 +513,17 @@ enum WorkspaceFixtures {
         studio.studioUndo()
         check(!studio.page.elements.isEmpty, "Undo did not bring the cleared design back")
         return failures
+    }
+
+    /// Preflight passed and the pen in the clamp is somewhere on the way to being seated.
+    private static func seatingPen(_ steps: (inout PenSeating) -> Void) -> AppModel {
+        let model = readyToFrame()
+        model.requiresPenSeating = true
+        var seating = PenSeating()
+        steps(&seating)
+        model.penSeating = seating
+        model.penSeatedKey = model.penSeatKey
+        return model
     }
 
     private static func readyToFrame() -> AppModel {

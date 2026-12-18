@@ -183,8 +183,18 @@ public struct WorkspaceInputs: Equatable, Sendable {
     public var framed = false
     public var paperOriginConfirmed = false
     public var run: PlotRun?
+    /// Where seating the pen in the clamp stands. A plot does not start until it is seated.
+    public var penSeat: PenSeating.Phase = .seated
+    /// Why the pen is being seated a second time.
+    public var penSeatNote: String?
+    /// Pens are seated before a plot here, so a seated one can be aligned again.
+    public var penSeatingInUse = false
+    /// The tool being seated is a knife: the words change, and no test mark is cut.
+    public var seatingKnife = false
     /// The label of the pause the job is waiting at: the pen to load, or a plain pause.
     public var pauseLabel: String?
+    /// At a pen change the lift waits at the seating height in the sheet's margin.
+    public var pauseSeatsPen = false
     /// What can be done about a plot that lost its link. Nil when nothing can: a frame
     /// pass, or a job that cannot be picked up part-way.
     public var resume: ResumeOffer?
@@ -215,6 +225,8 @@ public enum WorkspaceAction: String, Equatable, Sendable {
     case chooseFile, replaceArtwork, removeArtwork, runPreflight, adjustPlacement, penSettings, backToPlacement
     case homeXY, setPaperOrigin
     case chooseArtwork, backToArtwork, framePlotArea, stopFramePass, startPlot
+    case alignPen, penAlreadySeated, penIsSeated, cancelPenSeating
+    case markTooFaint, markTooHeavy, markLooksGood
     case goToConnect, openMoveCalibrate
     case requestStop, holdPlot, resumePlot, retryStop
     case returnToPreflight, checkConnection, prepareAnotherPlot, goToCheck

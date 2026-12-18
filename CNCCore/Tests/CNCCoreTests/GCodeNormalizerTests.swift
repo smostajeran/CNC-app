@@ -50,7 +50,9 @@ final class GCodeNormalizerTests: XCTestCase {
 
         XCTAssertEqual(result.substitutions, 1)
         XCTAssertTrue(parsed.blocking.isEmpty)
-        XCTAssertEqual(parsed.segments.first { $0.kind == .feed }?.feed, MachineProfile.ta4.drawFeed)
+        // The pen lands slowly, then the drawing feed is put back for moves that name none.
+        XCTAssertEqual(parsed.segments.first { $0.kind == .feed }?.feed, MachineProfile.landingFeed)
+        XCTAssertTrue(result.text.contains("G1 Z0.000 F300.000\nG1 Z0.000 F1500.000"), result.text)
         XCTAssertEqual(parsed.segments.last?.feed, 420)
     }
 

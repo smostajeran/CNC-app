@@ -14,6 +14,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 - [Projects: saving, opening and autosave](docs/projects.md)
 - [Cutting with a knife](docs/knife-cutting.md)
 - [Resuming a plot after the connection drops](docs/plot-resume.md)
+- [Aligning the pen before a plot](docs/pen-alignment.md)
 - [Accounts: API contract](docs/account/api-v1.md), [backend handover](docs/account/handover.md) and [privacy drafts](docs/account/privacy.md)
 
 ## Project layout
@@ -127,7 +128,7 @@ One window, four stages in the sidebar, and the same toolbar on every screen: co
 |---|---|
 | **Connect** | USB, 12 V motor power and the controller are confirmed separately. A USB connection alone never counts as motor power. |
 | **Prepare** | Create a design in the design studio, open or drop an SVG / G-code file, paste, sketch, or build a page. Place the artwork on the sheet, set the paper origin on the bed, review pen layers. |
-| **Check** | Preflight. **Frame plot area** is refused until the artwork fits the sheet and the plotter is ready; **Start plot** unlocks only after a pen-raised frame pass has finished for this exact job. |
+| **Check** | Preflight. **Frame plot area** is refused until the artwork fits the sheet and the plotter is ready; **Align pen** seats the pen at its drawing height, with its tip resting on the paper, and draws a test mark; **Start plot** unlocks only after that and after a pen-raised frame pass has finished for this exact job. |
 | **Plot** | Progress from acknowledged lines. **Pause plot** pauses, **Stop plot…** pauses and asks before ending the plot, then raises the pen once the plotter has acknowledged, **Emergency Stop** halts and resets the controller at once. |
 
 With artwork loaded, the Prepare bar offers **Remove** (take the artwork off the page and choose again; a notice offers **Undo**), **Replace…** (open another file) and **Run preflight**. Removing artwork keeps the paper size, pen settings and paper origin, and is refused while a job is running.

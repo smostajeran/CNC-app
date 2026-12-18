@@ -1,84 +1,169 @@
 import XCTest
 @testable import CNCCore
 
-/// Pen heights on a plotter whose pen is up when it is switched on, as on the Bachin 3C
-/// TA4. Its pen lift has no switch, so the height it has at switch-on is machine Z 0, and
-/// its soft limits let it go down from there but never up. Penlift then keeps the
-/// plotter's work offset (G54 Z) at minus the pen-up height: pen up is the switch-on
-/// height and pen down is below it.
+/// The pen is seated with its tip resting on the paper at one height, and every drawing
+/// height is counted from there: never above it, and at most half a millimetre below.
 final class PenHeightTests: XCTestCase {
-    private func connect(_ grbl: SimulatedPlotter) throws -> GRBLClient {
-        let client = GRBLClient(transport: grbl)
-        try client.connect(path: PlotterEndpoint.scheme + "fake:23", baudRate: 115_200)
-        return client
+    private func lines(_ gcode: String) -> [String] {
+        gcode.split(separator: "\n").map(String.init)
     }
 
-    func testOlderProfilesCountPenHeightsUpFromSwitchOn() throws {
-        let older = Data(#"{"name":"TA-4","travelX":390,"travelY":200}"#.utf8)
-        let profile = try JSONDecoder().decode(MachineProfile.self, from: older)
-        XCTAssertFalse(profile.penUpAtPowerOn)
-        XCTAssertNil(profile.penWorkOffsetZ, "Penlift leaves the plotter's Z offset alone")
+    // MARK: Heights
 
-        var upAtPowerOn = MachineProfile.ta4
-        upAtPowerOn.penUpAtPowerOn = true
-        XCTAssertEqual(upAtPowerOn.penWorkOffsetZ, -upAtPowerOn.penUpZ)
-        let data = try JSONEncoder().encode(upAtPowerOn)
-        XCTAssertTrue(try JSONDecoder().decode(MachineProfile.self, from: data).penUpAtPowerOn)
+    func testThePenIsSeatedHalfAMillimetreAboveItsLowestDrawingHeight() {
+        XCTAssertEqual(MachineProfile.ta4.penSeatZ, 0.5, accuracy: 1e-9)
+        var raised = MachineProfile.ta4
+        raised.penDownZ = 2
+        XCTAssertEqual(raised.penSeatZ, 2.5, accuracy: 1e-9)
     }
 
-    /// Soft limits on, Z allowed only below switch-on, and a work offset left over from
-    /// other software (+42.73 mm). Pen up must land on the switch-on height.
-    func testPenUpIsTheSwitchOnHeightAndPenDownIsBelowIt() throws {
-        let grbl = SimulatedPlotter()
-        grbl.moveSeconds = 0.05
-        grbl.set("$20", 1)
-        grbl.set("$132", 50)
-        grbl.setWorkOffset(SIMD3(0, 0, 42.73))
-        let client = try connect(grbl)
-        defer { client.disconnect() }
+    func testNoPressureDrawsAtTheSeatedHeightAndFullPressureHalfAMillimetreBelow() {
+        let profile = MachineProfile.ta4
+        XCTAssertEqual(profile.z(forPressure: 0), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(profile.z(forPressure: 1), 0, accuracy: 1e-9)
+        XCTAssertEqual(profile.z(forPressure: PenPreset.fineliner.pressure), 0.275, accuracy: 1e-9)
+    }
 
-        var machine = MachineProfile.ta4
-        machine.penUpAtPowerOn = true
-        client.penWorkOffsetZ = machine.penWorkOffsetZ
-
-        try client.liftPen(machine)
-        XCTAssertEqual(grbl.workOffset.z, -machine.penUpZ, accuracy: 0.001)
-        XCTAssertEqual(grbl.machinePosition.z, 0, accuracy: 0.001, "pen up is the switch-on height")
-
-        try client.penDown(machine)
-        let deadline = Date().addingTimeInterval(3)
-        while abs(grbl.machinePosition.z - (machine.penDownZ - machine.penUpZ)) > 0.001, Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
+    func testNoPenSettingLiftsThePenOffThePaper() throws {
+        // A profile saved by an earlier version carries a light height 1.5 mm up.
+        let saved = #"{"penUpZ":5,"penDownZ":0,"pressureMinZ":1.5,"pressureMaxZ":0}"#
+        let profile = try JSONDecoder().decode(MachineProfile.self, from: Data(saved.utf8))
+        for pen in PenPreset.library {
+            XCTAssertLessThanOrEqual(profile.z(forPressure: pen.pressure), profile.penSeatZ, pen.name)
+            XCTAssertGreaterThanOrEqual(profile.z(forPressure: pen.pressure), profile.penDownZ, pen.name)
         }
-        XCTAssertEqual(grbl.machinePosition.z, machine.penDownZ - machine.penUpZ, accuracy: 0.001)
     }
 
-    /// The offset is checked once per connection, and written only when it differs.
-    func testTheOffsetIsWrittenOnlyWhenItDiffers() throws {
-        let grbl = SimulatedPlotter()
-        grbl.moveSeconds = 0.05
-        grbl.setWorkOffset(SIMD3(0, 0, -5))
-        let client = try connect(grbl)
-        defer { client.disconnect() }
-        var machine = MachineProfile.ta4
-        machine.penUpAtPowerOn = true
-        client.penWorkOffsetZ = machine.penWorkOffsetZ
-
-        try client.liftPen(machine)
-        try client.liftPen(machine)
-        XCTAssertFalse(grbl.lines.contains { $0.hasPrefix("G10") }, "already right: nothing written")
-        XCTAssertEqual(grbl.lines.filter { $0 == "$#" }.count, 1, "checked once")
+    func testATrimMovesTheDrawingHeightWithinItsLimits() {
+        var profile = MachineProfile.ta4
+        profile.penHeightTrimMm = -0.1
+        XCTAssertEqual(profile.z(forPressure: 0.45), 0.175, accuracy: 1e-9)
+        profile.penHeightTrimMm = -2
+        XCTAssertEqual(profile.z(forPressure: 0.45), 0, accuracy: 1e-9, "never below the lowest drawing height")
+        profile.penHeightTrimMm = 0.2
+        XCTAssertEqual(profile.z(forPressure: 0.45), 0.475, accuracy: 1e-9)
+        profile.penHeightTrimMm = 2
+        XCTAssertEqual(profile.z(forPressure: 0), 0.8, accuracy: 1e-9, "never more than 0.3 mm above the seat")
     }
 
-    func testWithoutTheSettingTheOffsetIsLeftAlone() throws {
-        let grbl = SimulatedPlotter()
-        grbl.moveSeconds = 0.05
-        grbl.setWorkOffset(SIMD3(0, 0, -2))
-        let client = try connect(grbl)
-        defer { client.disconnect() }
+    func testATrimIsNotSavedWithTheProfile() throws {
+        var profile = MachineProfile.ta4
+        profile.penHeightTrimMm = -0.2
+        let back = try JSONDecoder().decode(MachineProfile.self, from: JSONEncoder().encode(profile))
+        XCTAssertEqual(back.penHeightTrimMm, 0)
+    }
 
-        try client.liftPen(.ta4)
-        XCTAssertFalse(grbl.lines.contains("$#"))
-        XCTAssertEqual(grbl.workOffset.z, -2, accuracy: 0.001)
+    // MARK: Landing
+
+    func testThePenComesDownFastThenSlowsForTheLastMillimetre() {
+        XCTAssertEqual(
+            MachineProfile.ta4.penLanding(to: 0.275),
+            ["G0 Z1.275", "G1 Z0.275 F300.000"]
+        )
+    }
+
+    func testAPenThatDrawsSlowerThanTheLandingLandsAtItsOwnSpeed() {
+        XCTAssertEqual(
+            MachineProfile.ta4.penLanding(to: 0.275, drawFeed: 50),
+            ["G0 Z1.275", "G1 Z0.275 F50.000"]
+        )
+        XCTAssertEqual(MachineProfile.ta4.penLanding(to: 0.275, drawFeed: 1500).last, "G1 Z0.275 F300.000")
+    }
+
+    func testALandingFromLessThanAMillimetreUpIsAllSlow() {
+        var profile = MachineProfile.ta4
+        profile.penUpZ = 1
+        XCTAssertEqual(profile.penLanding(to: 0.275), ["G1 Z0.275 F300.000"])
+    }
+
+    func testEveryComposedStrokeLandsSoftly() throws {
+        var page = PageDocument(format: .a5Landscape, bedOriginX: 30, bedOriginY: 20)
+        page.layers[0].pen = .fineliner
+        page.elements = [
+            PageElement(
+                name: "Frame", kind: .shape(.rect), xMm: 20, yMm: 20, widthMm: 80, heightMm: 60,
+                anchor: .bottomLeft, layerID: page.defaultLayerID, zOrder: 0
+            ),
+        ]
+        let out = lines(try PageComposer.compose(page, profile: .ta4, optimize: false).gcode)
+        let downs = out.indices.filter { out[$0].hasPrefix("G1 Z") }
+        XCTAssertFalse(downs.isEmpty)
+        for index in downs {
+            XCTAssertTrue(out[index].hasSuffix("F300.000"), out[index])
+            XCTAssertTrue(out[index - 1].hasPrefix("G0 Z"), "no fast approach before \(out[index])")
+            XCTAssertTrue(out[index + 1].contains("F"), "the stroke after a landing names its own speed")
+            XCTAssertFalse(out[index + 1].hasSuffix("F300.000"), "the stroke is drawn at the landing speed")
+            XCTAssertTrue(out[index + 1].hasPrefix("G1 X"), "nothing comes between a landing and its stroke")
+        }
+    }
+
+    func testAnSVGStrokeLandsSoftly() throws {
+        let job = PlotJob(commands: [.move(PlotPoint(x: 10, y: 10)), .line(PlotPoint(x: 30, y: 10))])
+        let out = lines(SVGToGCode.gcode(from: job, profile: .ta4))
+        let down = try XCTUnwrap(out.firstIndex { $0.hasPrefix("G1 Z") })
+        XCTAssertEqual(out[down - 1], "G0 Z1.250")
+        XCTAssertEqual(out[down], "G1 Z0.250 F300.000")
+    }
+
+    // MARK: Pen changes
+
+    private func twoPenPage() -> PageDocument {
+        var page = PageDocument(format: .a5Landscape, bedOriginX: 20, bedOriginY: 0)
+        let first = page.defaultLayerID
+        let second = page.addLayer(named: "Detail", pen: .fineliner)
+        page.elements = [
+            PageElement(name: "A", kind: .text("A", heightMm: 8), xMm: 60, yMm: 60, layerID: first),
+            PageElement(name: "B", kind: .text("B", heightMm: 8), xMm: 90, yMm: 60, layerID: second),
+        ]
+        return page
+    }
+
+    func testAPenChangeWaitsWithTheLiftAtTheSeatingHeightInTheMargin() throws {
+        let page = twoPenPage()
+        let out = lines(try PageComposer.compose(page, profile: .ta4, optimize: false).gcode)
+        let pause = try XCTUnwrap(out.firstIndex(of: "M0"))
+        let spot = PenSeatSpot.choose(paper: page.pageBoundsOnBed, artwork: nil)
+        XCTAssertEqual(
+            Array(out[(pause - 5)..<pause]),
+            [
+                "G0 Z5.000",
+                String(format: "G0 X%.3f Y%.3f", spot.x, spot.y),
+                "G0 Z1.500",
+                "G1 Z0.500 F300.000",
+                "; PEN CHANGE: Fineliner 0.3 mm, black",
+            ]
+        )
+        // The new pen rests on the paper: it is raised before anything moves.
+        XCTAssertEqual(out[pause + 1], "G0 Z5.000")
+        XCTAssertTrue(out[pause + 2].hasPrefix("G0 X"))
+    }
+
+    func testAPlainPauseLeavesThePenRaisedWhereItIs() throws {
+        let job = PlotJob(commands: [
+            .move(PlotPoint(x: 10, y: 10)), .line(PlotPoint(x: 30, y: 10)),
+            .penChange("Pause before Detail"),
+            .move(PlotPoint(x: 10, y: 20)), .line(PlotPoint(x: 30, y: 20)),
+        ])
+        let out = lines(PageComposer.gcode(for: job, layers: [], paper: nil, profile: .ta4))
+        let pause = try XCTUnwrap(out.firstIndex(of: "M0"))
+        XCTAssertEqual(out[pause - 2], "G0 Z5.000")
+        XCTAssertTrue(out[pause + 1].hasPrefix("G0 X"))
+    }
+
+    func testADropWhileWaitingForAPenGoesBackToTheSeatingHeight() throws {
+        let gcode = try PageComposer.compose(twoPenPage(), profile: .ta4, optimize: false).gcode
+        let parse = GCodeParser.parse(gcode)
+        let out = lines(gcode)
+        let pause = try XCTUnwrap(parse.segments.first { $0.kind == .penChange }?.lineIndex)
+        let point = try XCTUnwrap(PlotResumePoint.find(in: parse, confirmedLines: pause, sentLines: pause + 1))
+        XCTAssertTrue(point.isPause)
+        XCTAssertEqual(point.pausesBefore, 0)
+        // It starts again at the move to the margin, so the lift comes down to the seat.
+        let spot = PenSeatSpot.choose(paper: twoPenPage().pageBoundsOnBed, artwork: nil)
+        // Lines are counted as they are sent: without comments.
+        let sent = out.map(GCodeStreamer.sanitizeLine).filter { !$0.isEmpty }
+        XCTAssertEqual(sent[point.lineIndex], String(format: "G0 X%.3f Y%.3f", spot.x, spot.y))
+        XCTAssertEqual(sent[pause], "M0")
+        XCTAssertLessThan(point.lineIndex, pause)
     }
 }
