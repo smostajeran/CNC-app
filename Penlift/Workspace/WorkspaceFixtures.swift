@@ -337,6 +337,43 @@ enum WorkspaceFixtures {
                 }
             }
         },
+        Fixture(name: "w1-write-words") {
+            writeStudio { session in
+                session.typed = WriteSample.note
+            }
+        },
+        Fixture(name: "w2-write-video-link") {
+            writeStudio { session in
+                session.source = .link
+                session.link = "https://youtu.be/jNQXAC9IVRw"
+                session.summarise = true
+                session.show(WriteSession.videoNotice)
+            }
+        },
+        Fixture(name: "w3-write-summarising") {
+            writeStudio { session in
+                session.source = .link
+                session.link = "https://example.com/seating"
+                session.summarise = true
+                session.stage(
+                    .summarising(characters: 0),
+                    thought: "Picking out the two points that matter", since: Date().addingTimeInterval(-41)
+                )
+            }
+        },
+        Fixture(name: "w4-write-review") {
+            writeStudio { session in
+                session.summarise = true
+                session.stage(.review, draft: WriteSample.long(paragraphs: 9), summary: false)
+            }
+        },
+        Fixture(name: "w5-write-no-claude") {
+            writeStudio { session in
+                session.source = .pdf
+                session.summarise = true
+                session.show(WriteSession.needsClaude)
+            }
+        },
         Fixture(name: "s06-studio-paper") {
             let model = studioDesign("place-card")
             model.studioShow(.page)
@@ -376,6 +413,16 @@ enum WorkspaceFixtures {
         model.openStudio(.generate)
         model.generate.use(store: MemoryKeyStore(key: key), transport: ScriptedTransport(), account: account)
         arrange(model, model.generate)
+        return model
+    }
+
+    /// The design studio on its Write panel, with links and replies scripted.
+    static func writeStudio(_ arrange: (WriteSession) -> Void) -> AppModel {
+        let model = connected(base())
+        model.generate.use(store: MemoryKeyStore(key: nil), transport: ScriptedTransport())
+        model.write.use(fetcher: ScriptedFetcher())
+        model.openStudio(.write)
+        arrange(model.write)
         return model
     }
 

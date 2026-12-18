@@ -83,6 +83,22 @@ final class WriteSourceTests: XCTestCase {
         XCTAssertEqual(ReadableText.page(html: html).text, "Shown.")
     }
 
+    func testAnAngleBracketInsideAnAttributeDoesNotEndTheTag() {
+        let html = """
+        <body><p data-note="a > b" title='x>y'>Shown.</p><div data-mw='{"wt":"&lt;ref name=\\"R1\\">{{cite}}"}'>Also shown.</div></body>
+        """
+        XCTAssertEqual(ReadableText.page(html: html).text, "Shown.\nAlso shown.")
+    }
+
+    func testATagWithAStrayQuoteIsStillTakenOut() {
+        XCTAssertEqual(ReadableText.page(html: "<body><p title=it's>Shown.</p><p>More.</p></body>").text, "Shown.\nMore.")
+    }
+
+    func testFootnoteAndEditMarkersAreTakenOut() {
+        let html = "<body><h2>History<span>[<a>edit</a>]</span></h2><p>Pens came first.<sup><a>[12]</a></sup> Then ink.<sup>[citation needed]</sup> A list [a, b] stays.</p></body>"
+        XCTAssertEqual(ReadableText.page(html: html).text, "History\nPens came first. Then ink. A list [a, b] stays.")
+    }
+
     func testAPageWithNoWordsGivesNoText() {
         XCTAssertEqual(ReadableText.page(html: "<html><body><script>app()</script></body></html>").text, "")
     }

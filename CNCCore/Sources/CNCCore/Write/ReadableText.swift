@@ -55,8 +55,10 @@ public enum ReadableText {
             in: region, with: "\n"
         )
         region = replace(#"</(td|th)\s*>"#, in: region, with: " ")
-        region = replace(#"<[^>]*>"#, in: region, with: "")
-        return Page(title: title, text: tidyLines(decodeEntities(region)))
+        region = stripTags(region)
+        // Footnote numbers and a wiki's edit links mean nothing on paper.
+        let words = replace(#"\[(?:\d{1,3}|edit|citation needed|note \d{1,3})\]"#, in: decodeEntities(region), with: "")
+        return Page(title: title, text: tidyLines(words))
     }
 
     // MARK: PDFs
@@ -120,7 +122,7 @@ public enum ReadableText {
     // MARK: Text
 
     /// One space between words, no blank lines, no space at either end of a line.
-    static func tidyLines(_ text: String) -> String {
+    public static func tidyLines(_ text: String) -> String {
         text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
             .map(collapseSpaces)
@@ -166,9 +168,22 @@ public enum ReadableText {
 
     // MARK: Patterns
 
+    /// What may stand between a tag's name and its closing bracket. A quoted attribute
+    /// value can hold a ">" of its own, which must not end the tag.
+    private static let attributes = #"(?:[^>"']|"[^"]*"|'[^']*')*"#
+
+    /// Takes out every tag: first reading quoted attributes properly, then, for a tag
+    /// with a stray quote in it, up to its first closing bracket.
+    private static func stripTags(_ html: String) -> String {
+        let careful = replace("</?[a-zA-Z!]" + attributes + ">", in: html, with: "")
+        return replace(#"</?[a-zA-Z!][^>]*>"#, in: careful, with: "")
+    }
+
     private static func expression(_ pattern: String) -> NSRegularExpression {
+        // Every pattern here writes a tag's attributes as `\b[^>]*>`; read them properly.
+        let pattern = pattern.replacingOccurrences(of: #"\b[^>]*>"#, with: #"\b"# + attributes + ">")
         // The patterns are fixed and known to compile.
-        try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators])
+        return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators])
     }
 
     private static func removeElements(_ tag: String, from html: String) -> String {
@@ -218,6 +233,6 @@ public enum ReadableText {
     }
 
     private static func plainLength(_ html: String) -> Int {
-        replace(#"<[^>]*>"#, in: html, with: "").filter { !$0.isWhitespace }.count
+        stripTags(html).filter { !$0.isWhitespace }.count
     }
 }

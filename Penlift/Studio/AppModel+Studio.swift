@@ -6,7 +6,7 @@ import Foundation
 
 /// The design studio's panels.
 enum StudioPanel: String, CaseIterable, Identifiable {
-    case templates, generate, text, graphics, draw, picture, page
+    case templates, generate, write, text, graphics, draw, picture, page
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum StudioPanel: String, CaseIterable, Identifiable {
         switch self {
         case .templates: return "Templates"
         case .generate: return "Generate"
+        case .write: return "Write"
         case .text: return "Text"
         case .graphics: return "Graphics"
         case .draw: return "Draw"
@@ -26,6 +27,7 @@ enum StudioPanel: String, CaseIterable, Identifiable {
         switch self {
         case .templates: return "rectangle.3.group"
         case .generate: return "sparkles"
+        case .write: return "pencil.line"
         case .text: return "textformat"
         case .graphics: return "star"
         case .draw: return "scribble"
@@ -215,6 +217,30 @@ extension AppModel {
         selectElement(elements[0].id)
         studioRecompose()
         generate.placed()
+    }
+
+    /// Reads the Write panel's source and shows its words, or asks for a summary of them.
+    func studioStartWriting() {
+        write.start(on: page.format, paying: generate)
+    }
+
+    /// Puts the next sheet of writing on the page as a text box inside the margins. A
+    /// later sheet takes the place of the one before it, as one step to undo.
+    func studioPlaceWriting() {
+        guard studioEditable, let sheet = write.sheetToPlace(on: page.format) else { return }
+        let name = sheet.of == 1 ? "Writing" : "Writing, sheet \(sheet.number) of \(sheet.of)"
+        studioFlush()
+        checkpointDocument()
+        studioReplaceFileArtwork()
+        if let earlier = write.placedElementID {
+            page.elements.removeAll { $0.id == earlier }
+        }
+        let element = WriteLayout.element(sheet.text, name: name, on: page, layerID: studioLayerID, style: write.style)
+        page.elements.append(element)
+        _ = page.applyTextBoxSizing()
+        selectElement(element.id)
+        studioRecompose()
+        write.placed(element.id)
     }
 
     /// Adds a freehand stroke, given in paper millimetres. Strokes drawn one after
