@@ -182,6 +182,8 @@ final class AppModel: ObservableObject {
     @Published var studioPanel: StudioPanel = .templates
     /// The Generate panel's conversation with Claude and the drawing it is holding.
     let generate = GenerateSession()
+    /// Words to write out by hand: pasted, from a link or from a PDF.
+    let write = WriteSession()
     /// The optional Penlift account, shown in Settings. Nothing that plots depends on it.
     let account = AccountModel()
     /// Settings is open as a sheet (iPhone and iPad; the Mac has a window for it).

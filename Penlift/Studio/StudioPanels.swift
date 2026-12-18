@@ -127,6 +127,7 @@ struct StudioPanelContent: View {
         switch model.studioPanel {
         case .templates: StudioTemplatesPanel()
         case .generate: StudioGeneratePanel()
+        case .write: StudioWritePanel()
         case .text: StudioTextPanel()
         case .graphics: StudioGraphicsPanel()
         case .draw: StudioDrawPanel()

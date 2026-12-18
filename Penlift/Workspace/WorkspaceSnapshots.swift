@@ -70,6 +70,20 @@ enum WorkspaceSnapshots {
         generated.openStudio(.generate)
         ok = await write(generated, "s14-generate-placed-1100x772", reference, directory) && ok
 
+        // Write, driven against scripted links and replies: nothing is fetched or sent.
+        let written = WorkspaceFixtures.writeStudio { _ in }
+        let writeFailures = await WriteRehearsal.run(on: written)
+        for failure in writeFailures {
+            FileHandle.standardError.write(Data("Write rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if writeFailures.isEmpty { print("write rehearsal passed") }
+        written.write.source = .text
+        written.write.typed = WriteSample.note + "\n" + WriteSample.long(paragraphs: 2)
+        written.studioStartWriting()
+        written.studioPlaceWriting()
+        ok = await write(written, "w6-write-placed-1100x772", reference, directory) && ok
+
         // The plotter setup, drawn at moments of its rehearsal against the simulated plotter.
         var setupDrawn = true
         let calibration = await CalibrationRehearsal.run { moment, model in

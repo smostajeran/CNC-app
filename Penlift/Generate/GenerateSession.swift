@@ -186,6 +186,22 @@ final class GenerateSession: ObservableObject {
         }
     }
 
+    // MARK: - Paying for other requests
+
+    /// How requests are sent, so Write shares this connection and its stand-ins.
+    var requestTransport: GenerateTransport { transport }
+
+    /// What a request is paid with right now: the sign-in if that was chosen, else the
+    /// stored key. Nil when neither is set up or the sign-in has run out.
+    func credential() async -> (credential: ClaudeCredential, signedIn: Bool)? {
+        if usesAccount {
+            guard let token = try? await account?.token() else { return nil }
+            return (.accessToken(token), true)
+        }
+        guard let key = store.read() else { return nil }
+        return (.apiKey(key), false)
+    }
+
     /// Finds out whether the sign-in tool is installed, to offer the button or the
     /// way to install it.
     func lookForSignInTool() {
