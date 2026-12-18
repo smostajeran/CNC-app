@@ -64,7 +64,7 @@ settled.
 ## Penlift's AI
 
 A small relay, separate from the platform, so that a customer needs no Anthropic
-account:
+account. It is in `PenliftAIRelay/`; [relay.md](relay.md) has its settings and how to host it.
 
 1. The app sends the request with the customer's platform sign-in to
    `<relay>/v1/customer/products/penlift/ai/messages`. The body is the kind (drawing or
@@ -90,7 +90,7 @@ Nothing below can be closed from this repository.
 | 1 | Customer sign-in switched on in the platform. On 18 December 2026 its public status call answered `not_configured` for sign-in, sign-up and password recovery | Owner / Software Business OS | Everything online |
 | 2 | An email sender on the platform, for the confirmation link and the reset code. The platform has none built in | Software Business OS | Creating an account, resetting a password |
 | 3 | Penlift switched on as a product on the platform, with its device limit | Owner | Signing in from Penlift |
-| 4 | The Penlift AI relay, hosted, with its address in the app | App developer, then Owner (hosting) | Penlift's AI |
+| 4 | The Penlift AI relay hosted, with its address in the app. The relay is built and tested ([relay.md](relay.md)); it runs nowhere yet | Owner (hosting) | Penlift's AI |
 | 5 | An Anthropic API key, entered by the owner into the relay's settings and never into this repository | Owner | Penlift's AI |
 | 6 | Deleting an account from inside the app. App Store Review Guideline 5.1.1(v) requires it for an app that lets people create an account; the platform has no call for it | Software Business OS | Release with accounts |
 | 7 | Exporting the account's data | Software Business OS | Release with accounts |
@@ -100,4 +100,5 @@ Nothing below can be closed from this repository.
 ## Not checked
 
 - The app has only met the stand-in. No request from it has reached the real platform.
-- No real email, no real Anthropic request, no real relay.
+- No real email and no real Anthropic request. The relay has run only on a Mac, against
+  stand-ins.

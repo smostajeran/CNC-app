@@ -1,0 +1,7 @@
+# The only image built from this repository is the Penlift AI relay, which needs the
+# shared core and its own package and nothing else.
+*
+!CNCCore
+!PenliftAIRelay
+**/.build
+**/.swiftpm

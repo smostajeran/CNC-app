@@ -325,15 +325,17 @@ public final class ReferenceAccountServer: AccountHTTPTransport, @unchecked Send
     /// How many records of any kind still name this customer.
     public func recordCount(ofCustomer id: String) -> Int {
         lock.withLock {
-            (customers[id] == nil ? 0 : 1)
-                + sessions.values.filter { $0.customerId == id }.count
-                + devices.values.filter { $0.customerId == id }.count
-                + plotters.filter { $0.customerId == id }.count
-                + entitlements.filter { $0.customerId == id }.count
-                + consents.filter { $0.customerId == id }.count
-                + events.filter { $0.customerId == id }.count
-                + (aiMeters[id] == nil ? 0 : 1)
-                + aiGrants.values.filter { $0.customerId == id }.count
+            // Added a line at a time: as one sum, the Linux compiler gives up on it.
+            var count = customers[id] == nil ? 0 : 1
+            count += sessions.values.filter { $0.customerId == id }.count
+            count += devices.values.filter { $0.customerId == id }.count
+            count += plotters.filter { $0.customerId == id }.count
+            count += entitlements.filter { $0.customerId == id }.count
+            count += consents.filter { $0.customerId == id }.count
+            count += events.filter { $0.customerId == id }.count
+            count += aiMeters[id] == nil ? 0 : 1
+            count += aiGrants.values.filter { $0.customerId == id }.count
+            return count
         }
     }
 

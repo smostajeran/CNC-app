@@ -25,6 +25,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 | Path | Role |
 |------|------|
 | `CNCCore/` | Swift package — GRBL, serial, streaming, SVG→G-code, text, design templates and graphics, picture tracing, normalizer |
+| `PenliftAIRelay/` | Swift package — the web service that lets a signed-in customer use Generate and Write's summary without an Anthropic key; see [the relay](docs/account/relay.md) |
 | `Penlift/` | SwiftUI app sources, shared by the Mac and the iPhone/iPad targets (**main product**) |
 | `PenliftMobile/` | iPhone and iPad only: app entry, top bar, lifecycle, icon, `Info.plist` |
 | `project.yml` | XcodeGen spec → `Penlift.xcodeproj` |
