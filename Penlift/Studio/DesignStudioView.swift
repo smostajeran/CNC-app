@@ -73,8 +73,8 @@ private struct StudioTabStrip: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        // Two rows of four: eight names do not fit one row at a size that can be read.
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 2) {
+        // Two rows: nine names do not fit one row at a size that can be read.
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 5), spacing: 2) {
             ForEach(StudioPanel.allCases) { panel in
                 tab(panel)
             }

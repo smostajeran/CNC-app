@@ -128,6 +128,7 @@ struct StudioPanelContent: View {
         case .templates: StudioTemplatesPanel()
         case .generate: StudioGeneratePanel()
         case .write: StudioWritePanel()
+        case .form: StudioFormPanel()
         case .text: StudioTextPanel()
         case .graphics: StudioGraphicsPanel()
         case .draw: StudioDrawPanel()

@@ -84,6 +84,14 @@ enum WorkspaceSnapshots {
         written.studioPlaceWriting()
         ok = await write(written, "w6-write-placed-1100x772", reference, directory) && ok
 
+        // Filling in a form made here: nothing is read from disk.
+        let formFailures = FormRehearsal.run(on: WorkspaceFixtures.formStudio { _ in })
+        for failure in formFailures {
+            FileHandle.standardError.write(Data("Form rehearsal failed: \(failure)\n".utf8))
+            ok = false
+        }
+        if formFailures.isEmpty { print("form rehearsal passed") }
+
         // The plotter setup, drawn at moments of its rehearsal against the simulated plotter.
         var setupDrawn = true
         let calibration = await CalibrationRehearsal.run { moment, model in

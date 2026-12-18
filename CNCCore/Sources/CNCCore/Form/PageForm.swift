@@ -69,16 +69,23 @@ public struct PageForm: Equatable, Sendable, Codable {
         self.pageCount = max(1, pageCount)
     }
 
-    /// The sheet of paper as it lies on the bed.
-    public var sheet: PageFormat {
+    /// The form's size as it lies on the bed.
+    public var lyingWidthMm: Double { turned ? heightMm : widthMm }
+    public var lyingHeightMm: Double { turned ? widthMm : heightMm }
+
+    /// The paper to plot on: the part of the lying form, from its lower-left corner,
+    /// that a plotter with this travel reaches. A page has to fit the bed, so what lies
+    /// beyond is off the page.
+    public func sheet(travelXMm: Double, travelYMm: Double) -> PageFormat {
         func whole(_ value: Double) -> String {
-            value.rounded() == value ? String(Int(value)) : String(format: "%.1f", value)
+            let tenth = (value * 10).rounded() / 10
+            return tenth.rounded() == tenth ? String(Int(tenth)) : String(format: "%.1f", tenth)
         }
         return PageFormat(
             id: "form",
             name: "Form, \(whole(widthMm)) × \(whole(heightMm)) mm",
-            widthMm: turned ? heightMm : widthMm,
-            heightMm: turned ? widthMm : heightMm
+            widthMm: min(lyingWidthMm, max(1, travelXMm)),
+            heightMm: min(lyingHeightMm, max(1, travelYMm))
         )
     }
 
@@ -105,29 +112,29 @@ public struct PageForm: Equatable, Sendable, Codable {
         public var isEmpty: Bool { leftMm + rightMm + topMm + bottomMm < 0.05 }
     }
 
-    /// What of the form lies beyond the plotter's travel, with the sheet's corner at
-    /// the bed origin given.
-    public func outOfReach(travelXMm: Double, travelYMm: Double, bedOriginXMm: Double, bedOriginYMm: Double) -> Margins {
-        let reachX = travelXMm - bedOriginXMm
-        let reachY = travelYMm - bedOriginYMm
+    /// What of the form, as it is read, lies beyond the paper and so beyond the pen.
+    public func beyond(_ paper: PageFormat) -> Margins {
+        let overWidth = max(0, lyingWidthMm - paper.widthMm)
+        let overHeight = max(0, lyingHeightMm - paper.heightMm)
         var lost = Margins()
         if turned {
-            lost.bottomMm = max(0, heightMm - reachX)
-            lost.rightMm = max(0, widthMm - reachY)
+            // The sheet's far end is the form's bottom, and its far side the form's right.
+            lost.bottomMm = overWidth
+            lost.rightMm = overHeight
         } else {
-            lost.rightMm = max(0, widthMm - reachX)
-            lost.topMm = max(0, heightMm - reachY)
+            lost.rightMm = overWidth
+            lost.topMm = overHeight
         }
         return lost
     }
 }
 
 extension PageDocument {
-    /// Puts a form behind the page and makes the paper the form's sheet, or takes the
-    /// form away and leaves the paper as it is. Pens and what is written stay.
-    public mutating func use(form: PageForm?) {
+    /// Puts a form behind the page and makes the paper the part of it the plotter
+    /// reaches, or takes the form away and leaves the paper as it is. Pens and what is written stay.
+    public mutating func use(form: PageForm?, travelXMm: Double, travelYMm: Double) {
         self.form = form
-        if let form { format = form.sheet }
+        if let form { format = form.sheet(travelXMm: travelXMm, travelYMm: travelYMm) }
     }
 }
 

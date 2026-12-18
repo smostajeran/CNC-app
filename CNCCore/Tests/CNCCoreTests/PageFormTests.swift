@@ -8,7 +8,7 @@ final class PageFormTests: XCTestCase {
 
     private func page(_ form: PageForm) -> PageDocument {
         var page = PageDocument()
-        page.use(form: form)
+        page.use(form: form, travelXMm: 298, travelYMm: 199)
         return page
     }
 
@@ -26,11 +26,18 @@ final class PageFormTests: XCTestCase {
         XCTAssertFalse(form(150, 150).turned)
     }
 
-    func testTheSheetIsTheFormAsItLies() {
-        XCTAssertEqual(form(210, 297).sheet.widthMm, 297)
-        XCTAssertEqual(form(210, 297).sheet.heightMm, 210)
-        XCTAssertEqual(form(297, 210).sheet.widthMm, 297)
-        XCTAssertEqual(form(210, 297).sheet.name, "Form, 210 × 297 mm")
+    func testThePaperIsThePartOfTheLyingFormThePlotterReaches() {
+        // A4 turned on a bed 298 × 199 mm: all of its length, 199 of its 210 mm.
+        let reached = form(210, 297).sheet(travelXMm: 298, travelYMm: 199)
+        XCTAssertEqual(reached.widthMm, 297)
+        XCTAssertEqual(reached.heightMm, 199)
+        XCTAssertEqual(reached.name, "Form, 210 × 297 mm")
+        // A bed that takes the whole sheet.
+        let whole = form(210, 297).sheet(travelXMm: 400, travelYMm: 300)
+        XCTAssertEqual(whole.widthMm, 297)
+        XCTAssertEqual(whole.heightMm, 210)
+        XCTAssertEqual(form(297, 210).sheet(travelXMm: 298, travelYMm: 199).heightMm, 199)
+        XCTAssertTrue(reached.fits(on: MachineProfile(travelX: 298, travelY: 199)))
     }
 
     func testATurnedFormHasItsTopEdgeAtTheSheetsLeft() {
@@ -55,12 +62,12 @@ final class PageFormTests: XCTestCase {
     func testUsingAFormSetsThePaperAndKeepsThePens() {
         var document = PageDocument()
         let pen = document.layers[0].id
-        document.use(form: form(210, 297))
+        document.use(form: form(210, 297), travelXMm: 298, travelYMm: 199)
         XCTAssertEqual(document.format.widthMm, 297)
-        XCTAssertEqual(document.format.heightMm, 210)
+        XCTAssertEqual(document.format.heightMm, 199)
         XCTAssertEqual(document.form?.name, "Tax form")
         XCTAssertEqual(document.layers[0].id, pen)
-        document.use(form: nil)
+        document.use(form: nil, travelXMm: 298, travelYMm: 199)
         XCTAssertNil(document.form)
         XCTAssertEqual(document.format.widthMm, 297, "taking the form away leaves the paper size")
     }
@@ -210,16 +217,21 @@ final class PageFormTests: XCTestCase {
 
     // MARK: Reach
 
-    func testThePartOfAFormBeyondThePlottersReachIsKnown() {
+    func testThePartOfAFormBeyondThePaperIsKnown() {
         // A4 turned on a bed 199 mm deep: the last 11 mm of the form's right edge.
-        let strip = form(210, 297).outOfReach(travelXMm: 298, travelYMm: 199, bedOriginXMm: 0, bedOriginYMm: 0)
+        let a4 = form(210, 297)
+        let strip = a4.beyond(a4.sheet(travelXMm: 298, travelYMm: 199))
         XCTAssertEqual(strip.rightMm, 11, accuracy: 0.001)
-        XCTAssertEqual(strip.topMm, 0, accuracy: 0.001)
-        XCTAssertEqual(strip.bottomMm, 0, accuracy: 0.001)
-        // The sheet starts 20 mm in from the bed's edge: 19 mm of the form's bottom is lost too.
-        let shifted = form(210, 297).outOfReach(travelXMm: 298, travelYMm: 199, bedOriginXMm: 20, bedOriginYMm: 0)
-        XCTAssertEqual(shifted.bottomMm, 19, accuracy: 0.001)
-        let small = form(150, 100).outOfReach(travelXMm: 298, travelYMm: 199, bedOriginXMm: 20, bedOriginYMm: 0)
-        XCTAssertEqual(small.rightMm + small.topMm + small.bottomMm + small.leftMm, 0, accuracy: 0.001)
+        XCTAssertEqual(strip.topMm + strip.bottomMm + strip.leftMm, 0, accuracy: 0.001)
+        XCTAssertFalse(strip.isEmpty)
+        // A bed shorter than the form is long loses the form's bottom.
+        XCTAssertEqual(a4.beyond(a4.sheet(travelXMm: 280, travelYMm: 199)).bottomMm, 17, accuracy: 0.001)
+        // A wide form that is not turned loses its top and its right.
+        let letter = form(279.4, 215.9)
+        let lost = letter.beyond(letter.sheet(travelXMm: 270, travelYMm: 199))
+        XCTAssertEqual(lost.topMm, 16.9, accuracy: 0.001)
+        XCTAssertEqual(lost.rightMm, 9.4, accuracy: 0.001)
+        let small = form(150, 100)
+        XCTAssertTrue(small.beyond(small.sheet(travelXMm: 298, travelYMm: 199)).isEmpty)
     }
 }

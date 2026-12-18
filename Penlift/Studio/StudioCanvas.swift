@@ -6,12 +6,19 @@ struct StudioSheetLayout {
     let sheet: CGRect
     /// Points per millimetre.
     let scale: CGFloat
+    /// The paper as it lies on the bed.
+    let format: PageFormat
+    /// A form is shown whole and the way it is read, even where it lies turned on the
+    /// bed or runs past the paper.
+    let form: PageForm?
 
-    init(size: CGSize, format: PageFormat, inset: CGFloat) {
+    init(size: CGSize, format: PageFormat, inset: CGFloat, form: PageForm? = nil) {
+        self.format = format
+        self.form = form
         let availableWidth = max(size.width - 2 * inset, 10)
         let availableHeight = max(size.height - 2 * inset, 10)
-        let widthMm = CGFloat(max(format.widthMm, 1))
-        let heightMm = CGFloat(max(format.heightMm, 1))
+        let widthMm = CGFloat(max(form?.widthMm ?? format.widthMm, 1))
+        let heightMm = CGFloat(max(form?.heightMm ?? format.heightMm, 1))
         scale = min(availableWidth / widthMm, availableHeight / heightMm)
         let width = widthMm * scale
         let height = heightMm * scale
@@ -20,11 +27,13 @@ struct StudioSheetLayout {
 
     /// Paper millimetres, Y up from the sheet's lower-left corner, to view points.
     func point(_ paper: PlotPoint) -> CGPoint {
-        CGPoint(x: sheet.minX + CGFloat(paper.x) * scale, y: sheet.maxY - CGFloat(paper.y) * scale)
+        let shown = form?.upright(paper) ?? paper
+        return CGPoint(x: sheet.minX + CGFloat(shown.x) * scale, y: sheet.maxY - CGFloat(shown.y) * scale)
     }
 
     func paper(_ point: CGPoint) -> PlotPoint {
-        PlotPoint(x: Double((point.x - sheet.minX) / scale), y: Double((sheet.maxY - point.y) / scale))
+        let shown = PlotPoint(x: Double((point.x - sheet.minX) / scale), y: Double((sheet.maxY - point.y) / scale))
+        return form?.paper(shown) ?? shown
     }
 
     /// Maps an element's own coordinates to view points.
@@ -218,8 +227,8 @@ final class StudioInteraction: ObservableObject {
             let result = DesignStudio.moved(
                 start,
                 box: box,
-                dx: Double((location.x - origin.x) / layout.scale),
-                dy: Double(-(location.y - origin.y) / layout.scale),
+                dx: paper.x - layout.paper(origin).x,
+                dy: paper.y - layout.paper(origin).y,
                 format: model.page.format,
                 snapMm: Platform.suppressesSnapping ? 0 : Double(6 / layout.scale)
             )
@@ -262,7 +271,14 @@ final class StudioInteraction: ObservableObject {
             liveStroke = []
             if current.moved { model.studioAddStroke(points) }
         case .none:
-            if !current.moved { model.studioSelect(nil) }
+            if !current.moved {
+                // On a form, a tap on bare paper writes there.
+                if model.formTapWrites {
+                    model.formTap(at: layout.paper(start))
+                } else {
+                    model.studioSelect(nil)
+                }
+            }
         case .move, .resize, .rotate, .width:
             if current.moved { model.studioEndDrag() }
         }
@@ -282,7 +298,9 @@ struct StudioCanvas: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = StudioSheetLayout(size: proxy.size, format: model.page.format, inset: Self.inset)
+            let layout = StudioSheetLayout(
+                size: proxy.size, format: model.page.format, inset: Self.inset, form: model.page.form
+            )
             let elements = model.studioElements
             let selection = model.studioSelection
             Canvas { context, _ in
@@ -343,6 +361,9 @@ struct StudioCanvas: View {
             with: .color(Color.black.opacity(0.08))
         )
         context.fill(paper, with: .color(.white))
+        if let form = model.page.form {
+            drawForm(&context, form: form, layout: layout)
+        }
         context.stroke(paper, with: .color(Color(hex: 0xC9CEDB)), lineWidth: 1)
 
         let cache = interaction.cache
@@ -361,7 +382,7 @@ struct StudioCanvas: View {
 
         let liveStroke = interaction.liveStroke
         // The Generate panel shows its own drawing, or its own invitation, on the paper.
-        if elements.isEmpty, liveStroke.isEmpty, model.studioPanel != .generate {
+        if elements.isEmpty, liveStroke.isEmpty, model.studioPanel != .generate, model.page.form == nil {
             context.draw(
                 Text(drawing ? "Draw here" : "Pick a template, or add text and graphics")
                     .font(WS.font(13, .medium))
@@ -388,17 +409,48 @@ struct StudioCanvas: View {
         }
     }
 
+    /// The printed form behind the writing, and the parts of it the pen cannot reach.
+    private func drawForm(_ context: inout GraphicsContext, form: PageForm, layout: StudioSheetLayout) {
+        if let picture = FormPicture.image(for: form.image) {
+            // The canvas shows the form as it is read, so its picture goes straight in.
+            let upright = CGRect(
+                origin: uprightPoint(PlotPoint(x: 0, y: form.heightMm), form: form, layout: layout),
+                size: CGSize(width: CGFloat(form.widthMm) * layout.scale, height: CGFloat(form.heightMm) * layout.scale)
+            )
+            context.draw(Image(decorative: picture, scale: 1), in: upright)
+        }
+        let lost = form.beyond(model.page.format)
+        guard !lost.isEmpty else { return }
+        var strips = Path()
+        func strip(_ x: Double, _ y: Double, _ width: Double, _ height: Double) {
+            guard width > 0.05, height > 0.05 else { return }
+            let corner = uprightPoint(PlotPoint(x: x, y: y + height), form: form, layout: layout)
+            strips.addRect(CGRect(
+                x: corner.x, y: corner.y, width: CGFloat(width) * layout.scale, height: CGFloat(height) * layout.scale
+            ))
+        }
+        strip(0, 0, lost.leftMm, form.heightMm)
+        strip(form.widthMm - lost.rightMm, 0, lost.rightMm, form.heightMm)
+        strip(0, 0, form.widthMm, lost.bottomMm)
+        strip(0, form.heightMm - lost.topMm, form.widthMm, lost.topMm)
+        context.fill(strips, with: .color(Color(hex: 0xB3261E).opacity(0.16)))
+    }
+
+    /// A point of the form as it is read, in the view.
+    private func uprightPoint(_ upright: PlotPoint, form: PageForm, layout: StudioSheetLayout) -> CGPoint {
+        layout.point(form.paper(upright))
+    }
+
     private func drawGuides(_ context: inout GraphicsContext, layout: StudioSheetLayout) {
         var guides = Path()
+        // Drawn from end to end on the paper, so they stay right when a form is shown turned.
         if let guideX = interaction.guideX {
-            let x = layout.point(PlotPoint(x: guideX, y: 0)).x
-            guides.move(to: CGPoint(x: x, y: layout.sheet.minY))
-            guides.addLine(to: CGPoint(x: x, y: layout.sheet.maxY))
+            guides.move(to: layout.point(PlotPoint(x: guideX, y: 0)))
+            guides.addLine(to: layout.point(PlotPoint(x: guideX, y: layout.format.heightMm)))
         }
         if let guideY = interaction.guideY {
-            let y = layout.point(PlotPoint(x: 0, y: guideY)).y
-            guides.move(to: CGPoint(x: layout.sheet.minX, y: y))
-            guides.addLine(to: CGPoint(x: layout.sheet.maxX, y: y))
+            guides.move(to: layout.point(PlotPoint(x: 0, y: guideY)))
+            guides.addLine(to: layout.point(PlotPoint(x: layout.format.widthMm, y: guideY)))
         }
         context.stroke(guides, with: .color(Color(hex: 0xC2478F)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
     }
