@@ -27,6 +27,7 @@ struct WorkspaceRootView: View {
                     ProjectControls(model: model, showsName: false)
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
+                    SimulatorMenu(model: model)
                     ConnectionChip(badge: chrome.connection)
                     WorkspaceEmergencyStop(enabled: chrome.emergencyStopEnabled) { model.halt() }
                 }

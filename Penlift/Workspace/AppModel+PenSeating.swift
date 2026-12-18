@@ -75,6 +75,7 @@ extension AppModel {
     /// The pen rests on the paper and the clamp is tight.
     func penIsSeated() {
         guard penSeating.phase == .holding, let plan = penSeatPlan else { return }
+        seatSimulatedPen()
         if penSeating.confirmSeated(ticksAvailable: plan.ticks) {
             drawSeatMark(plan)
         } else {

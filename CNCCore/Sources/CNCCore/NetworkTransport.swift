@@ -270,18 +270,31 @@ extension TCPTransport: GRBLTransport {}
 public final class LinkTransport: GRBLTransport, @unchecked Sendable {
     private let serial: GRBLTransport
     private let network: GRBLTransport
+    /// The plotter that is no plotter, for using Penlift without one. Nil where none is offered.
+    private let simulated: GRBLTransport?
     private var active: GRBLTransport?
 
-    public init(serial: GRBLTransport = SerialPort(), network: GRBLTransport = TCPTransport()) {
+    public init(
+        serial: GRBLTransport = SerialPort(),
+        network: GRBLTransport = TCPTransport(),
+        simulated: GRBLTransport? = nil
+    ) {
         self.serial = serial
         self.network = network
+        self.simulated = simulated
     }
 
     public var isOpen: Bool { active?.isOpen ?? false }
 
     public func open(path: String, baudRate: Int) throws {
         close()
-        let transport = PlotterEndpoint.isEndpoint(path) ? network : serial
+        let transport: GRBLTransport
+        if SimulatedLink.isSimulated(path) {
+            guard let simulated else { throw SerialPortError.notOpen }
+            transport = simulated
+        } else {
+            transport = PlotterEndpoint.isEndpoint(path) ? network : serial
+        }
         try transport.open(path: path, baudRate: baudRate)
         active = transport
     }

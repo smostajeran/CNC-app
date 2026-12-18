@@ -159,7 +159,11 @@ private struct DeviceCardContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            CardHeader(eyebrow: "PLOTTER", title: "TA-4 pen plotter", badge: screen.badge)
+            CardHeader(
+                eyebrow: "PLOTTER",
+                title: model.isSimulated ? SimulatedLink.label : "TA-4 pen plotter",
+                badge: screen.badge
+            )
             DeviceOverview(
                 bedWidth: model.machine.travelX,
                 bedHeight: model.machine.travelY,
@@ -334,6 +338,8 @@ private struct DeviceInspector: View {
                     .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
                     .disabled(model.run?.isActive == true)
             }
+        } else if model.isSimulated {
+            EmptyView()
         } else if model.linkMedium == .network {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Bridge address")
@@ -371,6 +377,7 @@ private struct DeviceInspector: View {
     }
 
     private var connectedPortName: String {
+        if model.isSimulated { return SimulatedLink.label }
         if model.linkMedium == .network {
             return model.bridgeEndpoint?.label ?? "Network bridge"
         }
@@ -896,6 +903,7 @@ extension AppModel {
             style: screen.preview
         )
         content.path = artworkPreview
+        content.ink = isSimulated ? simulatedInk : []
         content.pens = isGCodeArtwork ? [] : plotLayers.map(\.pen)
         content.drawBounds = artworkDrawBounds
         if case .outsideSheet(let edges) = artworkFit {
@@ -924,7 +932,9 @@ extension AppModel {
                 content.redraw = parts.redraw
                 content.remaining = parts.remaining
             } else if let parts = runPreviewParts {
-                content.done = parts.done
+                // On the simulated plotter the sheet shows what was drawn: the plan's own
+                // idea of it runs ahead of the pen by what the plotter has read.
+                content.done = isSimulated ? nil : parts.done
                 content.remaining = parts.remaining
                 if screen.preview == .progress, run?.isActive == true {
                     content.head = liveHeadPosition

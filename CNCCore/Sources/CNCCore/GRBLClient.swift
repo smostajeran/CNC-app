@@ -241,8 +241,10 @@ public final class GRBLClient: @unchecked Sendable {
         }
 
         // Opening a USB serial port resets the Nano; wait out its bootloader. A network
-        // bridge keeps its own serial port open, so nothing resets.
-        Thread.sleep(forTimeInterval: PlotterEndpoint.isEndpoint(path) ? 0.3 : 2.0)
+        // bridge keeps its own serial port open, so nothing resets, and a simulated
+        // plotter has no bootloader.
+        let noBootloader = PlotterEndpoint.isEndpoint(path) || SimulatedLink.isSimulated(path)
+        Thread.sleep(forTimeInterval: noBootloader ? 0.3 : 2.0)
         readLock.lock()
         defer { readLock.unlock() }
         readBuffer.removeAll()

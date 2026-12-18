@@ -22,6 +22,8 @@ struct BedPreviewContent {
     var originTarget: PlotPoint?
     /// The pen for each part of `path`, in plotting order. Empty when pens are not known.
     var pens: [PenPreset] = []
+    /// What a simulated pen has drawn on the sheet. Empty with a real plotter.
+    var ink: [[PlotPoint]] = []
 }
 
 /// Top view of the bed with the sheet where it sits and the pen path on it.
@@ -35,6 +37,8 @@ struct BedPreview: View {
     private static let steel = WS.steel
     private static let plotted = WS.accent
     static let redrawn = Color(hex: 0xC27A1A)
+    /// Ink a simulated pen has laid.
+    static let inked = WS.ink
     private static let remaining = Color(hex: 0xA6B4D7)
     private static let outside = WS.danger
 
@@ -152,6 +156,23 @@ struct BedPreview: View {
                     context.stroke(strokes(path, g), with: .color(Self.plotted), lineWidth: 1.5)
                 }
             }
+        }
+
+        // What a simulated pen put on the sheet, over the plan it was drawn from.
+        if !content.ink.isEmpty {
+            var laid = Path()
+            for stroke in content.ink {
+                guard let first = stroke.first else { continue }
+                laid.move(to: g.point(first))
+                for point in stroke.dropFirst() { laid.addLine(to: g.point(point)) }
+            }
+            // On a plot's own screens the ink is the plotted part, in its colour.
+            let plotting = content.style == .progress || content.style == .frozen
+            context.stroke(
+                laid,
+                with: .color(plotting ? Self.plotted : Self.inked),
+                style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
+            )
         }
 
         if content.style == .frameRequired || content.style == .framed, let bounds = content.drawBounds {

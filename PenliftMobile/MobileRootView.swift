@@ -100,6 +100,7 @@ struct MobileTopBar: View {
                     .foregroundColor(WS.ink)
                 ProjectControls(model: model)
                 Spacer(minLength: 8)
+                SimulatorMenu(model: model)
                 ConnectionChip(badge: chrome.connection)
             }
             WorkspaceEmergencyStop(enabled: chrome.emergencyStopEnabled, compact: compact, action: stop)
@@ -121,6 +122,10 @@ struct MobileTopBar: View {
                 .disabled(!chrome.deviceToolsEnabled)
             Button("Advanced") { openTool(.advanced) }
                 .disabled(!chrome.deviceToolsEnabled)
+            // A phone's bar has no room for the simulator's own control.
+            if compact, model.isSimulated {
+                Menu("Simulator") { SimulatorMenuItems(model: model) }
+            }
             Divider()
             Button("Settings") { model.showSettings = true }
         } label: {

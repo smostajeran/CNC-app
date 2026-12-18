@@ -9,6 +9,14 @@ final class AppModel: ObservableObject {
     @Published var selectedPort: String?
     /// How this device reaches the controller: a USB serial port, or a serial bridge on the network.
     @Published var linkMedium: LinkMedium = .usb
+    /// The plotter that is no plotter. `linkMedium == .simulated` connects to it.
+    let simulator = SimulatedPlotter.bachin3CTA4()
+    /// How many times faster than real time the simulated plotter runs.
+    @Published var simulationSpeed: Double = 1
+    /// What the simulated pen has drawn, in bed millimetres.
+    @Published var simulatedInk: [[PlotPoint]] = []
+    /// The real plotter's setup, put aside while the simulated one is in use.
+    var realPlotterSetup: MachineProfile?
     /// The device named in the workspace copy.
     @Published var hostDevice: HostDevice = .mac
     /// Address of the plotter's network serial bridge, as typed. Used when `linkMedium` is `.network`.
@@ -300,9 +308,9 @@ final class AppModel: ObservableObject {
     ///   - transport: the link to the plotter. Rehearsals pass a simulated one.
     ///   - workStore: where unsaved work and the memory of projects are kept. Fixtures pass
     ///     `nil`, rehearsals a scratch folder.
-    init(transport: GRBLTransport = LinkTransport(), workStore: WorkStore? = .standard) {
+    init(transport: GRBLTransport? = nil, workStore: WorkStore? = .standard) {
         self.workStore = workStore
-        client = GRBLClient(transport: transport)
+        client = GRBLClient(transport: transport ?? LinkTransport(simulated: simulator))
         coordinator = CommandCoordinator(client: client)
         linkMedium = Platform.linkMedium
         hostDevice = Platform.host
@@ -490,7 +498,8 @@ final class AppModel: ObservableObject {
 
     func persistMachine() {
         machine.clampPressureRange()
-        guard savesMachineProfile else { return }
+        // The simulated plotter's setup is never saved over a real plotter's.
+        guard savesMachineProfile, !isSimulated else { return }
         machine.saveToDefaults()
     }
 
@@ -507,12 +516,18 @@ final class AppModel: ObservableObject {
             return ports.first { $0.path == path }?.name
         case .network:
             return bridgeEndpoint?.label
+        case .simulated:
+            return SimulatedLink.label
         }
     }
 
     /// "USB" or "A network link", for sentences about what a connection does not prove.
     var linkSubject: String {
-        linkMedium == .usb ? "USB" : "A network link"
+        switch linkMedium {
+        case .usb: return "USB"
+        case .network: return "A network link"
+        case .simulated: return "The simulated plotter"
+        }
     }
 
     func refreshPorts() {
@@ -552,6 +567,8 @@ final class AppModel: ObservableObject {
             path = endpoint.path
             bridgeAddress = endpoint.label
             if savesMachineProfile { UserDefaults.standard.set(endpoint.label, forKey: Self.bridgeKey) }
+        case .simulated:
+            path = SimulatedLink.path
         }
         lastError = nil
         motionWarning = nil
@@ -559,7 +576,7 @@ final class AppModel: ObservableObject {
         connectionState = .connecting
         controllerResponded = false
         controllerQuiet = false
-        if savesMachineProfile { UserDefaults.standard.set(baudRate, forKey: Self.baudKey) }
+        if savesMachineProfile, !isSimulated { UserDefaults.standard.set(baudRate, forKey: Self.baudKey) }
         let baud = baudRate
         let client = self.client
         // A plot waiting to go on is reached without a reset: the plotter may still be
@@ -575,6 +592,8 @@ final class AppModel: ObservableObject {
                     self.controllerSettingsRead = false
                     // The Connect stage shows what is still unconfirmed; no separate notice.
                     self.noticeTitle = "Check power"
+                    // A simulated plotter has no motors to power.
+                    if self.isSimulated { self.motorsPowerConfirmed = true }
                     self.requestStatus()
                 }
             } catch {
@@ -3129,6 +3148,8 @@ final class AppModel: ObservableObject {
         if streamState == .waitingForPenChange {
             penChangeMessage = nil
             pauseLabel = nil
+            // The new pen went in with its tip on the paper, where the lift waits.
+            if runSeatsPenAtChanges { seatSimulatedPen() }
             penChangedDuringPlot()
         }
         runner.resume()
@@ -3156,10 +3177,13 @@ final class AppModel: ObservableObject {
         statusTimer = nil
         guard isConnected else { return }
         // Always poll while linked so Head position stays live after Completed / return-to-origin.
-        statusTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        // The simulated plotter is watched more closely: its ink is drawn as it is laid.
+        let interval = isSimulated ? 0.2 : 0.5
+        statusTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isConnected else { return }
                 self.requestStatus()
+                self.refreshSimulatedInk()
                 self.workspaceTick()
             }
         }

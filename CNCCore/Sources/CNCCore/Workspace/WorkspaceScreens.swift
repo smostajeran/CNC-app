@@ -40,7 +40,8 @@ public enum Workspace {
         switch inputs.link {
         case .offline, .fault: connection = Badge("Offline", .neutral)
         case .connecting: connection = Badge("Connecting…", .neutral)
-        case .connected: connection = Badge("Connected", .ok)
+        // A simulated plotter is never called connected: nothing real is.
+        case .connected: connection = Badge(inputs.medium == .simulated ? "Simulated" : "Connected", .ok)
         case .notResponding: connection = Badge("Not responding", .warning)
         }
         return WorkspaceChrome(
@@ -59,6 +60,7 @@ public enum Workspace {
         let controllerOK = linkOK && inputs.controllerResponded
         let powerOK = linkOK && inputs.motorPowerConfirmed
         let network = inputs.medium == .network
+        let simulated = inputs.medium == .simulated
         let host = inputs.host
 
         var screen = WorkspaceScreen(
@@ -114,9 +116,15 @@ public enum Workspace {
         ]
         screen.deviceRows = [
             InfoRow("Bed travel", String(format: "%.0f × %.0f mm", inputs.bedWidthMm, inputs.bedHeightMm)),
-            InfoRow(network ? "Network link" : "USB serial", linkLabel(inputs)),
-            InfoRow("12 V motor power", powerOK ? "Confirmed" : "Not yet confirmed"),
+            InfoRow(simulated ? "Plotter" : (network ? "Network link" : "USB serial"), linkLabel(inputs)),
+            InfoRow("12 V motor power", simulated ? "Not needed" : (powerOK ? "Confirmed" : "Not yet confirmed")),
         ]
+        if simulated {
+            screen.checklist[0] = linkOK
+                ? .done("Simulated plotter", "Penlift is talking to the simulated plotter.")
+                : ChecklistRow("1", .neutral, "Simulated plotter", "No cable or network is needed. Choose Connect.")
+            screen.checklist[1] = .done("12 V motor power", "Not needed: nothing real moves.")
+        }
         screen.callout = network
             ? Callout(
                 .warning,
@@ -129,7 +137,26 @@ public enum Workspace {
                 "\(host.sentenceStart) can see a plotter even when the motors have no power."
             )
 
+        if simulated {
+            screen.callout = Callout(
+                .info,
+                "Nothing real moves",
+                "This is a simulated Bachin 3C TA4. It answers as the plotter does, its moves take the time "
+                    + "they would, and the preview shows what its pen draws."
+            )
+        }
+
         switch inputs.link {
+        case .offline where simulated:
+            screen.id = "connect.simulated"
+            screen.title = "Simulated plotter"
+            screen.subtitle = "Try Penlift without a plotter. Nothing real moves."
+            screen.badge = Badge("Simulated", .info)
+            screen.bar = ActionBar(
+                SimulatedLink.label,
+                "Connect to use it in place of a plotter.",
+                [BarButton(.useRealPlotter, "Use a real plotter"), BarButton(.connect, "Connect", role: .primary)]
+            )
         case .offline:
             if let port = inputs.portLabel {
                 screen.id = "connect.found"
@@ -150,9 +177,22 @@ public enum Workspace {
             screen.bar = ActionBar(
                 "Connection failed",
                 message,
-                (network ? [] : [BarButton(.refreshCables, "Scan for plotter")])
+                (simulated
+                    ? [BarButton(.useRealPlotter, "Use a real plotter")]
+                    : (network ? [] : [BarButton(.refreshCables, "Scan for plotter")]))
                     + [BarButton(.connect, "Connect", role: .primary, enabled: inputs.portLabel != nil)]
             )
+        default:
+            break
+        }
+        // With no plotter connected, the simulated one is always within reach.
+        if !simulated, screen.id == "connect.offline" || screen.id == "connect.found" || screen.id == "connect.failed" {
+            screen.bar.buttons.insert(BarButton(.useSimulatedPlotter, "Try without a plotter"), at: 0)
+        }
+
+        switch inputs.link {
+        case .offline, .fault:
+            break
         case .connecting:
             screen.id = "connect.connecting"
             screen.badge = Badge("Connecting", .info)
@@ -164,16 +204,20 @@ public enum Workspace {
         case .notResponding:
             screen.id = "connect.notResponding"
             screen.title = "Plotter not responding"
-            screen.subtitle = network
-                ? "The network link is open, but the controller has stopped answering."
-                : "The USB port is open, but the controller has stopped answering."
+            screen.subtitle = simulated
+                ? "The simulated plotter has stopped answering."
+                : (network
+                    ? "The network link is open, but the controller has stopped answering."
+                    : "The USB port is open, but the controller has stopped answering.")
             screen.badge = Badge("Not responding", .danger)
             screen.callout = Callout(
                 .danger,
                 "Keep clear of the carriage",
-                network
-                    ? "Penlift cannot confirm the plotter's state. Check the bridge, the Wi-Fi network and the 12 V supply."
-                    : "Penlift cannot confirm the plotter's state. Check the cable and the 12 V supply."
+                simulated
+                    ? "Penlift cannot confirm the simulated plotter's state. Reconnect to it."
+                    : (network
+                        ? "Penlift cannot confirm the plotter's state. Check the bridge, the Wi-Fi network and the 12 V supply."
+                        : "Penlift cannot confirm the plotter's state. Check the cable and the 12 V supply.")
             )
             screen.bar = ActionBar(
                 "Controller not responding",
@@ -184,9 +228,11 @@ public enum Workspace {
             if !inputs.controllerResponded {
                 screen.id = "connect.awaitingController"
                 screen.title = "Check the controller"
-                screen.subtitle = network
-                    ? "\(host.sentenceStart) reached the bridge. Check that the plotter's controller answers."
-                    : "\(host.sentenceStart) sees a serial device. Check that the plotter's controller answers."
+                screen.subtitle = simulated
+                    ? "The simulated plotter is open. Check that its controller answers."
+                    : (network
+                        ? "\(host.sentenceStart) reached the bridge. Check that the plotter's controller answers."
+                        : "\(host.sentenceStart) sees a serial device. Check that the plotter's controller answers.")
                 screen.badge = Badge("Not checked", .warning)
                 screen.bar = ActionBar(
                     "Controller not checked",
@@ -242,9 +288,11 @@ public enum Workspace {
             } else {
                 screen.id = "connect.ready"
                 screen.title = "Plotter connected"
-                screen.subtitle = network
-                    ? "The network link and motor power are confirmed. Choose what you want to plot."
-                    : "USB and motor power are confirmed. Choose what you want to plot."
+                screen.subtitle = simulated
+                    ? "The simulated plotter is ready. Choose what you want to plot."
+                    : (network
+                        ? "The network link and motor power are confirmed. Choose what you want to plot."
+                        : "USB and motor power are confirmed. Choose what you want to plot.")
                 screen.badge = Badge("Ready", .ok)
                 screen.callout = Callout(
                     .info,
@@ -253,7 +301,7 @@ public enum Workspace {
                 )
                 screen.bar = ActionBar(
                     "Device ready",
-                    "TA-4 connected · 12 V confirmed",
+                    simulated ? "Simulated plotter connected" : "TA-4 connected · 12 V confirmed",
                     [
                         BarButton(.checkMovement, "Check movement"),
                         BarButton(.chooseArtwork, "Choose artwork", role: .primary),
@@ -270,9 +318,10 @@ public enum Workspace {
             if inputs.medium == .network {
                 return inputs.portLabel == nil ? "No address set" : "Not connected"
             }
+            if inputs.medium == .simulated { return "Simulated, not connected" }
             return inputs.portLabel == nil ? "Not detected" : "Found, not connected"
         case .connecting: return "Connecting…"
-        case .connected: return "Connected"
+        case .connected: return inputs.medium == .simulated ? "Simulated" : "Connected"
         case .notResponding: return "Not responding"
         }
     }
