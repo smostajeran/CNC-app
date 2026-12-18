@@ -374,22 +374,6 @@ private struct DeviceInspector: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        // With no plotter to hand, the simulated one stands in for it.
-        if !model.isSimulated, !model.isConnected {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("No plotter to hand?")
-                    .font(WS.font(12, .semibold))
-                    .foregroundColor(WS.ink)
-                Text("Use a simulated one. Nothing real moves.")
-                    .font(WS.font(11))
-                    .foregroundColor(WS.steel)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Try without a plotter") { model.perform(.useSimulatedPlotter) }
-                    .buttonStyle(WorkspaceButtonStyle(height: 30, horizontalPadding: 12, fontSize: 12))
-                    .disabled(model.connectionState == .connecting)
-            }
-            .padding(.top, 4)
-        }
     }
 
     private var connectedPortName: String {

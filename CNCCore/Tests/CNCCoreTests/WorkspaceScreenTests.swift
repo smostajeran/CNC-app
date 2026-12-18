@@ -64,7 +64,7 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.callout?.title, "USB is not motor power")
         XCTAssertEqual(screen.deviceRows.map(\.value), ["390 × 200 mm", "Not detected", "Not yet confirmed"])
         XCTAssertEqual(screen.bar.title, "Device offline")
-        XCTAssertEqual(titles(screen.bar), ["Scan for plotter"])
+        XCTAssertEqual(titles(screen.bar), ["Try without a plotter", "Scan for plotter"])
 
         let chrome = Workspace.chrome(WorkspaceInputs(), selected: .connect)
         XCTAssertEqual(chrome.connection, Badge("Offline", .neutral))
@@ -139,7 +139,7 @@ final class WorkspaceScreenTests: XCTestCase {
         XCTAssertEqual(screen.callout?.body, "This iPhone can reach a plotter even when the motors have no power.")
         XCTAssertEqual(screen.deviceRows.map(\.label), ["Bed travel", "Network link", "12 V motor power"])
         XCTAssertEqual(screen.deviceRows[1].value, "No address set")
-        XCTAssertEqual(titles(screen.bar), ["Connect"])
+        XCTAssertEqual(titles(screen.bar), ["Try without a plotter", "Connect"])
         XCTAssertEqual(screen.bar.button(.connect)?.enabled, false, "there is nothing to connect to yet")
         XCTAssertNil(screen.bar.button(.refreshCables), "there are no cables to scan for")
 
@@ -154,7 +154,7 @@ final class WorkspaceScreenTests: XCTestCase {
         inputs.link = .fault("Could not connect to 192.168.4.1:23: Connection refused.")
         screen = Workspace.connect(inputs)
         XCTAssertEqual(screen.id, "connect.failed")
-        XCTAssertEqual(titles(screen.bar), ["Connect"])
+        XCTAssertEqual(titles(screen.bar), ["Try without a plotter", "Connect"])
 
         XCTAssertEqual(Workspace.chrome(inputs, selected: .connect).rows[0].subtitle, "Network & motor power")
         XCTAssertEqual(Workspace.chrome(WorkspaceInputs(), selected: .connect).rows[0].subtitle, "USB & motor power")
@@ -797,7 +797,7 @@ final class WorkspaceScreenTests: XCTestCase {
     func testConnectStatesBetweenOfflineAndReady() {
         var inputs = WorkspaceInputs()
         inputs.portLabel = "usbserial-1420"
-        XCTAssertEqual(titles(Workspace.connect(inputs).bar), ["Scan for plotter", "Connect"])
+        XCTAssertEqual(titles(Workspace.connect(inputs).bar), ["Try without a plotter", "Scan for plotter", "Connect"])
         XCTAssertEqual(Workspace.connect(inputs).deviceRows[1].value, "Found, not connected")
 
         inputs.link = .connecting

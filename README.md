@@ -15,6 +15,7 @@ Native **macOS**, **iPhone** and **iPad** host for the Bachin **T-A4** pen plott
 - [Cutting with a knife](docs/knife-cutting.md)
 - [Resuming a plot after the connection drops](docs/plot-resume.md)
 - [Aligning the pen before a plot](docs/pen-alignment.md)
+- [Using Penlift without a plotter: the simulated plotter](docs/simulator.md)
 - [Accounts: API contract](docs/account/api-v1.md), [backend handover](docs/account/handover.md) and [privacy drafts](docs/account/privacy.md)
 
 ## Project layout
@@ -126,7 +127,7 @@ One window, four stages in the sidebar, and the same toolbar on every screen: co
 
 | Stage | What it does |
 |---|---|
-| **Connect** | USB, 12 V motor power and the controller are confirmed separately. A USB connection alone never counts as motor power. |
+| **Connect** | USB, 12 V motor power and the controller are confirmed separately. A USB connection alone never counts as motor power. With no plotter, **Try without a plotter** connects a simulated one. |
 | **Prepare** | Create a design in the design studio, open or drop an SVG / G-code file, paste, sketch, or build a page. Place the artwork on the sheet, set the paper origin on the bed, review pen layers. |
 | **Check** | Preflight. **Frame plot area** is refused until the artwork fits the sheet and the plotter is ready; **Align pen** seats the pen at its drawing height, with its tip resting on the paper, and draws a test mark; **Start plot** unlocks only after that and after a pen-raised frame pass has finished for this exact job. |
 | **Plot** | Progress from acknowledged lines. **Pause plot** pauses, **Stop plot…** pauses and asks before ending the plot, then raises the pen once the plotter has acknowledged, **Emergency Stop** halts and resets the controller at once. |

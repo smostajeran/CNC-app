@@ -9,10 +9,19 @@ import Foundation
 /// the simulated pen laid, where the drawing was placed.
 @MainActor
 enum SimulatorRehearsal {
-    private static let drawing = """
-    <svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">\
-    <path d="M0 0 L40 0 L40 20 L0 20 Z" fill="none" stroke="black" stroke-width="0.3"/></svg>
-    """
+    /// Twelve squares in a 4 × 3 grid, 80 × 58 mm over all: enough pen lifts and travel
+    /// for the time it takes to mean something.
+    private static let drawing: String = {
+        var paths = ""
+        for row in 0..<3 {
+            for column in 0..<4 {
+                let x = column * 20
+                let y = row * 20
+                paths += "<path d=\"M\(x) \(y) h18 v18 h-18 Z\" fill=\"none\" stroke=\"black\" stroke-width=\"0.3\"/>"
+            }
+        }
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"78mm\" height=\"58mm\" viewBox=\"0 0 78 58\">\(paths)</svg>"
+    }()
 
     static func run() async -> [String] {
         var failures: [String] = []
@@ -36,7 +45,11 @@ enum SimulatorRehearsal {
         check(model.machine == .simulatedBachin3CTA4, "the simulated plotter's setup was not loaded")
         check(screen() == "connect.simulated", "the simulated plotter showed \(screen()) before connecting")
         check(model.workspaceScreen.bar.button(.connect)?.enabled == true, "the simulated plotter could not be connected")
-        model.setSimulationSpeed(16)
+        // Sixteen times real time, unless a slower run is asked for to time the plot closely.
+        let speed = ProcessInfo.processInfo.environment["PENLIFT_SIMULATOR_SPEED"].flatMap(Double.init) ?? 16
+        model.setSimulationSpeed(speed)
+        // The clamp is empty until a pen is seated in it.
+        plotter.removePen()
 
         // 2. It connects with no cable, no address and no motor power to confirm.
         model.perform(.connect)
@@ -108,12 +121,16 @@ enum SimulatorRehearsal {
         }
         check(plotter.ink.count == 1, "the frame pass, pen raised, left ink: \(plotter.ink.count) strokes")
         check(screen() == "check.ready", "a seated pen and a framed job showed \(screen())")
+        let began = Date()
         model.startPlot()
         // Part-way through, the sheet has some of the drawing and not all of it.
         check(await settled(within: 30) { model.run?.kind == .plot && plotter.ink.count > 1 }, "no ink appeared while it plotted")
-        guard await settled(within: 60, { model.run?.kind == .plot && model.run?.phase == .completed }) else {
+        guard await settled(within: 240, { model.run?.kind == .plot && model.run?.phase == .completed }) else {
             return failures + ["the plot did not finish: \(String(describing: model.run?.phase)), \(model.lastError ?? "")"]
         }
+        let took = Date().timeIntervalSince(began) * model.simulationSpeed
+        let estimated = model.run?.estimatedTotal ?? 0
+        print(String(format: "simulator: the plot was estimated at %.0f s and took %.0f s of the plotter's time", estimated, took))
         model.refreshSimulatedInk()
         let drawn = model.simulatedInk.dropFirst().flatMap { $0 }
         if let minX = drawn.map(\.x).min(), let maxX = drawn.map(\.x).max(),

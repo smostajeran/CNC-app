@@ -182,6 +182,17 @@ public enum Workspace {
                     : (network ? [] : [BarButton(.refreshCables, "Scan for plotter")]))
                     + [BarButton(.connect, "Connect", role: .primary, enabled: inputs.portLabel != nil)]
             )
+        default:
+            break
+        }
+        // With no plotter connected, the simulated one is always within reach.
+        if !simulated, screen.id == "connect.offline" || screen.id == "connect.found" || screen.id == "connect.failed" {
+            screen.bar.buttons.insert(BarButton(.useSimulatedPlotter, "Try without a plotter"), at: 0)
+        }
+
+        switch inputs.link {
+        case .offline, .fault:
+            break
         case .connecting:
             screen.id = "connect.connecting"
             screen.badge = Badge("Connecting", .info)

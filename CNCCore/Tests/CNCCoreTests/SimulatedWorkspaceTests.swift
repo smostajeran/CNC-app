@@ -61,11 +61,29 @@ final class SimulatedWorkspaceTests: XCTestCase {
         XCTAssertEqual(screen.bar.detail, "Opening Simulated Bachin 3C TA4 and waiting for the controller.")
     }
 
-    func testARealPlottersScreensAreAsTheyWere() {
-        var inputs = WorkspaceInputs()
-        XCTAssertNil(Workspace.connect(inputs).bar.button(.useRealPlotter))
-        XCTAssertEqual(Workspace.connect(inputs).id, "connect.offline")
-        inputs.link = .connected
-        XCTAssertEqual(Workspace.chrome(inputs, selected: .connect).connection, Badge("Connected", .ok))
+    func testWithNoPlotterConnectedTheSimulatedOneIsOffered() {
+        // It is in the bar, which every size of window and screen shows.
+        var usb = WorkspaceInputs()
+        XCTAssertEqual(Workspace.connect(usb).id, "connect.offline")
+        XCTAssertEqual(Workspace.connect(usb).bar.buttons.map(\.title), ["Try without a plotter", "Scan for plotter"])
+        usb.portLabel = "usbserial-210"
+        XCTAssertEqual(
+            Workspace.connect(usb).bar.buttons.map(\.title),
+            ["Try without a plotter", "Scan for plotter", "Connect"]
+        )
+        usb.link = .fault("The port is busy.")
+        XCTAssertEqual(Workspace.connect(usb).bar.button(.useSimulatedPlotter)?.enabled, true)
+
+        var network = WorkspaceInputs()
+        network.medium = .network
+        XCTAssertEqual(Workspace.connect(network).bar.buttons.map(\.title), ["Try without a plotter", "Connect"])
+
+        // Not while a real plotter is being reached or is connected.
+        usb.link = .connecting
+        XCTAssertNil(Workspace.connect(usb).bar.button(.useSimulatedPlotter))
+        usb.link = .connected
+        XCTAssertNil(Workspace.connect(usb).bar.button(.useSimulatedPlotter))
+        XCTAssertNil(Workspace.connect(usb).bar.button(.useRealPlotter))
+        XCTAssertEqual(Workspace.chrome(usb, selected: .connect).connection, Badge("Connected", .ok))
     }
 }
