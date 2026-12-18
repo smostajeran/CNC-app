@@ -238,3 +238,146 @@ public enum AIRefusal {
         return .other("Penlift's AI answered with an error (\(status)). Try again.")
     }
 }
+
+/// What Penlift's AI has been asked, by whom, and what it has cost: the whole state of
+/// the service that relays requests to Claude. It knows nothing about sign-ins; whoever
+/// uses it says which customer is asking.
+public struct AILedger: Codable, Equatable, Sendable {
+    /// An answer to send in place of Claude's.
+    public struct Refused: Error, Equatable, Sendable {
+        public var status: Int
+        public var code: String
+        public var message: String
+        public var retryAfter: Int?
+    }
+
+    private struct Meter: Codable, Equatable {
+        var day: String
+        var dayCount: Int
+        var month: String
+        var monthCount: Int
+    }
+
+    private struct Open: Codable, Equatable {
+        var customerId: String
+        var day: String
+        var month: String
+        var startedAt: Date
+    }
+
+    private var meters: [String: Meter] = [:]
+    /// Dollars spent on Claude, by month ("2026-12").
+    private var spend: [String: Double] = [:]
+    private var open: [String: Open] = [:]
+    private var counter = 0
+
+    public init() {}
+
+    private func meter(of customerId: String, at now: Date) -> Meter {
+        let day = AICalendar.day(now), month = AICalendar.month(now)
+        var meter = meters[customerId] ?? Meter(day: day, dayCount: 0, month: month, monthCount: 0)
+        if meter.day != day { meter.day = day; meter.dayCount = 0 }
+        if meter.month != month { meter.month = month; meter.monthCount = 0 }
+        return meter
+    }
+
+    public func spend(inMonthOf date: Date) -> Double {
+        spend[AICalendar.month(date)] ?? 0
+    }
+
+    /// Whether this customer can ask now, and what they have used.
+    public func allowance(of customerId: String, at now: Date, settings: AISettings, configured: Bool) -> AIAllowance {
+        let used = meter(of: customerId, at: now)
+        var answer = AIAllowance(
+            available: true, dailyLimit: settings.dailyRequests, dailyUsed: used.dayCount,
+            monthlyLimit: settings.monthlyRequests, monthlyUsed: used.monthCount
+        )
+        if !configured {
+            answer.available = false
+            answer.reason = "not_configured"
+        } else if (spend[used.month] ?? 0) >= settings.monthlyCeilingUSD {
+            answer.available = false
+            answer.reason = "paused"
+            answer.resetsAt = AICalendar.nextMonth(after: now)
+        } else if used.monthCount >= settings.monthlyRequests {
+            answer.available = false
+            answer.reason = "allowance_used"
+            answer.resetsAt = AICalendar.nextMonth(after: now)
+        } else if used.dayCount >= settings.dailyRequests {
+            answer.available = false
+            answer.reason = "allowance_used"
+            answer.resetsAt = AICalendar.nextDay(after: now)
+        }
+        return answer
+    }
+
+    /// Checks a request and counts it against the customer. Close the grant with `finish`.
+    public mutating func grant(
+        _ asked: AIMessagesRequest, to customerId: String, at now: Date, settings: AISettings, configured: Bool
+    ) -> Result<AIGrant, Refused> {
+        switch AIRules.check(asked, settings: settings) {
+        case .invalid(let message):
+            return .failure(Refused(status: 422, code: "validation_failed", message: message))
+        case .tooLarge(let message):
+            return .failure(Refused(status: 413, code: "too_large", message: message))
+        case nil:
+            break
+        }
+        let state = allowance(of: customerId, at: now, settings: settings, configured: configured)
+        if !state.available {
+            let wait = state.resetsAt.map { max(Int($0.timeIntervalSince(now).rounded(.up)), 1) }
+            switch state.reason {
+            case "not_configured":
+                return .failure(Refused(
+                    status: 503, code: "ai_not_configured", message: "Penlift's AI is not set up yet. Use your own key for now."
+                ))
+            case "paused":
+                return .failure(Refused(
+                    status: 503, code: "ai_paused",
+                    message: "Penlift's AI is resting until next month. Use your own key until then.", retryAfter: wait
+                ))
+            default:
+                let whole = state.monthlyUsed >= state.monthlyLimit
+                return .failure(Refused(
+                    status: 409, code: "ai_allowance_used",
+                    message: whole
+                        ? "You have used this month's \(state.monthlyLimit) AI requests. They come back next month."
+                        : "You have used today's \(state.dailyLimit) AI requests. They come back tomorrow.",
+                    retryAfter: wait
+                ))
+            }
+        }
+        guard let body = try? AIRules.upstreamBody(for: asked) else {
+            return .failure(Refused(status: 500, code: "server_error", message: "The request could not be written."))
+        }
+        var used = meter(of: customerId, at: now)
+        used.dayCount += 1
+        used.monthCount += 1
+        meters[customerId] = used
+        // A request never closed, because the service stopped, is forgotten after an hour.
+        open = open.filter { $0.value.startedAt > now.addingTimeInterval(-3600) }
+        counter += 1
+        let grant = AIGrant(id: "aig_\(counter)_\(UUID().uuidString.prefix(8).lowercased())", upstreamBody: body)
+        open[grant.id] = Open(customerId: customerId, day: used.day, month: used.month, startedAt: now)
+        return .success(grant)
+    }
+
+    /// Closes a request with what it used. With no usage, nothing came back from Claude
+    /// and the request is given back to the customer. Closing twice changes nothing.
+    public mutating func finish(_ grant: AIGrant, usage: AIUsage?, settings: AISettings) {
+        guard let record = open.removeValue(forKey: grant.id) else { return }
+        if let usage {
+            spend[record.month, default: 0] += usage.costUSD(settings)
+        } else if var used = meters[record.customerId] {
+            if used.day == record.day { used.dayCount = max(used.dayCount - 1, 0) }
+            if used.month == record.month { used.monthCount = max(used.monthCount - 1, 0) }
+            meters[record.customerId] = used
+        }
+    }
+
+    /// Forgets a customer's counts. What was spent stays: it was spent.
+    public mutating func forget(_ customerId: String) {
+        meters[customerId] = nil
+        open = open.filter { $0.value.customerId != customerId }
+    }
+}
