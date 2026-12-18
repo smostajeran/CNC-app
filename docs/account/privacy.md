@@ -12,6 +12,7 @@ Until then Penlift's current disclosures stay correct, because the app sends not
 | When the service is contacted | When the customer signs in, opens Settings while signed in, or presses something in Settings. Never at launch, never in the background. |
 | Sent at sign-in | Email address or Sign in with Apple token, the kind of device (Mac, iPad, iPhone), the app version, the device's language and region setting, a random installation ID made by the app. |
 | Sent when the customer chooses | Name, display name, profile picture, country, language. Device name, model and system version when a device is registered. For a plotter: nickname, model, firmware version, drawing area and pen-lift type. Apple's signed purchase record when a purchase is linked. Email preferences. |
+| Sent when the customer uses Penlift's AI | Only for a customer who is signed in, has no Claude key saved, and presses Generate or asks Write for a summary: the description typed, or the words to summarise, and the conversation so far. The service adds its instructions, passes the request to Anthropic and passes the answer back. It keeps a count of requests and their size in tokens for the allowance and the budget. It does not keep the words sent or the answer. |
 | Never sent | Artwork, projects, G-code, how the plotter is reached (serial port, address, Wi-Fi), calibration, the Claude API key, contacts, location, usage or diagnostics. |
 | Tracking | None. No analytics, no advertising identifiers, no third-party SDKs. |
 | Stored on the device | Sign-in tokens and the installation ID, in the Keychain, not synced to iCloud. |
@@ -35,8 +36,14 @@ Until then Penlift's current disclosures stay correct, because the app sends not
 > We use this to run your account and show it to you on your devices. We send you product
 > news only if you switch it on. Sign-in codes and security messages are always sent.
 >
-> We do not collect your drawings, projects, plotter connection details or calibration,
-> or your Claude API key. They stay on your devices. Penlift has no analytics and no
+> If you use Penlift's AI while signed in, what you type for a drawing, or the text you
+> ask us to summarise, is sent to our service and passed to Anthropic, our AI provider, to
+> make the drawing or summary. We keep a count of your requests and their size. We do not
+> keep what you sent or what came back. **[to confirm against Anthropic's retention terms
+> for the API account used.]**
+>
+> Otherwise we do not collect your drawings, projects, plotter connection details or
+> calibration, or your Claude API key. They stay on your devices. Penlift has no analytics and no
 > advertising, and we do not sell or share your data.
 >
 > You can download everything we hold about you, or delete your account, in Penlift under

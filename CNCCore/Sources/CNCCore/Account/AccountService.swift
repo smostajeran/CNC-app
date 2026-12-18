@@ -282,6 +282,22 @@ public actor AccountService {
         _ = store.save(updated)
     }
 
+    // MARK: Penlift's AI
+
+    public func aiAllowance() async throws -> AIAllowance {
+        try await call(AccountAPI.aiAllowance)
+    }
+
+    /// The request that asks Penlift's AI, with a sign-in that is good now. The answer is
+    /// a stream, so the app sends this itself and reads the lines as they come.
+    public func aiCall(kind: AIKind, turns: [ClaudeTurn]) async throws -> AccountHTTPRequest {
+        let api = self.api
+        let endpoint = AccountAPI.aiMessages(AIMessagesRequest(kind: kind, turns: turns))
+        var request = try await authorized { token in try api.request(endpoint, token: token) }
+        request.headers["Accept"] = "text/event-stream"
+        return request
+    }
+
     // MARK: Profile
 
     /// The account as the service has it now.

@@ -327,6 +327,77 @@ final class AccountAITests: XCTestCase {
         XCTAssertThrowsError(try ReferenceAccountServer(restoring: Data("{}".utf8)))
     }
 
+    func testTheAppAsksThroughItsOwnSignIn() async throws {
+        let app = AccountTests.app(on: server)
+        try await AccountTests.signIn(app, as: "ada@example.test", on: server)
+        let allowance = try await app.service.aiAllowance()
+        XCTAssertEqual(allowance.dailyLimit, 5)
+        XCTAssertTrue(allowance.available)
+
+        let call = try await app.service.aiCall(kind: .drawing, turns: [ClaudeTurn(role: .user, text: "A kite")])
+        XCTAssertEqual(call.method, "POST")
+        XCTAssertTrue(call.url.absoluteString.hasSuffix("/v1/me/ai/messages"), call.url.absoluteString)
+        XCTAssertEqual(call.url.scheme, "https")
+        XCTAssertEqual(call.headers["Accept"], "text/event-stream")
+        XCTAssertEqual(call.headers["Content-Type"], "application/json")
+        let answer = try await server.send(call)
+        XCTAssertEqual(answer.status, 200)
+        XCTAssertEqual((asked.all.last?["messages"] as? [[String: String]])?.first?["content"], "A kite")
+        XCTAssertEqual(asked.all.last?["system"] as? String, GeneratePrompt.system)
+
+        // An access token that has run out is renewed before the request is made.
+        server.advance(by: 16 * 60)
+        let later = try await app.service.aiCall(kind: .summary, turns: [ClaudeTurn(role: .user, text: "Shorten this.")])
+        XCTAssertNotEqual(later.headers["Authorization"], call.headers["Authorization"])
+        let second = try await server.send(later)
+        XCTAssertEqual(second.status, 200)
+        let used = try await app.service.aiAllowance()
+        XCTAssertEqual(used.dailyUsed, 2)
+
+        await app.service.signOut()
+        do {
+            _ = try await app.service.aiCall(kind: .drawing, turns: [ClaudeTurn(role: .user, text: "A kite")])
+            XCTFail("a signed-out app could still ask")
+        } catch {
+            XCTAssertEqual(error as? AccountError, .signedOut)
+        }
+    }
+
+    func testALongSourceIsCutToWhatPenliftsAITakes() async throws {
+        let long = String(repeating: "word ", count: 60_000) // 300,000 characters
+        let request = WriteRequest(source: long, title: "A long book", length: .halfSheet, form: .points, wordsPerSheet: 180)
+
+        // Sent as it would go to Anthropic with a key of one's own, the service refuses it.
+        let refused = try await ask(try await token(), kind: "summary", turns: [["role": "user", "text": WritePrompt.user(request)]])
+        XCTAssertEqual(refused.status, 413)
+
+        // Cut for Penlift's AI it fits, and says it was cut.
+        let text = WritePrompt.user(request, longestSource: WritePrompt.longestHostedSource)
+        XCTAssertLessThanOrEqual(text.count, server.settings.ai.maxSummaryCharacters)
+        XCTAssertTrue(text.contains("only the first part"))
+        XCTAssertTrue(WritePrompt.clip(long, to: WritePrompt.longestHostedSource).wasCut)
+        XCTAssertFalse(WritePrompt.clip(long).wasCut)
+        let answered = try await ask(try await token(), kind: "summary", turns: [["role": "user", "text": text]])
+        XCTAssertEqual(answered.status, 200)
+    }
+
+    func testARefusalIsPutInWordsForTheCustomer() async throws {
+        server.settings.ai.dailyRequests = 0
+        let refused = try await ask(try await token())
+        XCTAssertEqual(
+            AIRefusal.failure(status: refused.status, body: refused.body),
+            .other("You have used today's 0 AI requests. They come back tomorrow.")
+        )
+        XCTAssertEqual(
+            AIRefusal.failure(status: 401, body: Data()),
+            .other("Your Penlift sign-in has ended. Sign in again to use Penlift's AI.")
+        )
+        XCTAssertEqual(
+            AIRefusal.failure(status: 502, body: Data("<html>".utf8)),
+            .other("Penlift's AI answered with an error (502). Try again.")
+        )
+    }
+
     func testAServiceCanHandOverItsMailAndKeepNoRequests() async throws {
         server.keepsRequests = false
         _ = try await token()

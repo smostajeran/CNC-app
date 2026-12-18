@@ -80,7 +80,7 @@ For making something to plot without a drawing program or an SVG file. **Prepare
 | Panel | What it adds |
 |---|---|
 | **Templates** | Thank-you card, birthday card, invitation, save the date, envelope, place card, gift tag, sign, note, certificate and menu. Each sets the paper size and lays out text and graphics to edit. |
-| **Generate** | Describe a drawing and Claude draws it in pen lines: blueprint, patent drawing, floor plan or line art, split across the page's pens. Uses your own Claude Console account, by sign-in or API key, and is charged to it. See [Pens and Generate](docs/pens-and-generate.md). |
+| **Generate** | Describe a drawing and Claude draws it in pen lines: blueprint, patent drawing, floor plan or line art, split across the page's pens. Uses your own Claude Console account, by sign-in or API key, and is charged to it; where a Penlift account service is set up, signing in to Penlift is enough and no key is needed. See [Pens and Generate](docs/pens-and-generate.md). |
 | **Write** | Words written out by hand: typed or pasted text, a web page or a PDF, as they are or summarised first by Claude to a note, half a sheet or a full sheet. Runs on to further sheets when one is not enough. See [Write](docs/write.md). |
 | **Form** | Fill in a printed form: its PDF or a photo of it shows behind the page, and the pen writes only your answers, ticks and signature. Reads the fields of a fillable PDF and saves a filled copy. See [Filling in a printed form](docs/form-filler.md). |
 | **Text** | A heading, a line of text or handwriting, in 32 single-line letterings in four groups: 10 handwriting, 9 script, 4 print and 9 classic. Change the words, the lettering, the letter height and the alignment. |

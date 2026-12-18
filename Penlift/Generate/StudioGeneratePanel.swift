@@ -6,13 +6,14 @@ struct StudioGeneratePanel: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        GeneratePanelBody(session: model.generate)
+        GeneratePanelBody(session: model.generate, account: model.account)
     }
 }
 
 private struct GeneratePanelBody: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: GenerateSession
+    @ObservedObject var account: AccountModel
     @State private var keyText = ""
 
     var body: some View {
@@ -31,6 +32,9 @@ private struct GeneratePanelBody: View {
             }
         }
         .onAppear { session.checkKey() }
+        // Signing in to Penlift, or out of it, changes whether a key is needed.
+        .onChange(of: account.isSignedIn) { _ in session.checkKey() }
+        .task(id: account.isSignedIn) { await account.refreshAIAllowance() }
     }
 
     // MARK: - Key
@@ -43,6 +47,21 @@ private struct GeneratePanelBody: View {
         )
         if let notice = session.notice {
             CalloutView(callout: Callout(.warning, "Not connected yet", notice))
+        }
+        if account.isAvailable {
+            // The way in that needs nothing from Anthropic.
+            label("Use Penlift’s AI")
+            small("Sign in to your Penlift account and draw without a key. Each account gets a few requests a day.")
+            SignInCard(account: account, narrow: true)
+            HStack(spacing: 8) {
+                Rectangle().fill(WS.mist).frame(height: 1)
+                Text("or use your own Claude account")
+                    .font(WS.font(10, .medium))
+                    .foregroundColor(WS.steel)
+                    .fixedSize()
+                Rectangle().fill(WS.mist).frame(height: 1)
+            }
+            .accessibilityHidden(true)
         }
         if session.canSignIn {
             signInChoice
@@ -135,6 +154,9 @@ private struct GeneratePanelBody: View {
             title: "Draw with Claude",
             detail: "Say what to draw. It comes back as pen lines for this paper and these pens."
         )
+        if session.usesPenlift, let line = account.aiAllowanceLine {
+            small(line)
+        }
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
             ForEach(GenerateStyle.allCases) { style in
                 styleButton(style)

@@ -8,7 +8,10 @@ import UniformTypeIdentifiers
 /// steps: say who you are, then prove it with a code or with Apple.
 struct SignInCard: View {
     @ObservedObject var account: AccountModel
-    @Environment(\.workspaceCompact) private var compact
+    /// Set where the card sits in a narrow column, whatever the window's size.
+    var narrow = false
+    @Environment(\.workspaceCompact) private var wide
+    private var compact: Bool { wide || narrow }
 
     var body: some View {
         WorkspaceCard {

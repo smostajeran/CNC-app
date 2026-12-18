@@ -86,6 +86,8 @@ final class AccountModel: ObservableObject {
 
     /// Whether an account service is set up for this copy of the app.
     @Published private(set) var isAvailable = false
+    /// What this account has left of Penlift's AI. Nil until read, and when signed out.
+    @Published private(set) var aiAllowance: AIAllowance?
     @Published private(set) var customer: Customer?
     @Published private(set) var signOutReason: SignOutReason?
 
@@ -171,6 +173,7 @@ final class AccountModel: ObservableObject {
         case .signedOut(let reason):
             if customer != nil || reason != nil { signOutReason = reason }
             customer = nil
+            aiAllowance = nil
             clearLists()
         }
     }
@@ -505,6 +508,55 @@ final class AccountModel: ObservableObject {
         if done {
             await syncState()
             notice = "Your account and its data were deleted. Projects and plotter settings on this device are unchanged."
+        }
+    }
+}
+
+// MARK: - Penlift's AI
+
+extension AccountModel: PenliftAISource {
+    var canAskPenliftAI: Bool { isAvailable && isSignedIn }
+
+    func penliftAICall(kind: AIKind, turns: [ClaudeTurn]) async throws -> AccountHTTPRequest {
+        guard let service = environment?.service else { throw AccountError.signedOut }
+        return try await service.aiCall(kind: kind, turns: turns)
+    }
+
+    func penliftAIAnswered() {
+        Task { await refreshAIAllowance() }
+    }
+
+    /// Reads what is left of the allowance. Being offline leaves the last reading.
+    func refreshAIAllowance() async {
+        guard let service = environment?.service, isSignedIn else {
+            aiAllowance = nil
+            return
+        }
+        do {
+            aiAllowance = try await service.aiAllowance()
+        } catch AccountError.offline {
+            return
+        } catch {
+            await syncState()
+        }
+    }
+
+    /// The allowance in a line, for under the Generate heading.
+    var aiAllowanceLine: String? {
+        guard let allowance = aiAllowance else { return nil }
+        if allowance.available {
+            let left = max(min(allowance.dailyLimit - allowance.dailyUsed, allowance.monthlyLimit - allowance.monthlyUsed), 0)
+            return "Penlift’s AI: \(left) of \(allowance.dailyLimit) requests left today."
+        }
+        switch allowance.reason {
+        case "paused":
+            return "Penlift’s AI is resting until next month. Your own key still works."
+        case "not_configured":
+            return "Penlift’s AI is not set up yet. Your own key still works."
+        default:
+            return allowance.monthlyUsed >= allowance.monthlyLimit
+                ? "You have used this month’s AI requests. They come back next month."
+                : "You have used today’s AI requests. They come back tomorrow."
         }
     }
 }

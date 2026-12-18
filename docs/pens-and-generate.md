@@ -66,7 +66,11 @@ While the reply arrives, the lines appear on the paper. When it is done the pane
 
 ### Connecting to Claude
 
-Generate uses your own Claude Console account. There are two ways to connect, and either one is enough.
+There are three ways to pay for a drawing, and any one is enough.
+
+**Penlift's AI** (Mac, iPad and iPhone; only where a Penlift account service is set up). Sign in to your Penlift account in the panel, by email code, and draw. There is no key to make and nothing to set up with Anthropic. Each account gets a small allowance of requests a day and a month, shown under the heading; when it is used, or the service's monthly budget is spent, Penlift says so and your own key still works. What you type is sent to the Penlift service, which adds the drawing instructions and passes it to Anthropic. The service records that a request was made and how large it was, never what it said. A saved key or a Claude sign-in takes over from it. See [the account contract](account/api-v1.md#penlifts-ai).
+
+The other two use your own Claude Console account.
 
 **Sign in with Claude** (Mac). Opens the browser to sign in to the Claude Console; there is no key to copy. The sign-in is kept by `ant`, Anthropic's command-line tool, which has to be installed first:
 

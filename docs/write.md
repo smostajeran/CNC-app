@@ -41,8 +41,11 @@ not saved in the project.
 | A link, written as it is | Penlift opens the page from this device, as a browser would. Nothing goes to Claude. |
 | Summarise first | The words are sent to Anthropic's API to be summarised, with the length asked for. |
 
-A summary is paid for the same way as Generate: your own Anthropic API key, or on the
-Mac a Claude Console sign-in. Set either up under **Generate**. Writing words out as
+A summary is paid for the same way as Generate: Penlift's AI through your Penlift
+account where that is set up, your own Anthropic API key, or on the Mac a Claude Console
+sign-in. Set any of them up under **Generate**. Through Penlift's AI the words go to the
+Penlift service and on to Anthropic, and only the first 100,000 characters of a long
+source are sent (400,000 with a key of your own). Writing words out as
 they are needs neither.
 
 ## What it reads, and what it does not

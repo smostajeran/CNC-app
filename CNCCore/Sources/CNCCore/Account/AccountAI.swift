@@ -224,3 +224,17 @@ enum AIRules {
         )
     }
 }
+
+/// Turns an answer that is not Claude's stream into words for the customer.
+public enum AIRefusal {
+    public static func failure(status: Int, body: Data) -> ClaudeFailure {
+        if let said = try? AccountJSON.decoder().decode(AccountErrorEnvelope.self, from: body).error,
+           status != 401, let message = said.message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            return .other(String(message.prefix(240)))
+        }
+        if status == 401 {
+            return .other("Your Penlift sign-in has ended. Sign in again to use Penlift's AI.")
+        }
+        return .other("Penlift's AI answered with an error (\(status)). Try again.")
+    }
+}

@@ -313,7 +313,9 @@ final class WriteSession: ObservableObject {
             source: words, title: title, length: length, form: form,
             wordsPerSheet: WriteLayout.wordsPerSheet(on: format, style: style)
         )
-        let wasCut = WritePrompt.clip(words).wasCut
+        // Penlift's own AI takes a shorter source than a key of one's own does.
+        let longest = generate.usesPenlift ? WritePrompt.longestHostedSource : WritePrompt.longestSource
+        let wasCut = WritePrompt.clip(words, to: longest).wasCut
         thought = nil
         workingSince = Date()
         stage = .summarising(characters: 0)
@@ -323,29 +325,23 @@ final class WriteSession: ObservableObject {
             var failure: ClaudeFailure?
             var signedIn = false
             do {
-                guard let paid = await generate.credential() else {
+                guard let paid = try await generate.prepare(
+                    kind: .summary, turns: [ClaudeTurn(role: .user, text: WritePrompt.user(request, longestSource: longest))]
+                ) else {
                     guard let self, self.run == id else { return }
                     self.settle(Self.needsClaude)
                     return
                 }
                 signedIn = paid.signedIn
                 try Task.checkCancellation()
-                var call = URLRequest(url: ClaudeMessages.endpoint)
-                call.httpMethod = "POST"
-                call.timeoutInterval = 600
-                for (name, value) in ClaudeMessages.headers(paid.credential) {
-                    call.setValue(value, forHTTPHeaderField: name)
-                }
-                call.httpBody = try ClaudeMessages.body(
-                    system: WritePrompt.system, turns: [ClaudeTurn(role: .user, text: WritePrompt.user(request))]
-                )
-                let reply = try await transport.open(call)
+                defer { if paid.viaPenlift { generate.penlift?.penliftAIAnswered() } }
+                let reply = try await transport.open(paid.request)
                 guard reply.status == 200 else {
                     var body = Data()
                     for try await line in reply.lines where body.count < 20_000 {
                         body.append(Data(line.utf8))
                     }
-                    throw ClaudeFailure(status: reply.status, body: body, redacting: paid.credential.secret)
+                    throw paid.failure(status: reply.status, body: body)
                 }
                 var reported = 0
                 var thoughtOf = 0
@@ -395,7 +391,7 @@ final class WriteSession: ObservableObject {
 
     static let needsClaude = Notice(
         kind: .needsClaude, title: "A summary needs Claude",
-        text: "Add an Anthropic key or sign in under Generate, then come back. Writing words out as they are needs neither."
+        text: "Sign in or add an Anthropic key under Generate, then come back. Writing words out as they are needs neither."
     )
 
     private static func explanation(of failure: ClaudeFailure, signedIn: Bool) -> String {

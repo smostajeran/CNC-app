@@ -12,7 +12,11 @@ extension AppModel {
         // in memory. Debug builds only. It reaches nothing, keeps nothing, and unlocks
         // nothing, because nothing in Penlift is locked behind an account.
         if CommandLine.arguments.contains("--account-demo") {
-            await account.use(.memory(ReferenceAccountServer(), device: DeviceFacts.descriptor, showsCodes: true))
+            let server = ReferenceAccountServer()
+            // The demonstration answers every AI request with one sample drawing.
+            server.aiUpstream = PenliftAIDemo.upstream
+            generate.use(store: MemoryKeyStore(), transport: PenliftServerTransport(server: server))
+            await account.use(.memory(server, device: DeviceFacts.descriptor, showsCodes: true))
             return
         }
         #endif

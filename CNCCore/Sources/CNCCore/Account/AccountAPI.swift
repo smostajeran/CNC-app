@@ -184,6 +184,14 @@ public enum AccountAPI {
 
     public static var signOut: AccountEndpoint { AccountEndpoint("POST", "/auth/sign-out") }
 
+    /// Whether this account can ask Penlift's AI now, and what it has used.
+    public static var aiAllowance: AccountEndpoint { AccountEndpoint("GET", "/me/ai") }
+
+    /// Asks Penlift's AI. The answer is an event stream, so the app opens this call itself.
+    public static func aiMessages(_ request: AIMessagesRequest) -> AccountEndpoint {
+        .json("POST", "/me/ai/messages", request)
+    }
+
     // MARK: The customer
 
     public static var me: AccountEndpoint { AccountEndpoint("GET", "/me") }
