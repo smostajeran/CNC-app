@@ -64,7 +64,15 @@ class AppStoreConnect:
                 raw = response.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as error:
-            raise RuntimeError(f"App Store Connect returned HTTP {error.code} for {request.get_method()} {path}.") from None
+            raise ApiError(error.code, request.get_method(), path) from None
+
+
+class ApiError(RuntimeError):
+    """An HTTP error from App Store Connect, with its status code."""
+
+    def __init__(self, code, method, path):
+        super().__init__(f"App Store Connect returned HTTP {code} for {method} {path}.")
+        self.code = code
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -87,7 +95,8 @@ def destination(api):
     testers = api.request(f"/betaGroups/{group_id}/betaTesters", query={"limit": 1})["data"]
     if not testers:
         raise ValueError("The private internal TestFlight group has no testers yet.")
-    return app_id, group_id
+    # A group with access to all builds receives each one by itself and refuses a manual add.
+    return app_id, group_id, matching[0]["attributes"].get("hasAccessToAllBuilds") is True
 
 
 def find_build(api, app_id, number):
@@ -102,11 +111,13 @@ def group_has_build(api, group_id, build_id):
     return any(group["id"] == group_id for group in groups)
 
 
-def distribute(api, app_id, group_id, number):
-    deadline = time.monotonic() + 30 * 60
+def distribute(api, app_id, group_id, number, *, automatic=False, sleep=time.sleep, clock=time.monotonic):
+    deadline = clock() + 30 * 60
     print(f"Waiting for Apple to process Penlift build {number}.", flush=True)
-    assigned = False
-    while time.monotonic() < deadline:
+    # Nothing is added by hand to a group that receives every build.
+    assigned = automatic
+    refusal = None
+    while clock() < deadline:
         build = find_build(api, app_id, number)
         if build:
             attributes = build["attributes"]
@@ -126,11 +137,31 @@ def distribute(api, app_id, group_id, number):
                         print(f"Penlift build {number} is available to the configured internal TestFlight group.")
                         return
                     if not assigned:
-                        api.request(f"/builds/{build_id}/relationships/betaGroups",
-                                    data={"data": [{"type": "betaGroups", "id": group_id}]})
                         assigned = True
-        time.sleep(20)
-    raise RuntimeError(f"Apple has not confirmed TestFlight availability for build {number} within 30 minutes.")
+                        try:
+                            api.request(f"/builds/{build_id}/relationships/betaGroups",
+                                        data={"data": [{"type": "betaGroups", "id": group_id}]})
+                        except ApiError as error:
+                            # Apple answers 422 when the group receives builds by itself and this
+                            # one has not arrived yet. Keep waiting for it to arrive.
+                            if error.code != 422:
+                                raise
+                            refusal = error
+        sleep(20)
+    message = f"Apple has not confirmed TestFlight availability for build {number} within 30 minutes."
+    if refusal:
+        message += f" Adding it to the group was refused: {refusal}"
+    raise RuntimeError(message)
+
+
+def status(api, app_id, group_id, number):
+    build = find_build(api, app_id, number)
+    if not build:
+        return f"Apple did not list build {number}."
+    state = build["attributes"]["processingState"]
+    has = group_has_build(api, group_id, build["id"])
+    return (f"Apple has build {number} with processing state {state}; "
+            f"the internal group {'has it' if has else 'does not have it'}.")
 
 
 def main():
@@ -138,20 +169,15 @@ def main():
         raise ValueError("Usage: testflight-release.py preflight|distribute|status")
     number = required_variable("PENLIFT_TESTFLIGHT_BUILD_NUMBER")
     api = AppStoreConnect()
-    app_id, group_id = destination(api)
+    app_id, group_id, automatic = destination(api)
     if sys.argv[1] == "status":
-        build = find_build(api, app_id, number)
-        if build:
-            state = build["attributes"]["processingState"]
-            print(f"::notice title=Penlift build status::Apple has build {number} with processing state {state}.")
-        else:
-            print(f"::notice title=Penlift build status::Apple did not list build {number}.")
+        print(f"::notice title=Penlift build status::{status(api, app_id, group_id, number)}")
     elif sys.argv[1] == "preflight":
         if find_build(api, app_id, number):
             raise ValueError(f"Apple already has Penlift build {number}. Use a new release tag with an unused build number.")
         print(f"Verified the Penlift app record, internal group and unused build number {number}.")
     else:
-        distribute(api, app_id, group_id, number)
+        distribute(api, app_id, group_id, number, automatic=automatic)
 
 
 if __name__ == "__main__":
