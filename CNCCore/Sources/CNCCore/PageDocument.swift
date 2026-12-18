@@ -464,6 +464,8 @@ public struct PageDocument: Equatable, Sendable, Codable {
     public var name: String
     public var editor: EditorSettings
     public var optimizePaths: Bool
+    /// A printed form behind the page, to write on. It is shown and never plotted.
+    public var form: PageForm?
 
     public init(
         format: PageFormat = .a4OnTA4Bed,
