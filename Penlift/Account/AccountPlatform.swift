@@ -11,7 +11,7 @@ import UIKit
 /// Where the account service is, for this copy of the app.
 enum AccountConfiguration {
     /// The HTTPS address of the Sasan Platform, Software Business OS's back end, from the
-    /// `Info.plist` key `PenliftAccountServiceURL` (for example `https://api.sasan.ai`). It is
+    /// `Info.plist` key `PenliftAccountServiceURL` (for example `https://api.example.com`). It is
     /// empty until the platform takes customers: accounts are then switched off and the app
     /// sends nothing.
     static var serviceURL: URL? {

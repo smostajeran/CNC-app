@@ -62,7 +62,7 @@ public actor PlatformAccountService: AccountBackend {
     public nonisolated let capabilities: AccountCapabilities
 
     /// - Parameters:
-    ///   - api: The platform, for example `https://api.sasan.ai`.
+    ///   - api: The platform, for example `https://api.example.com`.
     ///   - ai: The service that answers for Penlift's AI, or nil when there is none.
     ///   - product: The product's public name on the platform.
     public init(

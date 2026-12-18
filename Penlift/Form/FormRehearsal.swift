@@ -150,7 +150,7 @@ enum FormRehearsal {
         let before = model.page.elements.count
         model.formTap(at: tap)
         expect(model.page.elements.count == before && model.formNotice != nil, "a tap with no words wrote something")
-        model.formWords = "Sasan"
+        model.formWords = "Mina"
         model.formTap(at: tap)
         expect(model.page.elements.count == before + 1 && model.formWords.isEmpty && model.formNotice == nil, "a tap did not place the words")
         if let written = model.page.elements.last {
@@ -176,11 +176,11 @@ enum FormRehearsal {
         // The form's own fields.
         let fields = form.fields
         if fields.count == 3 {
-            model.formFill(fields[0], with: "Sasan M")
-            expect(model.formText(in: fields[0]) == "Sasan M", "the Name field reads \(model.formText(in: fields[0]))")
+            model.formFill(fields[0], with: "Mina O")
+            expect(model.formText(in: fields[0]) == "Mina O", "the Name field reads \(model.formText(in: fields[0]))")
             expect(inside(FormFill.element(for: fields[0], on: model.page), FormSample.nameBox, form), "the name is not inside its field")
             let count = model.page.elements.count
-            model.formFill(fields[0], with: "Sasan Mostajeran")
+            model.formFill(fields[0], with: "Mina Okafor")
             expect(model.page.elements.count == count, "filling a field again added a second answer")
             model.formFill(fields[1], with: "Mornings suit me best, and I can bring my own pens to the first meeting.")
             expect(inside(FormFill.element(for: fields[1], on: model.page), FormSample.notesBox, form), "the notes run outside their field")
@@ -192,7 +192,7 @@ enum FormRehearsal {
             model.formFill(fields[0], with: "")
             expect(FormFill.element(for: fields[0], on: model.page) == nil, "an emptied field kept its words")
             model.undoDocument()
-            expect(model.formText(in: fields[0]) == "Sasan Mostajeran", "Undo did not bring the name back")
+            expect(model.formText(in: fields[0]) == "Mina Okafor", "Undo did not bring the name back")
         }
         expect(!model.page.hasTextOverflow(), "writing on the form overflows its boxes")
         expect(model.artworkFit == .fits, "writing inside the form does not fit the paper: \(model.artworkFit)")
